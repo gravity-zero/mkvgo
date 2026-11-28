@@ -119,9 +119,9 @@ func TestPlanCodecs(t *testing.T) {
 
 // TestPlanCodecsNameTheServedEsds: an mp4a string opens with the objectTypeIndication of the esds the audio init
 // serves, so a player that picks its decoder from CODECS and one that reads the entry agree. MP3 was announced
-// mp4a.40.34 over an entry stating 0x6B.
+// mp4a.40.34 over an entry stating 0x6B, and stated 0x6B (MPEG-1 audio) at the MPEG-2 sample rates too.
 func TestPlanCodecsNameTheServedEsds(t *testing.T) {
-	sr, ch := 48000.0, uint8(2)
+	sr, low, ch := 48000.0, 22050.0, uint8(2)
 	for _, tc := range []struct {
 		name    string
 		audio   mkv.Track
@@ -131,6 +131,7 @@ func TestPlanCodecsNameTheServedEsds(t *testing.T) {
 	}{
 		{"AAC", mkv.Track{Codec: "aac", CodecPrivate: fakeASC, SampleRate: &sr, Channels: &ch}, []byte{0xAA, 0x01}, 20, 0x40},
 		{"MP3 at 48 kHz, MPEG-1", mkv.Track{Codec: "A_MPEG/L3", SampleRate: &sr, Channels: &ch}, mp3Frame48k, 24, 0x6B},
+		{"MP3 at 22.05 kHz, MPEG-2", mkv.Track{Codec: "A_MPEG/L3", SampleRate: &low, Channels: &ch}, []byte{0xFF, 0xF3, 0x80, 0x00}, 26, 0x69},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan, err := PlanHLS(context.Background(), codecsSource(t, false, tc.audio, tc.frame, tc.frameMs), Options{SegmentMs: 2000})

@@ -15,6 +15,8 @@ there are any; an older version moves to its series' file in
 - An MP3 track's codec string names the object type its `esds` states
   (`mp4a.6B`), in the master's `CODECS`, `HLSPlan.Codecs` and
   `mp4.CodecString`. It was `mp4a.40.34`, another entry than the one served.
+- MP3 at 24 kHz and under is written with object type 0x69 (MPEG-2 audio)
+  and named `mp4a.69`; it was written 0x6B, which is MPEG-1 audio.
 
 ## [0.73.0] - 2026-11-27
 

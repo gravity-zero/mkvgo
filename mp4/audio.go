@@ -568,10 +568,18 @@ func dtsEntry(t *mkv.Track, _ []byte) ([]byte, error) {
 	return audioSampleEntry("mp4a", t, esdsBox(0xA9, nil)), nil
 }
 
-// --- MP3 (mp4a + esds, objectTypeIndication 0x6B) ----------------------------
+// --- MP3 (mp4a + esds, objectTypeIndication 0x6B or 0x69) --------------------
 
 func mp3Entry(t *mkv.Track, _ []byte) ([]byte, error) {
-	// MPEG-1/2 Layer III has no DecoderSpecificInfo; the decoder reads the frame
-	// headers. objectTypeIndication 0x6B = Audio ISO/IEC 11172-3.
-	return audioSampleEntry("mp4a", t, esdsBox(0x6B, nil)), nil
+	// MPEG-1/2 Layer III has no DecoderSpecificInfo; the decoder reads the frame headers.
+	return audioSampleEntry("mp4a", t, esdsBox(mp3ObjectType(t), nil)), nil
+}
+
+// mp3ObjectType is the objectTypeIndication of an MP3 track: 0x6B (ISO/IEC 11172-3) at the MPEG-1 sample rates,
+// 0x69 (ISO/IEC 13818-3) at the MPEG-2 ones, 24 kHz and under.
+func mp3ObjectType(t *mkv.Track) byte {
+	if t.SampleRate != nil && *t.SampleRate > 0 && *t.SampleRate <= 24000 {
+		return 0x69
+	}
+	return 0x6B
 }

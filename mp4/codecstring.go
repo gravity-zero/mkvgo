@@ -62,7 +62,7 @@ func rfc6381Codec(t *outTrack) string {
 		}
 		return fmt.Sprintf("mp4a.40.%d", aot)
 	case "A_MPEG/L3":
-		return "mp4a.6B" // the objectTypeIndication mp3Entry writes in the esds
+		return fmt.Sprintf("mp4a.%02X", mp3ObjectType(&t.mkv)) // the objectTypeIndication mp3Entry writes
 	case "ac3":
 		return "ac-3"
 	case "eac3":
