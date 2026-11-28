@@ -1,7 +1,10 @@
 package mp4
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -38,6 +41,9 @@ func codecsSource(t *testing.T, high bool, audio mkv.Track, frame []byte, frameM
 	return buildKeyframeClusteredMKV(t, []mkv.Track{video, audio}, blocks)
 }
 
+// mp3Frame48k is an MPEG-1 layer III frame header at 48 kHz.
+var mp3Frame48k = []byte{0xFF, 0xFB, 0x94, 0x00}
+
 var codecsAttr = regexp.MustCompile(`[,:]CODECS="([^"]*)"`)
 
 // masterCodecs returns the CODECS of the master's variant, ok false when it has none.
@@ -73,6 +79,7 @@ func TestPlanCodecs(t *testing.T) {
 	}{
 		{"main tier, AAC", false, mkv.Track{Codec: "aac", CodecPrivate: fakeASC, SampleRate: &sr, Channels: &ch}, []byte{0xAA, 0x01}, 20, ".L", PlanCodec{TrackID: 2, Type: mkv.AudioTrack, Codec: "aac", RFC6381: "mp4a.40.2", Known: true}},
 		{"high tier, AAC", true, mkv.Track{Codec: "aac", CodecPrivate: fakeASC, SampleRate: &sr, Channels: &ch}, []byte{0xAA, 0x01}, 20, ".H", PlanCodec{TrackID: 2, Type: mkv.AudioTrack, Codec: "aac", RFC6381: "mp4a.40.2", Known: true}},
+		{"main tier, MP3", false, mkv.Track{Codec: "A_MPEG/L3", SampleRate: &sr, Channels: &ch}, mp3Frame48k, 24, ".L", PlanCodec{TrackID: 2, Type: mkv.AudioTrack, Codec: "A_MPEG/L3", RFC6381: "mp4a.6B", Known: true}},
 		{"high tier, DTS-HD", true, mkv.Track{Codec: "dts", Profile: "DTS-HD MA", SampleRate: &sr, Channels: &ch}, dtsCoreFrame, 10, ".H", PlanCodec{TrackID: 2, Type: mkv.AudioTrack, Codec: "dts"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,6 +112,50 @@ func TestPlanCodecs(t *testing.T) {
 			}
 			if want := v.RFC6381 + "," + got[1].RFC6381; !ok || written != want {
 				t.Errorf("master CODECS %q (present %v), the listed strings give %q", written, ok, want)
+			}
+		})
+	}
+}
+
+// TestPlanCodecsNameTheServedEsds: an mp4a string opens with the objectTypeIndication of the esds the audio init
+// serves, so a player that picks its decoder from CODECS and one that reads the entry agree. MP3 was announced
+// mp4a.40.34 over an entry stating 0x6B.
+func TestPlanCodecsNameTheServedEsds(t *testing.T) {
+	sr, ch := 48000.0, uint8(2)
+	for _, tc := range []struct {
+		name    string
+		audio   mkv.Track
+		frame   []byte
+		frameMs int64
+		oti     byte
+	}{
+		{"AAC", mkv.Track{Codec: "aac", CodecPrivate: fakeASC, SampleRate: &sr, Channels: &ch}, []byte{0xAA, 0x01}, 20, 0x40},
+		{"MP3 at 48 kHz, MPEG-1", mkv.Track{Codec: "A_MPEG/L3", SampleRate: &sr, Channels: &ch}, mp3Frame48k, 24, 0x6B},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, err := PlanHLS(context.Background(), codecsSource(t, false, tc.audio, tc.frame, tc.frameMs), Options{SegmentMs: 2000})
+			if err != nil {
+				t.Fatal(err)
+			}
+			init, _, err := plan.Resource(context.Background(), "init_a1.mp4")
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := bytes.Index(init, []byte("esds"))
+			if at < 4 {
+				t.Fatalf("no esds in the audio init")
+			}
+			oti, _, _, err := parseESDS(init[at+4 : at-4+int(binary.BigEndian.Uint32(init[at-4:]))])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if oti != tc.oti {
+				t.Errorf("esds objectTypeIndication 0x%02X, want 0x%02X", oti, tc.oti)
+			}
+			listed := plan.Codecs()[1].RFC6381
+			t.Logf("esds objectTypeIndication 0x%02X, listed %q", oti, listed)
+			if want := fmt.Sprintf("mp4a.%02X", oti); listed != want && !strings.HasPrefix(listed, want+".") {
+				t.Errorf("listed %q over an esds stating objectTypeIndication 0x%02X, want %q", listed, oti, want)
 			}
 		})
 	}

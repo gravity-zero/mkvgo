@@ -8,6 +8,14 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
+## [Unreleased]
+
+### Fixed
+
+- An MP3 track's codec string names the object type its `esds` states
+  (`mp4a.6B`), in the master's `CODECS`, `HLSPlan.Codecs` and
+  `mp4.CodecString`. It was `mp4a.40.34`, another entry than the one served.
+
 ## [0.73.0] - 2026-11-27
 
 ### Added
