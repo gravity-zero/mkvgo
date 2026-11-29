@@ -53,6 +53,12 @@ for codec in aac libmp3lame; do
     -disposition:v:0 default -disposition:a:0 default "$TMP/default_$codec.mkv"
   "$TMP/mkvgo" to-hls "$TMP/default_$codec.mkv" -o "$WWW/default_$codec" -segment 4 >/dev/null 2>"$TMP/to-hls.log" || { cat "$TMP/to-hls.log" >&2; exit 1; }
 done
+# PROTOTYPE (proto/mp3-packed): the same MP3 presentations with their audio rewritten as packed audio, the video kept
+# in fMP4 (scripts/hls-mp3-packed.py), announced mp4a.40.34 as Apple's spec gives for MP3, and once mp4a.6B.
+for rate in 48000 22050; do
+  python3 scripts/hls-mp3-packed.py "$WWW/mkvgo_$rate" "$WWW/packed_$rate"
+done
+python3 scripts/hls-mp3-packed.py "$WWW/mkvgo_48000" "$WWW/packed6b_48000" mp4a.6B
 mkdir -p "$WWW/ref_fmp4_aac"
 ffmpeg -nostdin -v error -y -i "$TMP/aac_48000.mkv" -c copy -f hls -hls_segment_type fmp4 -hls_time 4 \
   -hls_playlist_type vod -master_pl_name master.m3u8 "$WWW/ref_fmp4_aac/index.m3u8"
@@ -128,5 +134,11 @@ play info "mkvgo AAC 48 kHz, default tracks, master" default_aac/master.m3u8
 play info "mkvgo AAC 48 kHz, default tracks, audio playlist alone" default_aac/audio1.m3u8
 play info "mkvgo MP3 48 kHz, default tracks, master" default_libmp3lame/master.m3u8
 play info "mkvgo MP3 48 kHz, default tracks, audio playlist alone" default_libmp3lame/audio1.m3u8
+echo "== AVPlayer, printed only: PROTOTYPE, MP3 as packed audio beside fMP4 video"
+play info "packed MP3 48 kHz, master" packed_48000/master.m3u8
+play info "packed MP3 48 kHz, audio playlist alone" packed_48000/audio1.m3u8
+play info "packed MP3 22.05 kHz, master" packed_22050/master.m3u8
+play info "packed MP3 22.05 kHz, audio playlist alone" packed_22050/audio1.m3u8
+play info "packed MP3 48 kHz, master announcing mp4a.6B" packed6b_48000/master.m3u8
 [ "$failed" = 0 ] || { echo "apple-mp3: FAILED" >&2; exit 1; }
 echo "apple-mp3: ALL PASS"
