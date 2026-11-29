@@ -355,13 +355,14 @@ func TestBuildMoofDataOffsetArithmetic(t *testing.T) {
 		return int32(binary.BigEndian.Uint32(trun.payload[8:12]))
 	}
 
-	want0 := moofLen + mdatHeaderLen + 0
-	want1 := moofLen + mdatHeaderLen + 100
+	// 300 bytes of samples: the mdat header is the 8-byte 32-bit size form.
+	want0 := moofLen + smallBoxHeaderLen + 0
+	want1 := moofLen + smallBoxHeaderLen + 100
 	if got := dataOffset(trafs[0]); got != want0 {
-		t.Errorf("track 1 data_offset = %d, want %d (moofSize + mdatHeaderLen + 0)", got, want0)
+		t.Errorf("track 1 data_offset = %d, want %d (moofSize + the 8-byte mdat header + 0)", got, want0)
 	}
 	if got := dataOffset(trafs[1]); got != want1 {
-		t.Errorf("track 2 data_offset = %d, want %d (moofSize + mdatHeaderLen + track1's dataLen)", got, want1)
+		t.Errorf("track 2 data_offset = %d, want %d (moofSize + the 8-byte mdat header + track1's dataLen)", got, want1)
 	}
 }
 

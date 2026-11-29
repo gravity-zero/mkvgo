@@ -1074,7 +1074,7 @@ func segmentFileLen(seg trackSegment) int64 {
 		trun = smallBoxHeaderLen + 4 + 4 + 4 // + the samples
 	)
 	traf := int64(smallBoxHeaderLen + tfhd + tfdt + trun)
-	return styp + smallBoxHeaderLen + mfhd + traf + int64(len(seg.samples))*perSample + mdatHeaderLen
+	return styp + smallBoxHeaderLen + mfhd + traf + int64(len(seg.samples))*perSample + segmentMdatHeaderLen(seg.dataLen)
 }
 
 func buildSegmentFile(seq uint32, seg trackSegment) []byte {
@@ -1082,7 +1082,7 @@ func buildSegmentFile(seq uint32, seg trackSegment) []byte {
 	out := make([]byte, 0, len(moof)+32)
 	out = append(out, buildStyp()...)
 	out = append(out, moof...)
-	out = append(out, mdatHeader(seg.dataLen)...)
+	out = append(out, segmentMdatHeader(seg.dataLen)...)
 	return out
 }
 

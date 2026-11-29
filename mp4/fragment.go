@@ -11,7 +11,10 @@ package mp4
 // (planTracks, codec.go) and the decode-timing reconstruction (sample.go); only
 // the box layout differs.
 
-import "sort"
+import (
+	"math"
+	"sort"
+)
 
 // mp4 sample_flags (ISO/IEC 14496-12 §8.8.3.1): a sync sample depends on nothing
 // (sample_depends_on = 2); a non-sync sample depends on others and sets
@@ -175,13 +178,39 @@ func buildMvex(tracks []*fragTrack, totalMs uint32) []byte {
 	return container("mvex", children...)
 }
 
+// segmentMdatHeaderLen is the length of a media segment's mdat header over dataLen sample bytes: the 32-bit size
+// form while the box fits in it, the 64-bit largesize form only past 4 GiB. AVPlayer refuses a segment whose mdat
+// uses largesize, so every fragment writer takes its header from here; the progressive MP4 keeps mdatHeader.
+func segmentMdatHeaderLen(dataLen int64) int64 {
+	if smallBoxHeaderLen+dataLen <= math.MaxUint32 {
+		return smallBoxHeaderLen
+	}
+	return mdatHeaderLen
+}
+
+// segmentMdatHeader is a media segment's mdat header over dataLen sample bytes, in the form segmentMdatHeaderLen sizes.
+func segmentMdatHeader(dataLen int64) []byte {
+	if segmentMdatHeaderLen(dataLen) == mdatHeaderLen {
+		return mdatHeader(dataLen)
+	}
+	var w bw
+	w.u32(uint32(smallBoxHeaderLen + dataLen))
+	w.fourcc("mdat")
+	return w.b
+}
+
 // buildMoof assembles a movie-fragment box for one segment: mfhd (sequence
 // number) and one traf per track. Each trun's data_offset points at its track's
-// sample bytes: past the whole moof, the 16-byte mdat header (the 64-bit
-// largesize form mdatHeader writes) and the preceding tracks' data. The offsets
+// sample bytes: past the whole moof, the mdat header (segmentMdatHeaderLen over
+// every track's data) and the preceding tracks' data. The offsets
 // depend on the moof's own size, so the moof is built twice - a trun's
 // data_offset is a fixed-width u32, so the size of pass two equals pass one.
 func buildMoof(seq uint32, segs []trackSegment) []byte {
+	var dataLen int64
+	for i := range segs {
+		dataLen += segs[i].dataLen
+	}
+	mdatHdr := segmentMdatHeaderLen(dataLen)
 	assemble := func(moofSize int64) []byte {
 		mfhd := fullBox("mfhd", 0, 0, func(w *bw) { w.u32(seq) })
 		children := [][]byte{mfhd}
@@ -194,7 +223,7 @@ func buildMoof(seq uint32, segs []trackSegment) []byte {
 		for i := range segs {
 			offset := int32(0)
 			if moofSize > 0 {
-				offset = int32(moofSize + mdatHeaderLen + dataRun)
+				offset = int32(moofSize + mdatHdr + dataRun)
 			}
 			traf := buildTraf(&segs[i], offset, trafStart)
 			children = append(children, traf)

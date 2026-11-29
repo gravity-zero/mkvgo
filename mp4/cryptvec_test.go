@@ -35,8 +35,8 @@ var (
 	// sha256 of init + seg00001 (video) as mkvgo encrypts them, and the
 	// streamhash of their decryption by ffmpeg, equal to the source's video.
 	cryptVecSums = map[string]string{
-		"cenc": "9b678fdf1c779c6f6082985964f8049d09df6c3c6e70150d37544d9a57fa936b",
-		"cbcs": "f36b1cdae872e3bed48daa88666990f598bfb398391727d0d901ee1f84f06204",
+		"cenc": "dc7532b6a0449facebc92febe6cb792a1b3d7b3a40cd64c453cfccb9c4a16d5b",
+		"cbcs": "d6d3243cc07d2b757a789eaf77dfb7a9b74291b7d635dec40d02ade7bba1768b",
 	}
 	cryptVecPlainVideo = "119527985453b51e58d57c25185c7b69a8f2743bf6799006574bf9722d04b76d"
 )
