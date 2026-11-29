@@ -1,6 +1,7 @@
 name: Apple timestamps
 
-# What Apple's media stack reads in mkvgo's HLS output: no Linux tool answers for it, so a macOS runner does.
+# What Apple's media stack makes of mkvgo's HLS output, on a macOS runner since no Linux tool answers for it: the
+# timestamps AVFoundation reads back from an init and its segments joined into one MP4, then AVPlayer playing the HLS.
 on:
   push:
     paths:
@@ -28,8 +29,8 @@ jobs:
       - name: Install ffmpeg
         run: brew install ffmpeg
 
-      - name: AVFoundation reads mkvgo's HLS output
-        run: sh scripts/apple-check.sh
+      - name: AVFoundation reads back an HLS init and its segments joined into one MP4 (not HLS playback)
+        run: sh scripts/apple-joined-mp4.sh
 
       - name: AVPlayer reads mkvgo's HLS audio (AAC plays, MP3 in fMP4 fails)
         run: sh scripts/apple-mp3.sh

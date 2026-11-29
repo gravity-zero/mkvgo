@@ -1,7 +1,7 @@
 // apple-pts - prints the presentation and decode time, in seconds, of the video of a local MP4 as AVFoundation
 // reads it (the media stack AVPlayer plays through), one "pts dts" line each. "stored" reads the samples as the file
 // stores them, on the media's own clock; "decoded" reads the frames a player presents, on the presentation clock the
-// edit list maps to. The track's edit segments go to stderr. Run by scripts/apple-check.sh on macOS.
+// edit list maps to. The track's edit segments go to stderr. Run by scripts/apple-joined-mp4.sh on macOS.
 import AVFoundation
 import Foundation
 

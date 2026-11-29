@@ -1,15 +1,18 @@
 #!/usr/bin/env sh
-# apple-check.sh - what Apple's media stack makes of the composition offsets mkvgo writes (macOS only).
+# apple-joined-mp4.sh - the composition offsets mkvgo writes, as AVFoundation reads them back from one MP4 file made of
+# an HLS init and its segments joined end to end (macOS only). It does NOT play HLS: no playlist, no HTTP, no AVPlayer;
+# whether AVPlayer plays mkvgo's HLS is scripts/apple-mp3.sh.
 #
-# ffmpeg encodes two sources, mkvgo packages them as HLS, AVFoundation decodes the init and segments back
-# (scripts/apple-pts.swift), and every frame must present where the prober reads it in the source:
+# ffmpeg encodes two sources, mkvgo packages them as HLS, the init and the segments are joined into one file, and an
+# AVAssetReader decodes it back (scripts/apple-pts.swift): every frame must present where the prober reads it in the
+# source:
 #   late        the parameter sets declare the reordering, the opening frames show none: a positive shift, taken back
 #               by the init's edit list;
 #   undeclared  the header declares no reordering and the stream reorders after its first GOP: negative offsets.
 # Both are read again under --signed-offsets: no shift, no edit list, negative offsets from the first B-frame on.
 # The same source remuxed by ffmpeg to a plain MP4 is read the same way and printed for reference.
 #
-# Usage: sh scripts/apple-check.sh   (ffmpeg, ffprobe, go, swiftc and python3 on PATH)
+# Usage: sh scripts/apple-joined-mp4.sh   (ffmpeg, ffprobe, go, swiftc and python3 on PATH)
 set -eu
 
 TMP=$(mktemp -d)
@@ -118,5 +121,5 @@ check late positive
 check undeclared negative
 check late negative --signed-offsets
 check undeclared negative --signed-offsets
-[ "$failed" = 0 ] || { echo "apple-check: FAILED" >&2; exit 1; }
-echo "apple-check: ALL PASS"
+[ "$failed" = 0 ] || { echo "apple-joined-mp4: FAILED" >&2; exit 1; }
+echo "apple-joined-mp4: ALL PASS"
