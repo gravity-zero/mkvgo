@@ -44,6 +44,14 @@ done
 ffmpeg -nostdin -v error -y -f lavfi -i "testsrc2=size=320x180:rate=25" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
   -t 20 -map 0:v -map 1:a -c:v libx264 -preset veryfast -g 50 -pix_fmt yuv420p -c:a aac -b:a 96k -ac 2 "$TMP/aac_48000.mkv"
 "$TMP/mkvgo" to-hls "$TMP/aac_48000.mkv" -o "$WWW/mkvgo_aac" -segment 4 >/dev/null 2>"$TMP/to-hls.log" || { cat "$TMP/to-hls.log" >&2; exit 1; }
+# The same AAC and 48 kHz MP3 sources with their tracks flagged default, as a real film's are: the fixtures above
+# leave the flag off, and mkvgo writes track_enabled in tkhd from it.
+for codec in aac libmp3lame; do
+  ffmpeg -nostdin -v error -y -f lavfi -i "testsrc2=size=320x180:rate=25" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
+    -t 20 -map 0:v -map 1:a -c:v libx264 -preset veryfast -g 50 -pix_fmt yuv420p -c:a "$codec" -b:a 96k -ac 2 \
+    -disposition:v:0 default -disposition:a:0 default "$TMP/default_$codec.mkv"
+  "$TMP/mkvgo" to-hls "$TMP/default_$codec.mkv" -o "$WWW/default_$codec" -segment 4 >/dev/null 2>"$TMP/to-hls.log" || { cat "$TMP/to-hls.log" >&2; exit 1; }
+done
 mkdir -p "$WWW/ref_fmp4_aac"
 ffmpeg -nostdin -v error -y -i "$TMP/aac_48000.mkv" -c copy -f hls -hls_segment_type fmp4 -hls_time 4 \
   -hls_playlist_type vod -master_pl_name master.m3u8 "$WWW/ref_fmp4_aac/index.m3u8"
@@ -114,5 +122,10 @@ echo "== AVPlayer, printed only"
 play info "mkvgo MP3 48 kHz bytes, master rewritten" old_48000/master.m3u8
 play info "mkvgo MP3 22.05 kHz bytes, master rewritten" old_22050/master.m3u8
 play info "reference muxer, fMP4" ref_fmp4/master.m3u8
+echo "== AVPlayer, printed only: sources with their tracks flagged default"
+play info "mkvgo AAC 48 kHz, default tracks, master" default_aac/master.m3u8
+play info "mkvgo AAC 48 kHz, default tracks, audio playlist alone" default_aac/audio1.m3u8
+play info "mkvgo MP3 48 kHz, default tracks, master" default_libmp3lame/master.m3u8
+play info "mkvgo MP3 48 kHz, default tracks, audio playlist alone" default_libmp3lame/audio1.m3u8
 [ "$failed" = 0 ] || { echo "apple-mp3: FAILED" >&2; exit 1; }
 echo "apple-mp3: ALL PASS"
