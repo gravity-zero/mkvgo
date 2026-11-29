@@ -10,6 +10,15 @@ there are any; an older version moves to its series' file in
 
 ## [Unreleased]
 
+### Breaking
+
+- The bytes of every HLS and DASH media segment change: the `mdat` header is
+  8 bytes shorter and the `trun` data offsets follow, so a segment's size,
+  hash and `Stat` ETag differ from 0.73.0's. Drop caches keyed on them.
+- An MP3 track at 24 kHz and under is written with object type 0x69 and
+  announced `mp4a.69`; every MP3 is announced by its object type, no longer
+  `mp4a.40.34`.
+
 ### Fixed
 
 - An MP3 track's codec string names the object type its `esds` states
