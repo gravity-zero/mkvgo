@@ -18,7 +18,7 @@ Then open **http://localhost:8080/** and pick a player, or point any client at:
 
 | URL | Player |
 |---|---|
-| `http://localhost:8080/hls/master.m3u8` | HLS - hls.js, Safari |
+| `http://localhost:8080/hls/master.m3u8` | HLS - hls.js; Apple players: [docs/streaming.md](../../docs/streaming.md#apple-players) |
 | `http://localhost:8080/hls/manifest.mpd` | DASH - dash.js |
 
 Flags: `-src` (required), `-addr` (default `127.0.0.1:8080`, this machine only; `:8080` opens it to the network), `-segment` seconds

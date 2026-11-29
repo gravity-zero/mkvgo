@@ -17,7 +17,7 @@ That is the whole idea of CMAF, and what mkvgo delivers:
 
 ```
 stream/
-  master.m3u8        HLS manifest   (hls.js, Safari)   -.
+  master.m3u8        HLS manifest   (hls.js, AVPlayer) -.
   manifest.mpd       DASH manifest  (dash.js)           |  both describe the
   init.mp4                                               |  SAME CMAF segments
   seg00001.m4s  seg00002.m4s  ...                       -'
@@ -594,6 +594,21 @@ Two things to know before turning it on:
 The empty edit of a video that starts after zero is written either way.
 
 ---
+
+## Apple players
+
+What is measured, by `scripts/apple-mp3.sh` on a macOS runner (AVPlayer, muted, the presentation served over HTTP;
+last run 2026-11-29):
+
+- mkvgo's HLS of an H.264 source with AAC plays, through `master.m3u8` and through the audio playlist alone.
+- MP3 in fMP4 does not play: mkvgo's master and its audio playlist fail at 48 kHz (`mp4a.6B`) and at 22.05 kHz
+  (`mp4a.69`), and so do the same bytes under a master announcing `mp4a.40.34`. The reference muxer's fMP4 HLS with
+  MP3 fails too, while its MPEG-TS HLS with MP3 plays.
+- A media segment's `mdat` header is the 32-bit size form, the 64-bit form only past 4 GiB. Earlier versions wrote the
+  64-bit form on every segment, and AVPlayer played none of mkvgo's HLS.
+
+Not tested separately: iOS, tvOS and Safari. `scripts/apple-joined-mp4.sh`, the other macOS check, reads back an init
+and its segments joined into one MP4 file: it says how AVFoundation times the frames, not whether AVPlayer plays HLS.
 
 ## Playing it in the browser
 

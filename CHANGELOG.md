@@ -17,6 +17,11 @@ there are any; an older version moves to its series' file in
   `mp4.CodecString`. It was `mp4a.40.34`, another entry than the one served.
 - MP3 at 24 kHz and under is written with object type 0x69 (MPEG-2 audio)
   and named `mp4a.69`; it was written 0x6B, which is MPEG-1 audio.
+- HLS and DASH media segments write their `mdat` header in the 32-bit size
+  form, the 64-bit form only past 4 GiB: AVPlayer played none of mkvgo's HLS.
+  Every segment is 8 bytes shorter. MP3 in fMP4 still does not play there.
+- The docs say what was measured on Apple players (docs/streaming.md, Apple
+  players): AVPlayer on macOS; iOS, tvOS and Safari not tested separately.
 
 ## [0.73.0] - 2026-11-27
 

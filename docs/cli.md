@@ -1193,7 +1193,7 @@ mkvgo to-hls video.mkv -o stream/ -segment 4
 mkvgo to-hls multi.mkv -o vf/    --keep-tracks 1,2      # "VF only": video + French audio, no other tracks
 mkvgo hls-segment multi.mkv master --keep-tracks 1,2,5  # same subset, on demand
 mkvgo to-hls video.mkv -o stream/ --sub-offset -350     # subtitles resynced 350ms earlier
-# serve stream/ over HTTP; play stream/master.m3u8 (hls.js/Safari) or stream/manifest.mpd (dash.js)
+# serve stream/ over HTTP; play stream/master.m3u8 (hls.js; Apple: streaming.md#apple-players) or stream/manifest.mpd (dash.js)
 
 # AES-128 encryption + signed URLs:
 mkvgo to-hls video.mkv -o stream/ --aes-key 00112233445566778899aabbccddeeff \

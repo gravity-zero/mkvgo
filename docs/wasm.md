@@ -396,8 +396,8 @@ the CLI's `--keep-lang`; ignored when `keepTracks` is set.
 
 Instead of driving MediaSource by hand, a Service Worker can make the WASM an
 **HLS origin**: it intercepts requests under a virtual path and answers them
-from `openHLS`/`openABR`, so a plain `<video>` (Safari) or hls.js (elsewhere)
-streams a local file - even one far larger than memory - with no server and no
+from `openHLS`/`openABR`, so hls.js - or a browser's native HLS, not tested in
+Safari - streams a local file - even one far larger than memory - with no server and no
 upload. The worker is just the fetch router; the `resource(name)` work is all
 WASM.
 
@@ -440,7 +440,7 @@ await navigator.serviceWorker.ready
 const id = 'sess1'
 navigator.serviceWorker.controller.postMessage({ type: 'open', id, inputs: files, opts: { segmentSeconds: 6 } })
 // on the { type:'ready', id } reply:
-video.src = `/__mkvgo__/${id}/master.m3u8`   // Safari; else hls.js.loadSource(...)
+video.src = `/__mkvgo__/${id}/master.m3u8`   // native HLS (not tested in Safari); else hls.js.loadSource(...)
 ```
 
 A complete runnable page is [`web/example/hls-sw.html`](../web/example/hls-sw.html)

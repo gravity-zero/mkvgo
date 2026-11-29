@@ -81,7 +81,7 @@ streaming, no transcoder involved. **One segment set, two manifests.**
 
 ```bash
 mkvgo to-hls video.mkv -o stream/    # → master.m3u8 + manifest.mpd + segments
-# serve stream/ over HTTP; play in hls.js / dash.js / Safari
+# serve stream/ over HTTP; play in hls.js / dash.js (Apple players: docs/streaming.md#apple-players)
 ```
 
 → Full guide: **[docs/streaming.md](docs/streaming.md)**

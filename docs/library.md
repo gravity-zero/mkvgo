@@ -1209,8 +1209,8 @@ DASH MPDs - says the same of a track, from one set of helpers
 (`mp4/manifest_attrs.go`):
 
 - Audio groups: one HLS audio group per codec (`aud-ac-3`, `aud-mp4a.40.2`)
-  when every language is in every group - Safari and AVPlayer list only the
-  variant's group, so a French AAC beside an English AC-3 stays one group `aud`
+  when every language is in every group - a player chooses among the group its
+  variant names (`AUDIO`, RFC 8216 4.3.4.2), so a French AAC beside an English AC-3 stays one group `aud`
   - one variant per group whose `CODECS` names the video and that group's
   codecs, and whose `BANDWIDTH` counts the video and the heaviest audio track
   of that group; one `DEFAULT=YES` per audio group, at most one in the

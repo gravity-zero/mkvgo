@@ -180,7 +180,7 @@ keyframes and independently decodable. Works on MKV/WebM **and** MP4/MOV.
 
 ```bash
 mkvgo to-hls video.mkv -o stream/ -segment 6
-# serve stream/ over HTTP; play master.m3u8 (hls.js/Safari) or manifest.mpd (dash.js)
+# serve stream/ over HTTP; play master.m3u8 (hls.js; Apple: streaming.md#apple-players) or manifest.mpd (dash.js)
 ```
 
 ```go
