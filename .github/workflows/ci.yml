@@ -67,9 +67,11 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      # The mp4 package runs 320-440 s under -race with coverage on the Windows runners and once took 601 s, past
+      # go test's 10 min default: the limit is raised so a slow runner is not read as a hang.
       - name: Test
         shell: bash
-        run: go test -race -coverprofile=coverage.out -covermode=atomic -coverpkg=./... ./...
+        run: go test -race -timeout 20m -coverprofile=coverage.out -covermode=atomic -coverpkg=./... ./...
 
       - name: Upload coverage reports to Codecov
         if: matrix.os == 'ubuntu-latest' && matrix.go-version == 'stable'
