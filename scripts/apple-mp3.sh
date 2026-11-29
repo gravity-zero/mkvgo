@@ -1,14 +1,17 @@
 #!/usr/bin/env sh
-# apple-mp3.sh - whether AVPlayer plays the MP3 of mkvgo's HLS output under the codec string the master announces
-# (macOS only).
+# apple-mp3.sh - what AVPlayer makes of the audio renditions of mkvgo's HLS output (macOS only).
 #
-# ffmpeg encodes H.264 + MP3 sources at 48 kHz (MPEG-1 audio, esds 0x6B, "mp4a.6B") and 22.05 kHz (MPEG-2 audio, esds
-# 0x69, "mp4a.69"), mkvgo packages them as HLS, a local HTTP server serves them and AVPlayer plays each muted
-# (scripts/apple-play.swift). Must pass: mkvgo's master and its audio playlist alone at both rates. Printed only: the
-# same bytes under a master rewritten to "mp4a.40.34", and the reference muxer's fMP4 HLS. The reference muxer's
-# MPEG-TS HLS is the control: when AVPlayer does not play it, the runner cannot play and nothing else is judged.
+# ffmpeg encodes H.264 sources with AAC at 48 kHz and MP3 at 48 kHz (MPEG-1 audio, esds 0x6B, "mp4a.6B") and 22.05 kHz
+# (MPEG-2 audio, esds 0x69, "mp4a.69"), mkvgo packages them as HLS, a local HTTP server serves them and AVPlayer plays
+# each muted (scripts/apple-play.swift). Pinned, so the job turns red when either changes:
+#   AAC   mkvgo's master and its audio playlist alone play;
+#   MP3   mkvgo's master and its audio playlist alone fail at both rates: AVPlayer does not play MP3 in fMP4 (see
+#         docs/streaming.md); a pass means Apple's player changed and the note is out of date.
+# Printed only: the MP3 bytes under a master rewritten to "mp4a.40.34", and the reference muxer's fMP4 HLS. The
+# reference muxer's MPEG-TS HLS with MP3 is the control: when AVPlayer does not play it, the runner cannot play and
+# nothing else is judged.
 #
-# Usage: sh scripts/apple-mp3.sh   (ffmpeg with libmp3lame, go, swiftc, python3 and curl on PATH)
+# Usage: sh scripts/apple-mp3.sh   (ffmpeg with libmp3lame and its AAC encoder, go, swiftc, python3 and curl on PATH)
 set -eu
 
 TMP=$(mktemp -d)
@@ -36,6 +39,9 @@ for rate in 48000 22050; do
   cp -R "$WWW/mkvgo_$rate/." "$WWW/old_$rate/"
   sed 's/mp4a\.6[9B]/mp4a.40.34/' "$WWW/mkvgo_$rate/master.m3u8" > "$WWW/old_$rate/master.m3u8"
 done
+ffmpeg -nostdin -v error -y -f lavfi -i "testsrc2=size=320x180:rate=25" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
+  -t 20 -map 0:v -map 1:a -c:v libx264 -preset veryfast -g 50 -pix_fmt yuv420p -c:a aac -b:a 96k -ac 2 "$TMP/aac_48000.mkv"
+"$TMP/mkvgo" to-hls "$TMP/aac_48000.mkv" -o "$WWW/mkvgo_aac" -segment 4 >/dev/null 2>"$TMP/to-hls.log" || { cat "$TMP/to-hls.log" >&2; exit 1; }
 for kind in mpegts fmp4; do
   mkdir -p "$WWW/ref_$kind"
   ffmpeg -nostdin -v error -y -i "$TMP/mp3_48000.mkv" -c copy -f hls -hls_segment_type "$kind" -hls_time 4 \
@@ -48,6 +54,7 @@ announced() { # announced <case> <string> : the master must name what the case s
     echo "  FAIL $1: the master does not announce $2:"; grep 'STREAM-INF' "$WWW/$1/master.m3u8" | sed 's/^/    /'; failed=1
   fi
 }
+announced mkvgo_aac mp4a.40.2
 announced mkvgo_48000 mp4a.6B
 announced mkvgo_22050 mp4a.69
 announced old_48000 mp4a.40.34
@@ -61,13 +68,19 @@ until curl -sf -o /dev/null "http://127.0.0.1:$PORT/ref_mpegts/master.m3u8"; do
   sleep 0.2
 done
 
-play() { # play <must|info> <label> <path> : plays http://127.0.0.1:PORT/<path> for 8 s, sets $verdict
+play() { # play <plays|fails|info> <label> <path> : plays http://127.0.0.1:PORT/<path> for 8 s, sets $verdict
   line=$("$TMP/apple-play" "http://127.0.0.1:$PORT/$3" 8 2>&1 | tail -1)
   verdict=${line%%|*}
   codecs=
   case "$3" in */master.m3u8) codecs=$(grep -o 'CODECS="[^"]*"' "$WWW/$3" | head -1 || true) ;; esac
-  if [ "$verdict" = ok ]; then mark=OK; elif [ "$1" = must ]; then mark=FAIL; failed=1; else mark=no; fi
-  echo "  $mark $2 ($3${codecs:+, $codecs}): $verdict (${line#*|})"
+  case "$1:$verdict" in
+    plays:ok | info:ok) mark="OK plays" ;;
+    fails:ok) mark="FAIL plays, expected to fail: AVPlayer changed, update the note in docs/streaming.md"; failed=1 ;;
+    fails:*) mark="OK fails as expected" ;;
+    plays:*) mark="FAIL does not play"; failed=1 ;;
+    *) mark="no" ;;
+  esac
+  echo "  $mark - $2 ($3${codecs:+, $codecs}): $verdict (${line#*|})"
 }
 echo "== AVPlayer, control"
 play info "reference muxer, MPEG-TS" ref_mpegts/master.m3u8
@@ -75,14 +88,17 @@ if [ "$verdict" != ok ]; then
   echo "apple-mp3: FAILED, AVPlayer does not play the control on this runner: nothing else is judged" >&2
   exit 1
 fi
-echo "== AVPlayer, mkvgo's HLS"
-play must "mkvgo 48 kHz, master" mkvgo_48000/master.m3u8
-play must "mkvgo 48 kHz, audio playlist alone" mkvgo_48000/audio1.m3u8
-play must "mkvgo 22.05 kHz, master" mkvgo_22050/master.m3u8
-play must "mkvgo 22.05 kHz, audio playlist alone" mkvgo_22050/audio1.m3u8
+echo "== AVPlayer, mkvgo's HLS with AAC: plays"
+play plays "mkvgo AAC 48 kHz, master" mkvgo_aac/master.m3u8
+play plays "mkvgo AAC 48 kHz, audio playlist alone" mkvgo_aac/audio1.m3u8
+echo "== AVPlayer, mkvgo's HLS with MP3: fails"
+play fails "mkvgo MP3 48 kHz, master" mkvgo_48000/master.m3u8
+play fails "mkvgo MP3 48 kHz, audio playlist alone" mkvgo_48000/audio1.m3u8
+play fails "mkvgo MP3 22.05 kHz, master" mkvgo_22050/master.m3u8
+play fails "mkvgo MP3 22.05 kHz, audio playlist alone" mkvgo_22050/audio1.m3u8
 echo "== AVPlayer, printed only"
-play info "mkvgo 48 kHz bytes, master rewritten" old_48000/master.m3u8
-play info "mkvgo 22.05 kHz bytes, master rewritten" old_22050/master.m3u8
+play info "mkvgo MP3 48 kHz bytes, master rewritten" old_48000/master.m3u8
+play info "mkvgo MP3 22.05 kHz bytes, master rewritten" old_22050/master.m3u8
 play info "reference muxer, fMP4" ref_fmp4/master.m3u8
 [ "$failed" = 0 ] || { echo "apple-mp3: FAILED" >&2; exit 1; }
 echo "apple-mp3: ALL PASS"

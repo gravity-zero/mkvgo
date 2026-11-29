@@ -31,5 +31,5 @@ jobs:
       - name: AVFoundation reads mkvgo's HLS output
         run: sh scripts/apple-check.sh
 
-      - name: AVPlayer plays the MP3 of mkvgo's HLS output
+      - name: AVPlayer reads mkvgo's HLS audio (AAC plays, MP3 in fMP4 fails)
         run: sh scripts/apple-mp3.sh
