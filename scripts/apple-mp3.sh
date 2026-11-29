@@ -52,6 +52,18 @@ for codec in aac libmp3lame; do
     -disposition:v:0 default -disposition:a:0 default "$TMP/default_$codec.mkv"
   "$TMP/mkvgo" to-hls "$TMP/default_$codec.mkv" -o "$WWW/default_$codec" -segment 4 >/dev/null 2>"$TMP/to-hls.log" || { cat "$TMP/to-hls.log" >&2; exit 1; }
 done
+# mkvgo's AAC presentation rewritten where its boxes differ from the reference muxer's (scripts/apple-fmp4-variants.py):
+# all the differences at once, each alone, and all but one, to tell which one AVPlayer refuses.
+SIX=flags,elst,mehd,tfhd,trun0
+SEVEN=$SIX,mdat32
+variant() { python3 scripts/apple-fmp4-variants.py "$WWW/$1" "$WWW/$2" "$3"; }
+variant default_aac var_six "$SIX"
+variant default_aac var_seven "$SEVEN"
+variant default_libmp3lame var_mp3_seven "$SEVEN"
+for c in flags elst mehd tfhd trun0 mdat32; do
+  variant default_aac "var_only_$c" "$c"
+  variant default_aac "var_but_$c" "$(echo "$SEVEN" | tr ',' '\n' | grep -vx "$c" | paste -sd, -)"
+done
 mkdir -p "$WWW/ref_fmp4_aac"
 ffmpeg -nostdin -v error -y -i "$TMP/aac_48000.mkv" -c copy -f hls -hls_segment_type fmp4 -hls_time 4 \
   -hls_playlist_type vod -master_pl_name master.m3u8 "$WWW/ref_fmp4_aac/index.m3u8"
@@ -127,5 +139,18 @@ play info "mkvgo AAC 48 kHz, default tracks, master" default_aac/master.m3u8
 play info "mkvgo AAC 48 kHz, default tracks, audio playlist alone" default_aac/audio1.m3u8
 play info "mkvgo MP3 48 kHz, default tracks, master" default_libmp3lame/master.m3u8
 play info "mkvgo MP3 48 kHz, default tracks, audio playlist alone" default_libmp3lame/audio1.m3u8
+echo "== AVPlayer, printed only: mkvgo's AAC (default tracks) with its boxes aligned on the reference muxer"
+play info "the six differences (flags elst mehd tfhd trun0), master" var_six/master.m3u8
+play info "the six differences, audio playlist alone" var_six/audio1.m3u8
+play info "the seven (six + mdat32), master" var_seven/master.m3u8
+play info "the seven, audio playlist alone" var_seven/audio1.m3u8
+for c in flags elst mehd tfhd trun0 mdat32; do
+  play info "$c alone, audio playlist alone" "var_only_$c/audio1.m3u8"
+done
+for c in flags elst mehd tfhd trun0 mdat32; do
+  play info "the seven but $c, audio playlist alone" "var_but_$c/audio1.m3u8"
+done
+play info "MP3 48 kHz (default tracks), the seven, master" var_mp3_seven/master.m3u8
+play info "MP3 48 kHz (default tracks), the seven, audio playlist alone" var_mp3_seven/audio1.m3u8
 [ "$failed" = 0 ] || { echo "apple-mp3: FAILED" >&2; exit 1; }
 echo "apple-mp3: ALL PASS"
