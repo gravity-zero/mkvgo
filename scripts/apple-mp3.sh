@@ -5,8 +5,9 @@
 # (MPEG-2 audio, esds 0x69, "mp4a.69"), mkvgo packages them as HLS, a local HTTP server serves them and AVPlayer plays
 # each muted (scripts/apple-play.swift). Pinned, so the job turns red when either changes:
 #   AAC   mkvgo's master and its audio playlist alone play;
-#   MP3   mkvgo's master and its audio playlist alone fail at both rates: AVPlayer does not play MP3 in fMP4 (see
-#         docs/streaming.md); a pass means Apple's player changed and the note is out of date.
+#   MP3   mkvgo's master and its audio playlist alone fail at both rates: AVPlayer does not play MP3 in fMP4, even
+#         with every box aligned on the reference muxer's (measured 2026-11-29; see docs/streaming.md); a pass means
+#         Apple's player changed and the note is out of date.
 # Printed only: the MP3 bytes under a master rewritten to "mp4a.40.34", and the reference muxer's fMP4 HLS. The
 # reference muxer's MPEG-TS HLS with MP3 is the control: when AVPlayer does not play it, the runner cannot play and
 # nothing else is judged. Printed beside it, as fMP4 controls: Apple's own fMP4 example stream (fetched from Apple)
@@ -51,18 +52,6 @@ for codec in aac libmp3lame; do
     -t 20 -map 0:v -map 1:a -c:v libx264 -preset veryfast -g 50 -pix_fmt yuv420p -c:a "$codec" -b:a 96k -ac 2 \
     -disposition:v:0 default -disposition:a:0 default "$TMP/default_$codec.mkv"
   "$TMP/mkvgo" to-hls "$TMP/default_$codec.mkv" -o "$WWW/default_$codec" -segment 4 >/dev/null 2>"$TMP/to-hls.log" || { cat "$TMP/to-hls.log" >&2; exit 1; }
-done
-# mkvgo's AAC presentation rewritten where its boxes differ from the reference muxer's (scripts/apple-fmp4-variants.py):
-# all the differences at once, each alone, and all but one, to tell which one AVPlayer refuses.
-SIX=flags,elst,mehd,tfhd,trun0
-SEVEN=$SIX,mdat32
-variant() { python3 scripts/apple-fmp4-variants.py "$WWW/$1" "$WWW/$2" "$3"; }
-variant default_aac var_six "$SIX"
-variant default_aac var_seven "$SEVEN"
-variant default_libmp3lame var_mp3_seven "$SEVEN"
-for c in flags elst mehd tfhd trun0 mdat32; do
-  variant default_aac "var_only_$c" "$c"
-  variant default_aac "var_but_$c" "$(echo "$SEVEN" | tr ',' '\n' | grep -vx "$c" | paste -sd, -)"
 done
 mkdir -p "$WWW/ref_fmp4_aac"
 ffmpeg -nostdin -v error -y -i "$TMP/aac_48000.mkv" -c copy -f hls -hls_segment_type fmp4 -hls_time 4 \
@@ -139,18 +128,5 @@ play info "mkvgo AAC 48 kHz, default tracks, master" default_aac/master.m3u8
 play info "mkvgo AAC 48 kHz, default tracks, audio playlist alone" default_aac/audio1.m3u8
 play info "mkvgo MP3 48 kHz, default tracks, master" default_libmp3lame/master.m3u8
 play info "mkvgo MP3 48 kHz, default tracks, audio playlist alone" default_libmp3lame/audio1.m3u8
-echo "== AVPlayer, printed only: mkvgo's AAC (default tracks) with its boxes aligned on the reference muxer"
-play info "the six differences (flags elst mehd tfhd trun0), master" var_six/master.m3u8
-play info "the six differences, audio playlist alone" var_six/audio1.m3u8
-play info "the seven (six + mdat32), master" var_seven/master.m3u8
-play info "the seven, audio playlist alone" var_seven/audio1.m3u8
-for c in flags elst mehd tfhd trun0 mdat32; do
-  play info "$c alone, audio playlist alone" "var_only_$c/audio1.m3u8"
-done
-for c in flags elst mehd tfhd trun0 mdat32; do
-  play info "the seven but $c, audio playlist alone" "var_but_$c/audio1.m3u8"
-done
-play info "MP3 48 kHz (default tracks), the seven, master" var_mp3_seven/master.m3u8
-play info "MP3 48 kHz (default tracks), the seven, audio playlist alone" var_mp3_seven/audio1.m3u8
 [ "$failed" = 0 ] || { echo "apple-mp3: FAILED" >&2; exit 1; }
 echo "apple-mp3: ALL PASS"
