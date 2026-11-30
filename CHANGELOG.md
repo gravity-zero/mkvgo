@@ -14,6 +14,16 @@ there are any; an older version moves to its series' file in
 
 - `subtitle.ParseASSReader` (and `matroska.ParseASSReader`) parses ASS/SSA
   from a reader.
+- `subtitle.ReaderToWebVTT` (and `matroska.SubtitleReaderToWebVTT`) converts
+  an SRT, ASS/SSA or WebVTT sidecar from a reader, the file's extension
+  saying the format; content that yields no cue is `ErrNoCues` as for a file.
+
+### Fixed
+
+- `MergeSubtitle` and `MergeASS` on Matroska read the subtitle file through
+  `Options.FS` when one is given, as the source is read: they opened it on
+  the local disk, so a subtitle on a remote source was not found. With an FS,
+  the subtitle file is now looked for there and no longer on the local disk.
 
 ## [0.74.0] - 2026-11-30
 

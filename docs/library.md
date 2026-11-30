@@ -1683,6 +1683,9 @@ err = mp4.ExtractSubtitleWebVTT(ctx, "movie.mp4", trackID, w)
 
 // External sidecar (.srt / .ass / .ssa / .vtt):
 err = subtitle.FileToWebVTT("subs.fr.srt", w)
+
+// The same sidecar from a reader the caller opened (a remote source), its extension saying the format:
+err = subtitle.ReaderToWebVTT(r, ".srt", w)
 ```
 
 S_TEXT/UTF8 (srt) and S_TEXT/WEBVTT pass through; S_TEXT/ASS and `.ass` files are flattened to plain text (override tags dropped, `\N`/`\h` converted). Cue ends come from the BlockDuration / sample duration; a cue that states none ends once read (`subtitle.ReadingMs`: 17 characters a second, between 1 and 7 s), at the next cue that starts after it or at the media's end, whichever comes first - the same rule in SRT, ASS and WebVTT extraction, in HLS (whose last segment bounds the last cue instead of the media's end) and in a remux to MP4. A `<` that no `>` closes is read as text. The lower-level pieces - `subtitle.Cue`, `WriteWebVTT`, `SRTToCues`, `ASSToCues`, `SettleCueEnds`, `CueEndMs`, `ReadingMs`, and the older fixed-default `ResolveCueEnds` - are exported for custom pipelines.
@@ -3363,6 +3366,8 @@ err := matroska.MergeSubtitle(ctx, "video.mkv", "subs.srt", "out.mkv", "eng", "E
 // ASS
 err := matroska.MergeASS(ctx, "video.mkv", "subs.ass", "out.mkv", "jpn", "Japanese")
 ```
+
+With an `Options.FS`, the subtitle file is read through it, as the source is and as `mp4.MergeSubtitle` reads its SRT.
 
 ---
 
