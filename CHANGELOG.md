@@ -8,7 +8,7 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
-## [0.74.0] - 2026-11-29
+## [0.74.0] - 2026-11-30
 
 ### Breaking
 
