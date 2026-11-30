@@ -26,6 +26,26 @@ func FuzzParseSRT(f *testing.F) {
 	})
 }
 
+// FuzzParseASS: any text read as ASS gives events or an error, never a panic, within the input's time budget, and
+// converts to WebVTT the same way.
+func FuzzParseASS(f *testing.F) {
+	f.Add([]byte("[Script Info]\nTitle: t\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,{\\i1}Hello{\\i0}\\Nworld\n"))
+	f.Add([]byte("\xef\xbb\xbf[events]\r\nFormat:\r\nDialogue: ,9:59:59.99,0:00:00.00,,,,,,,\r\nDialogue:\r\n"))
+	f.Add([]byte("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,before any section\n \u00a0\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		costguard.Fuzz(t, len(data), func() {
+			ass, err := ParseASSReader(bytes.NewReader(data))
+			if err != nil {
+				return
+			}
+			cues := ASSToCues(ass.Events)
+			SettleCueEnds(cues, 1<<40)
+			_ = WriteWebVTT(&bytes.Buffer{}, ShiftCues(cues, -1000))
+			_ = ReaderToWebVTT(bytes.NewReader(data), ".ass", &bytes.Buffer{})
+		})
+	})
+}
+
 // FuzzASSBlock: any Matroska ASS block flattens to text, never a panic.
 func FuzzASSBlock(f *testing.F) {
 	f.Add([]byte("0,0,Default,,0,0,0,,{\\i1}Hello{\\i0}\\Nworld"))
