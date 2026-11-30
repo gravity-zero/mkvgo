@@ -601,9 +601,12 @@ What is measured, by `scripts/apple-mp3.sh` on a macOS runner (AVPlayer, muted, 
 last run 2026-11-29):
 
 - mkvgo's HLS of an H.264 source with AAC plays, through `master.m3u8` and through the audio playlist alone.
-- MP3 in fMP4 does not play: mkvgo's master and its audio playlist fail at 48 kHz (`mp4a.6B`) and at 22.05 kHz
-  (`mp4a.69`), and so do the same bytes under a master announcing `mp4a.40.34`. The reference muxer's fMP4 HLS with
-  MP3 fails too, while its MPEG-TS HLS with MP3 plays.
+- MP3 in fMP4 does not play: mkvgo's master and its audio playlist fail at 48 kHz and at 22.05 kHz, announced
+  `mp4a.40.34` as under `mp4a.6B` / `mp4a.69`. The reference muxer's fMP4 HLS with MP3 fails too, while its MPEG-TS
+  HLS with MP3 plays.
+- MP3 is announced `mp4a.40.34`, the string of Apple's HLS spec, whatever object type its `esds` states (0x6B, or
+  0x69 at 24 kHz and under): under `mp4a.6B` / `mp4a.69`, Chrome 153 with hls.js 1.6.16 fell over on mkvgo's MP3,
+  where `mp4a.40.34` leaves the video playing without the MP3 audio (measured 2026-11-30).
 - A media segment's `mdat` header is the 32-bit size form, the 64-bit form only past 4 GiB. Earlier versions wrote the
   64-bit form on every segment, and AVPlayer played none of mkvgo's HLS.
 
