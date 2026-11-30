@@ -3,6 +3,7 @@ package subtitle
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -31,9 +32,14 @@ func ParseASS(path string) (*ASSFile, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return ParseASSReader(f)
+}
 
+// ParseASSReader parses ASS/SSA from r, as ParseASS does from a file - for a source the caller opened, through
+// its own filesystem.
+func ParseASSReader(r io.Reader) (*ASSFile, error) {
 	ass := &ASSFile{}
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 256*1024), 256*1024)
 
 	var headerLines []string
