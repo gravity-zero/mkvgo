@@ -16,12 +16,13 @@ import (
 )
 
 // MergeASS writes dstPath: srcPath with the ASS/SSA file assPath added as a subtitle track, its styles kept,
-// with the given language and name.
+// with the given language and name. The ASS file is read through the FS of the options, as the source is.
 func MergeASS(ctx context.Context, srcPath, assPath, dstPath string, lang, name string, opts ...mkv.Options) (err error) {
 	if err := oneopt.Check(opts); err != nil {
 		return err
 	}
-	ass, err := subtitle.ParseASS(assPath)
+	fs := mkv.FSFrom(opts)
+	ass, err := parseThroughFS(ctx, fs, assPath, subtitle.ParseASSReader)
 	if err != nil {
 		return fmt.Errorf("parse ASS: %w", err)
 	}
@@ -29,7 +30,6 @@ func MergeASS(ctx context.Context, srcPath, assPath, dstPath string, lang, name 
 		return fmt.Errorf("ASS file has no dialogue events")
 	}
 
-	fs := mkv.FSFrom(opts)
 	c, err := reader.OpenWithFS(ctx, srcPath, fs, reader.WithoutAttachmentData())
 	if err != nil {
 		return err

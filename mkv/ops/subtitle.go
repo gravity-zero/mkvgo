@@ -331,13 +331,25 @@ func decodeSubtitleCue(codec string, data []byte) string {
 	}
 }
 
+// parseThroughFS opens the subtitle file at path through fs, as the source is opened, and parses it.
+func parseThroughFS[T any](ctx context.Context, fs *mkv.FS, path string, parse func(io.Reader) (T, error)) (T, error) {
+	f, err := fs.DoOpenContext(ctx, path)
+	if err != nil {
+		var none T
+		return none, err
+	}
+	defer f.Close()
+	return parse(f)
+}
+
 // MergeSubtitle writes dstPath: srcPath with the SRT file srtPath added as a subtitle track with the given
-// language and name.
+// language and name. The SRT file is read through the FS of the options, as the source is.
 func MergeSubtitle(ctx context.Context, srcPath, srtPath, dstPath string, lang, name string, opts ...mkv.Options) (err error) {
 	if err := oneopt.Check(opts); err != nil {
 		return err
 	}
-	entries, err := subtitle.ParseSRT(srtPath)
+	fs := mkv.FSFrom(opts)
+	entries, err := parseThroughFS(ctx, fs, srtPath, subtitle.ParseSRTReader)
 	if err != nil {
 		return fmt.Errorf("parse SRT: %w", err)
 	}
@@ -345,7 +357,6 @@ func MergeSubtitle(ctx context.Context, srcPath, srtPath, dstPath string, lang, 
 		return fmt.Errorf("SRT file is empty")
 	}
 
-	fs := mkv.FSFrom(opts)
 	c, err := reader.OpenWithFS(ctx, srcPath, fs, reader.WithoutAttachmentData())
 	if err != nil {
 		return err
