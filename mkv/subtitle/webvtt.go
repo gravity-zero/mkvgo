@@ -2,13 +2,14 @@ package subtitle
 
 import (
 	"bufio"
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gravity-zero/mkvgo/internal/shown"
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -237,52 +238,101 @@ var ErrNoCues = errors.New("no subtitle cue recognized")
 // file with content that yields no cue is refused with ErrNoCues; a blank file
 // converts to an empty WebVTT.
 func FileToWebVTT(srcPath string, w io.Writer) error {
-	switch strings.ToLower(filepath.Ext(srcPath)) {
-	case ".vtt":
-		f, err := os.Open(srcPath)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		_, err = io.Copy(w, f)
-		return err
-	case ".ass", ".ssa":
-		ass, err := ParseASS(srcPath)
-		if err != nil {
-			return fmt.Errorf("parse ASS: %w", err)
-		}
-		cues := ASSToCues(ass.Events)
-		if err := noCueCheck(srcPath, len(cues), "ASS"); err != nil {
-			return err
-		}
-		return WriteWebVTT(w, cues)
-	case ".srt", "":
-		entries, err := ParseSRT(srcPath)
-		if err != nil {
-			return fmt.Errorf("parse SRT: %w", err)
-		}
-		cues := SRTToCues(entries)
-		if err := noCueCheck(srcPath, len(cues), "SRT"); err != nil {
-			return err
-		}
-		return WriteWebVTT(w, cues)
-	default:
-		return fmt.Errorf("unsupported subtitle file extension %q", filepath.Ext(srcPath))
-	}
-}
-
-// noCueCheck refuses with ErrNoCues when a parse produced no cue out of a file
-// that has content (anything but whitespace) in it.
-func noCueCheck(srcPath string, cues int, format string) error {
-	if cues > 0 {
-		return nil
-	}
-	data, err := os.ReadFile(srcPath)
+	format, err := webVTTSourceFormat(filepath.Ext(srcPath))
 	if err != nil {
 		return err
 	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		return nil
+	f, err := os.Open(srcPath)
+	if err != nil {
+		if format == "" {
+			return err
+		}
+		return fmt.Errorf("parse %s: %w", format, err)
 	}
-	return fmt.Errorf("%s: %w (%d bytes of content, none of it %s text - is the file UTF-8 %s?)", shown.Path(srcPath), ErrNoCues, len(data), format, format)
+	defer f.Close()
+	return toWebVTT(f, format, shown.Path(srcPath)+": ", w)
 }
+
+// ReaderToWebVTT converts the subtitle file read from r to WebVTT, as FileToWebVTT does a file - for a source the
+// caller opened, through its own filesystem. ext is the file's extension (filepath.Ext of its name), which says
+// the format as it does there.
+func ReaderToWebVTT(r io.Reader, ext string, w io.Writer) error {
+	format, err := webVTTSourceFormat(ext)
+	if err != nil {
+		return err
+	}
+	return toWebVTT(r, format, "", w)
+}
+
+// webVTTSourceFormat names the format an extension stands for, "" for WebVTT itself.
+func webVTTSourceFormat(ext string) (string, error) {
+	switch strings.ToLower(ext) {
+	case ".vtt":
+		return "", nil
+	case ".ass", ".ssa":
+		return "ASS", nil
+	case ".srt", "":
+		return "SRT", nil
+	}
+	return "", fmt.Errorf("unsupported subtitle file extension %q", ext)
+}
+
+// toWebVTT writes r, in format, as WebVTT; name starts the ErrNoCues refusal of content that yields no cue.
+func toWebVTT(r io.Reader, format, name string, w io.Writer) error {
+	if format == "" {
+		_, err := io.Copy(w, r)
+		return err
+	}
+	src := &contentReader{r: r}
+	var cues []Cue
+	if format == "ASS" {
+		ass, err := ParseASSReader(src)
+		if err != nil {
+			return fmt.Errorf("parse ASS: %w", err)
+		}
+		cues = ASSToCues(ass.Events)
+	} else {
+		entries, err := ParseSRTReader(src)
+		if err != nil {
+			return fmt.Errorf("parse SRT: %w", err)
+		}
+		cues = SRTToCues(entries)
+	}
+	if len(cues) == 0 && src.hasContent() {
+		return fmt.Errorf("%s%w (%d bytes of content, none of it %s text - is the file UTF-8 %s?)", name, ErrNoCues, src.n, format, format)
+	}
+	return WriteWebVTT(w, cues)
+}
+
+// contentReader counts the bytes read through it and notes whether any is anything but white space.
+type contentReader struct {
+	r       io.Reader
+	n       int64
+	content bool
+	cut     []byte // the start of a rune the last read ended inside
+}
+
+func (c *contentReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	if c.content || n == 0 {
+		return n, err
+	}
+	b := p[:n]
+	if len(c.cut) > 0 {
+		b = append(c.cut, b...)
+	}
+	for len(b) > 0 && utf8.FullRune(b) {
+		r, size := utf8.DecodeRune(b)
+		if !unicode.IsSpace(r) {
+			c.content = true
+			return n, err
+		}
+		b = b[size:]
+	}
+	c.cut = append([]byte(nil), b...)
+	return n, err
+}
+
+// hasContent: a rune the input stopped inside is content, as an undecodable byte is.
+func (c *contentReader) hasContent() bool { return c.content || len(c.cut) > 0 }

@@ -1263,6 +1263,12 @@ func SubtitleFileToWebVTT(srcPath string, w io.Writer) error {
 	return subtitle.FileToWebVTT(srcPath, w)
 }
 
+// SubtitleReaderToWebVTT is SubtitleFileToWebVTT for a reader the caller opened, ext being the file's extension.
+// See subtitle.ReaderToWebVTT.
+func SubtitleReaderToWebVTT(r io.Reader, ext string, w io.Writer) error {
+	return subtitle.ReaderToWebVTT(r, ext, w)
+}
+
 // MergeSubtitle writes dstPath: srcPath with an SRT file added as a subtitle track. See ops.MergeSubtitle.
 func MergeSubtitle(ctx context.Context, srcPath, srtPath, dstPath string, lang, name string, opts ...Options) error {
 	if err := oneopt.Check(opts); err != nil {
