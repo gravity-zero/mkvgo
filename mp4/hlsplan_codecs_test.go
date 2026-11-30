@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -79,7 +78,7 @@ func TestPlanCodecs(t *testing.T) {
 	}{
 		{"main tier, AAC", false, mkv.Track{Codec: "aac", CodecPrivate: fakeASC, SampleRate: &sr, Channels: &ch}, []byte{0xAA, 0x01}, 20, ".L", PlanCodec{TrackID: 2, Type: mkv.AudioTrack, Codec: "aac", RFC6381: "mp4a.40.2", Known: true}},
 		{"high tier, AAC", true, mkv.Track{Codec: "aac", CodecPrivate: fakeASC, SampleRate: &sr, Channels: &ch}, []byte{0xAA, 0x01}, 20, ".H", PlanCodec{TrackID: 2, Type: mkv.AudioTrack, Codec: "aac", RFC6381: "mp4a.40.2", Known: true}},
-		{"main tier, MP3", false, mkv.Track{Codec: "A_MPEG/L3", SampleRate: &sr, Channels: &ch}, mp3Frame48k, 24, ".L", PlanCodec{TrackID: 2, Type: mkv.AudioTrack, Codec: "A_MPEG/L3", RFC6381: "mp4a.6B", Known: true}},
+		{"main tier, MP3", false, mkv.Track{Codec: "A_MPEG/L3", SampleRate: &sr, Channels: &ch}, mp3Frame48k, 24, ".L", PlanCodec{TrackID: 2, Type: mkv.AudioTrack, Codec: "A_MPEG/L3", RFC6381: "mp4a.40.34", Known: true}},
 		{"high tier, DTS-HD", true, mkv.Track{Codec: "dts", Profile: "DTS-HD MA", SampleRate: &sr, Channels: &ch}, dtsCoreFrame, 10, ".H", PlanCodec{TrackID: 2, Type: mkv.AudioTrack, Codec: "dts"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,9 +116,11 @@ func TestPlanCodecs(t *testing.T) {
 	}
 }
 
-// TestPlanCodecsNameTheServedEsds: an mp4a string opens with the objectTypeIndication of the esds the audio init
-// serves, so a player that picks its decoder from CODECS and one that reads the entry agree. MP3 was announced
-// mp4a.40.34 over an entry stating 0x6B, and stated 0x6B (MPEG-1 audio) at the MPEG-2 sample rates too.
+// TestPlanCodecsNameTheServedEsds: the audio init states the right objectTypeIndication (0x6B MPEG-1 audio, 0x69 at
+// the MPEG-2 rates; mkvgo wrote 0x6B at every rate), and the master names an MP3 track mp4a.40.34 at every rate, as
+// Apple's HLS spec and the reference muxer do. Measured 2026-11-30: announced mp4a.6B or mp4a.69, mkvgo's MP3 brought
+// down the whole browser in Chrome 153 with hls.js 1.6.16, where mp4a.40.34 left the video playing; Media3 plays both,
+// AVPlayer neither, and plays MP3 as packed audio only under mp4a.40.34.
 func TestPlanCodecsNameTheServedEsds(t *testing.T) {
 	sr, low, ch := 48000.0, 22050.0, uint8(2)
 	for _, tc := range []struct {
@@ -128,10 +129,11 @@ func TestPlanCodecsNameTheServedEsds(t *testing.T) {
 		frame   []byte
 		frameMs int64
 		oti     byte
+		codec   string // what the listed string is, or opens with
 	}{
-		{"AAC", mkv.Track{Codec: "aac", CodecPrivate: fakeASC, SampleRate: &sr, Channels: &ch}, []byte{0xAA, 0x01}, 20, 0x40},
-		{"MP3 at 48 kHz, MPEG-1", mkv.Track{Codec: "A_MPEG/L3", SampleRate: &sr, Channels: &ch}, mp3Frame48k, 24, 0x6B},
-		{"MP3 at 22.05 kHz, MPEG-2", mkv.Track{Codec: "A_MPEG/L3", SampleRate: &low, Channels: &ch}, []byte{0xFF, 0xF3, 0x80, 0x00}, 26, 0x69},
+		{"AAC", mkv.Track{Codec: "aac", CodecPrivate: fakeASC, SampleRate: &sr, Channels: &ch}, []byte{0xAA, 0x01}, 20, 0x40, "mp4a.40."},
+		{"MP3 at 48 kHz, MPEG-1", mkv.Track{Codec: "A_MPEG/L3", SampleRate: &sr, Channels: &ch}, mp3Frame48k, 24, 0x6B, "mp4a.40.34"},
+		{"MP3 at 22.05 kHz, MPEG-2", mkv.Track{Codec: "A_MPEG/L3", SampleRate: &low, Channels: &ch}, []byte{0xFF, 0xF3, 0x80, 0x00}, 26, 0x69, "mp4a.40.34"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan, err := PlanHLS(context.Background(), codecsSource(t, false, tc.audio, tc.frame, tc.frameMs), Options{SegmentMs: 2000})
@@ -155,8 +157,8 @@ func TestPlanCodecsNameTheServedEsds(t *testing.T) {
 			}
 			listed := plan.Codecs()[1].RFC6381
 			t.Logf("esds objectTypeIndication 0x%02X, listed %q", oti, listed)
-			if want := fmt.Sprintf("mp4a.%02X", oti); listed != want && !strings.HasPrefix(listed, want+".") {
-				t.Errorf("listed %q over an esds stating objectTypeIndication 0x%02X, want %q", listed, oti, want)
+			if !strings.HasPrefix(listed, tc.codec) || strings.HasSuffix(tc.codec, ".34") && listed != tc.codec {
+				t.Errorf("listed %q over an esds stating objectTypeIndication 0x%02X, want %q", listed, oti, tc.codec)
 			}
 		})
 	}

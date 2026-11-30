@@ -62,7 +62,7 @@ func rfc6381Codec(t *outTrack) string {
 		}
 		return fmt.Sprintf("mp4a.40.%d", aot)
 	case "A_MPEG/L3":
-		return fmt.Sprintf("mp4a.%02X", mp3ObjectType(&t.mkv)) // the objectTypeIndication mp3Entry writes
+		return "mp4a.40.34" // Apple's HLS spec; mp4a.6B / mp4a.69 brought Chrome down under hls.js (measured 2026-11-30)
 	case "ac3":
 		return "ac-3"
 	case "eac3":
