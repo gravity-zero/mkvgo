@@ -1291,10 +1291,11 @@ func MergeWithSubtitles(ctx context.Context, basePath, srtPath, dstPath string, 
 // --- Subtitle parsers ---
 
 // The subtitle file parsers and the ASS time formatter of package subtitle: ParseSRT and ParseSRTReader read
-// SubRip, ParseASS reads ASS/SSA, FormatASSTimestamp formats milliseconds as an ASS time.
+// SubRip, ParseASS and ParseASSReader read ASS/SSA, FormatASSTimestamp formats milliseconds as an ASS time.
 var (
 	ParseSRT           = subtitle.ParseSRT
 	ParseSRTReader     = subtitle.ParseSRTReader
 	ParseASS           = subtitle.ParseASS
+	ParseASSReader     = subtitle.ParseASSReader
 	FormatASSTimestamp = subtitle.FormatASSTimestamp
 )

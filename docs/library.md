@@ -3341,6 +3341,9 @@ assFile, err := subtitle.ParseASS("subs.ass")
 // Each subtitle.ASSEvent{StartMs, EndMs, Fields}
 ```
 
+`subtitle.ParseASSReader(r)` parses a reader the caller opened, as `ParseSRTReader` does for SRT, event for event
+as `ParseASS` parses a file.
+
 ### Extract from MKV
 
 ```go

@@ -8,6 +8,13 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
+## [Unreleased]
+
+### Added
+
+- `subtitle.ParseASSReader` (and `matroska.ParseASSReader`) parses ASS/SSA
+  from a reader.
+
 ## [0.74.0] - 2026-11-30
 
 ### Breaking
