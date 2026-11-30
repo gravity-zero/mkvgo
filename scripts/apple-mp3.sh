@@ -1,14 +1,15 @@
 #!/usr/bin/env sh
 # apple-mp3.sh - what AVPlayer makes of the audio renditions of mkvgo's HLS output (macOS only).
 #
-# ffmpeg encodes H.264 sources with AAC at 48 kHz and MP3 at 48 kHz (MPEG-1 audio, esds 0x6B, "mp4a.6B") and 22.05 kHz
-# (MPEG-2 audio, esds 0x69, "mp4a.69"), mkvgo packages them as HLS, a local HTTP server serves them and AVPlayer plays
+# ffmpeg encodes H.264 sources with AAC at 48 kHz and MP3 at 48 kHz (MPEG-1 audio, esds 0x6B) and 22.05 kHz (MPEG-2
+# audio, esds 0x69), both announced "mp4a.40.34"; mkvgo packages them as HLS, a local HTTP server serves them and AVPlayer plays
 # each muted (scripts/apple-play.swift). Pinned, so the job turns red when either changes:
 #   AAC   mkvgo's master and its audio playlist alone play;
 #   MP3   mkvgo's master and its audio playlist alone fail at both rates: AVPlayer does not play MP3 in fMP4, even
 #         with every box aligned on the reference muxer's (measured 2026-11-29; see docs/streaming.md); a pass means
 #         Apple's player changed and the note is out of date.
-# Printed only: the MP3 bytes under a master rewritten to "mp4a.40.34", and the reference muxer's fMP4 HLS. The
+# Printed only: the MP3 bytes under a master rewritten to the esds' own object type ("mp4a.6B", "mp4a.69", what 0.74.0
+# candidates announced before Chrome was seen to fall over them under hls.js), and the reference muxer's fMP4 HLS. The
 # reference muxer's MPEG-TS HLS with MP3 is the control: when AVPlayer does not play it, the runner cannot play and
 # nothing else is judged. Printed beside it, as fMP4 controls: Apple's own fMP4 example stream (fetched from Apple)
 # and the reference muxer's fMP4 HLS with AAC.
@@ -40,7 +41,8 @@ for rate in 48000 22050; do
   "$TMP/mkvgo" to-hls "$TMP/mp3_$rate.mkv" -o "$WWW/mkvgo_$rate" -segment 4 >/dev/null 2>"$TMP/to-hls.log" || { cat "$TMP/to-hls.log" >&2; exit 1; }
   mkdir -p "$WWW/old_$rate"
   cp -R "$WWW/mkvgo_$rate/." "$WWW/old_$rate/"
-  sed 's/mp4a\.6[9B]/mp4a.40.34/' "$WWW/mkvgo_$rate/master.m3u8" > "$WWW/old_$rate/master.m3u8"
+  oti=mp4a.6B; [ "$rate" = 22050 ] && oti=mp4a.69
+  sed "s/mp4a\.40\.34/$oti/" "$WWW/mkvgo_$rate/master.m3u8" > "$WWW/old_$rate/master.m3u8"
 done
 ffmpeg -nostdin -v error -y -f lavfi -i "testsrc2=size=320x180:rate=25" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
   -t 20 -map 0:v -map 1:a -c:v libx264 -preset veryfast -g 50 -pix_fmt yuv420p -c:a aac -b:a 96k -ac 2 "$TMP/aac_48000.mkv"
@@ -69,10 +71,10 @@ announced() { # announced <case> <string> : the master must name what the case s
   fi
 }
 announced mkvgo_aac mp4a.40.2
-announced mkvgo_48000 mp4a.6B
-announced mkvgo_22050 mp4a.69
-announced old_48000 mp4a.40.34
-announced old_22050 mp4a.40.34
+announced mkvgo_48000 mp4a.40.34
+announced mkvgo_22050 mp4a.40.34
+announced old_48000 mp4a.6B
+announced old_22050 mp4a.69
 
 python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$WWW" >"$TMP/http.log" 2>&1 &
 SRV=$!
@@ -120,8 +122,8 @@ play fails "mkvgo MP3 48 kHz, audio playlist alone" mkvgo_48000/audio1.m3u8
 play fails "mkvgo MP3 22.05 kHz, master" mkvgo_22050/master.m3u8
 play fails "mkvgo MP3 22.05 kHz, audio playlist alone" mkvgo_22050/audio1.m3u8
 echo "== AVPlayer, printed only"
-play info "mkvgo MP3 48 kHz bytes, master rewritten" old_48000/master.m3u8
-play info "mkvgo MP3 22.05 kHz bytes, master rewritten" old_22050/master.m3u8
+play info "mkvgo MP3 48 kHz bytes, master rewritten to mp4a.6B" old_48000/master.m3u8
+play info "mkvgo MP3 22.05 kHz bytes, master rewritten to mp4a.69" old_22050/master.m3u8
 play info "reference muxer, fMP4" ref_fmp4/master.m3u8
 echo "== AVPlayer, printed only: sources with their tracks flagged default"
 play info "mkvgo AAC 48 kHz, default tracks, master" default_aac/master.m3u8
