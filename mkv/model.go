@@ -873,13 +873,15 @@ type DroppedTrack struct {
 	Reason string    `json:"reason"`
 }
 
-// TrackInput is one track ops.Mux takes from a source file, with the language, name and default flag it gets.
+// TrackInput is one track ops.Mux takes from a source file, with the language, name, default and forced flags it gets.
 type TrackInput struct {
 	SourcePath string
 	TrackID    uint64
 	Language   string
 	Name       string
 	IsDefault  bool
+	// IsForced replaces the track's forced flag; nil keeps the source's.
+	IsForced *bool
 }
 
 // MergeInput is one source of ops.Merge and the tracks taken from it (all when empty).

@@ -71,6 +71,9 @@ func trackInputOverride(ti mkv.TrackInput) func(*mkv.Track) {
 			t.Name = ti.Name
 		}
 		t.IsDefault = ti.IsDefault
+		if ti.IsForced != nil {
+			t.IsForced = *ti.IsForced
+		}
 	}
 }
 
