@@ -5,7 +5,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
@@ -218,24 +220,48 @@ func plausibleBoxType(typ string) bool {
 	return true
 }
 
-// diagnoseTracks derives each track's presentation delay from its edit list
-// and turns audio delays beyond the threshold into findings. Fragmented
-// sources are skipped entirely (their timelines live in the fragments).
+// diagnoseTracks turns the audio delays of the edit lists (audioDelaysFromMoov) into the report's values and, beyond
+// the threshold, into findings.
 func diagnoseTracks(moovPayload []byte, d *mkv.Diagnosis) error {
-	boxes, err := iterBoxes(moovPayload)
+	delays, err := audioDelaysFromMoov(moovPayload)
 	if err != nil {
 		return err
 	}
+	for _, num := range slices.Sorted(maps.Keys(delays)) {
+		delay := delays[num]
+		d.AudioDelaysNs[num] = delay
+		if delay >= diagnoseDelayThresholdNs {
+			d.Findings = append(d.Findings, mkv.Finding{
+				Kind:    mkv.FindingAudioDelay,
+				Detail:  fmt.Sprintf("audio track %d is presented %dms after the video (edit list)", num, delay/1_000_000),
+				Remedy:  fmt.Sprintf("mkvgo retime --shift %d=-%d", num, delay/1_000_000),
+				Track:   num,
+				DelayNs: delay,
+			})
+		}
+	}
+	return nil
+}
+
+// audioDelaysFromMoov derives, from each track's edit list, how late every audio track is presented against the
+// earliest video, by the track number the probe and retime use. A fragmented moov gives an empty map: its
+// timelines live in the fragments.
+func audioDelaysFromMoov(moovPayload []byte) (map[uint64]int64, error) {
+	delays := map[uint64]int64{}
+	boxes, err := iterBoxes(moovPayload)
+	if err != nil {
+		return nil, err
+	}
 	if _, fragmented := findMemBox(boxes, "mvex"); fragmented {
-		return nil
+		return delays, nil
 	}
 	mvhd, ok := findMemBox(boxes, "mvhd")
 	if !ok {
-		return fmt.Errorf("moov without mvhd")
+		return nil, fmt.Errorf("moov without mvhd")
 	}
 	movieTS, _ := parseMovieHeader(mvhd.payload)
 	if movieTS == 0 {
-		return fmt.Errorf("mvhd declares no timescale")
+		return nil, fmt.Errorf("mvhd declares no timescale")
 	}
 
 	type trackDelay struct {
@@ -296,19 +322,42 @@ func diagnoseTracks(moovPayload []byte, d *mkv.Diagnosis) error {
 		if t.handler != "soun" {
 			continue
 		}
-		delay := t.ns - videoAnchor
-		d.AudioDelaysNs[t.num] = delay
-		if delay >= diagnoseDelayThresholdNs {
-			d.Findings = append(d.Findings, mkv.Finding{
-				Kind:    mkv.FindingAudioDelay,
-				Detail:  fmt.Sprintf("audio track %d is presented %dms after the video (edit list)", t.num, delay/1_000_000),
-				Remedy:  fmt.Sprintf("mkvgo retime --shift %d=-%d", t.num, delay/1_000_000),
-				Track:   t.num,
-				DelayNs: delay,
-			})
-		}
+		delays[t.num] = t.ns - videoAnchor
 	}
-	return nil
+	return delays, nil
+}
+
+// AudioStartDelays returns, for each audio track (by the track number the probe and retime use), how late its
+// presentation starts against the video's, in nanoseconds: the leading empty edit of its edit list less the
+// earliest video track's, 0 as the anchor without video. Negated, it is the shift RetimeTracks takes to cancel
+// it. Only the moov is read. A fragmented file gives an empty map, its timelines living in the fragments: a
+// track absent from the map was not measured, one present at 0 has no delay.
+func AudioStartDelays(ctx context.Context, path string, opts ...Options) (map[uint64]int64, error) {
+	if err := oneopt.Check(opts); err != nil {
+		return nil, err
+	}
+	o := optionsFrom(opts)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f, err := o.FS.DoOpen(path)
+	if err != nil {
+		return nil, errf("audio delays: %w", err)
+	}
+	defer f.Close()
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, errf("audio delays: %w", err)
+	}
+	moov, err := readMoov(f, size)
+	if err != nil {
+		return nil, errf("audio delays: %s: %w", shown.Path(path), err)
+	}
+	delays, err := audioDelaysFromMoov(moov)
+	if err != nil {
+		return nil, errf("audio delays: %s: %w", shown.Path(path), err)
+	}
+	return delays, nil
 }
 
 // trakHandler returns the trak's mdia/hdlr handler fourcc ("vide", "soun",

@@ -107,6 +107,35 @@ func Diagnose(ctx context.Context, path string, opts ...matroska.Options) (*mkv.
 	return mp4.Diagnose(ctx, path, mp4.Options{FS: o.FS})
 }
 
+// AudioStartDelays returns how late each audio track starts against the video, in nanoseconds, whatever the
+// container, keyed by the track number retime takes: negated, the shift RetimeTracks takes to cancel it.
+//
+//   - Matroska/WebM -> matroska.AudioStartDelays: the track's first block against the first video KEYFRAME (the
+//     earliest block of any track without video), from the head and the first clusters;
+//   - MP4/MOV -> mp4.AudioStartDelays: the track's leading empty edit against the earliest video track's, from
+//     the moov alone.
+//
+// A track absent from the map was not measured (no block within the bounded scan, a fragmented MP4); one present
+// at 0 has no delay. The anchor is not a prober's stream start_time: on a Matroska whose video opens on frames
+// ahead of its first keyframe, the two differ by that lead.
+func AudioStartDelays(ctx context.Context, path string, opts ...matroska.Options) (map[uint64]int64, error) {
+	if err := oneopt.Check(opts); err != nil {
+		return nil, err
+	}
+	o := matroska.Options{}
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	format, err := sniffContainer(path, &o)
+	if err != nil {
+		return nil, err
+	}
+	if format == "mkv" {
+		return matroska.AudioStartDelays(ctx, path, opts...)
+	}
+	return mp4.AudioStartDelays(ctx, path, mp4.Options{FS: o.FS})
+}
+
 // sniffContainer classifies path from its first bytes: "mkv" for an EBML
 // header (Matroska/WebM), "mp4" for an ISO-BMFF box structure.
 func sniffContainer(path string, o *matroska.Options) (string, error) {

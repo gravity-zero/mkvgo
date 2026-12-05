@@ -216,3 +216,31 @@ func TestSniffRoutesAMOVOpeningOnPnot(t *testing.T) {
 		t.Errorf("title %v, err %v", c, err)
 	}
 }
+
+// TestAudioStartDelaysRoutesByContent: one entry for both containers, the engine picked from the first bytes, the
+// delay keyed by the track number retime takes.
+func TestAudioStartDelaysRoutesByContent(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	mkvPath := routerFixtureMKV(t, dir) // audio +300ms
+	mp4Path := filepath.Join(dir, "mislabeled.mkv")
+	if err := mp4.RemuxToMP4(ctx, mkvPath, mp4Path); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{mkvPath, mp4Path} {
+		delays, err := AudioStartDelays(ctx, path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if len(delays) != 1 || delays[2] != 300_000_000 {
+			t.Errorf("%s: delays = %v, want track 2 at 300ms", path, delays)
+		}
+	}
+	junk := filepath.Join(dir, "junk.bin")
+	if err := os.WriteFile(junk, []byte("this is neither container"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AudioStartDelays(ctx, junk); err == nil {
+		t.Error("a file of neither container gave delays")
+	}
+}
