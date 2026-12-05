@@ -47,6 +47,10 @@ const vfrOutlierPercent = 1
 // with over 64 distinct frame durations is variable by any reading.
 const frameDeltaHistogramCap = 64
 
+// frameSizeHistogramCap bounds the distinct audio frame sizes Analyze tells apart: a constant-bitrate track holds
+// one or two, and a track past the cap is variable by any reading.
+const frameSizeHistogramCap = 256
+
 // frameReorderWindow is the sliding-window depth used to restore presentation
 // order over video frame timecodes before frame-duration deltas are measured:
 // Matroska stores blocks in decode order carrying presentation timecodes, so
@@ -128,6 +132,18 @@ type TrackStats struct {
 	// exposed so a consumer can apply its own cutoff. 0 for a clean CFR track
 	// or when no measurement was possible.
 	FrameDurationOutlierFrac float64 `json:"frame_duration_outlier_frac,omitempty"`
+	// MinFrameBytes and MaxFrameBytes are the smallest and largest frame payload of an AUDIO track, lacing
+	// expanded as Frames is; zero for the other tracks. An average hides a splice: on a constant-bitrate codec, a
+	// track whose frames change size at a join decodes without an error and plays silent.
+	MinFrameBytes int64 `json:"min_frame_bytes,omitempty"`
+	MaxFrameBytes int64 `json:"max_frame_bytes,omitempty"`
+	// DistinctFrameSizes is how many different frame sizes the audio track holds, counted up to
+	// frameSizeHistogramCap: one more than the cap means "more than the cap".
+	DistinctFrameSizes int `json:"distinct_frame_sizes,omitempty"`
+	// FrameSizeChanges counts the audio frames whose size differs from the frame before, in stored order, and
+	// FirstFrameSizeChangeMs is the time of the first one (meaningful when FrameSizeChanges is not 0).
+	FrameSizeChanges       int64 `json:"frame_size_changes,omitempty"`
+	FirstFrameSizeChangeMs int64 `json:"first_frame_size_change_ms,omitempty"`
 }
 
 // AnalyzeReport is the result of a structural, no-decode stream-statistics
@@ -224,6 +240,33 @@ type trackAcc struct {
 	fdDeltas     int64           // total consecutive deltas observed
 	fdDeltaCount map[int64]int64 // distinct delta -> occurrences, capped
 	fdDeltaOther int64           // deltas past the histogram cap (outliers)
+
+	// Frame sizes (audio only): the extremes, the distinct sizes up to frameSizeHistogramCap (fsOver once past
+	// it), and the frames that differ from the one before - never the sizes themselves.
+	fsMin, fsMax, fsPrev int64
+	fsSizes              map[int64]struct{}
+	fsOver               bool
+	fsChanges, fsFirstAt int64
+}
+
+// observeFrameSize feeds one audio frame's size, in stored order, into the frame-size summary.
+func (a *trackAcc) observeFrameSize(tc, size int64) {
+	if a.frames == 1 {
+		a.fsMin, a.fsMax, a.fsSizes = size, size, map[int64]struct{}{}
+	} else if size != a.fsPrev {
+		if a.fsChanges == 0 {
+			a.fsFirstAt = tc
+		}
+		a.fsChanges++
+	}
+	a.fsMin, a.fsMax, a.fsPrev = min(a.fsMin, size), max(a.fsMax, size), size
+	if _, seen := a.fsSizes[size]; !seen {
+		if len(a.fsSizes) < frameSizeHistogramCap {
+			a.fsSizes[size] = struct{}{}
+		} else {
+			a.fsOver = true
+		}
+	}
 }
 
 // pushFrameTime feeds one video frame's presentation timecode (in stored,
@@ -361,6 +404,9 @@ func (a *trackAcc) observe(tc, durMs, size int64, keyframe, newPacket bool) {
 		a.keyframes++
 	}
 	a.bytes += size
+	if a.track.Type == mkv.AudioTrack {
+		a.observeFrameSize(tc, size)
+	}
 
 	if durMs > 0 {
 		a.haveDuration = true
@@ -555,6 +601,14 @@ func finishAnalyzeReport(report *AnalyzeReport, tracks []mkv.Track, accs map[uin
 		if span := acc.durationMs - report.StartMs; span > 0 {
 			ts.AvgBitrateBps = acc.bytes * 8 * 1000 / span
 			ts.FrameRateAvg = float64(acc.frames) * 1000 / float64(span)
+		}
+		if t.Type == mkv.AudioTrack && acc.frames > 0 {
+			ts.MinFrameBytes, ts.MaxFrameBytes = acc.fsMin, acc.fsMax
+			ts.DistinctFrameSizes = len(acc.fsSizes)
+			if acc.fsOver {
+				ts.DistinctFrameSizes++
+			}
+			ts.FrameSizeChanges, ts.FirstFrameSizeChangeMs = acc.fsChanges, acc.fsFirstAt
 		}
 		if t.Type == mkv.VideoTrack {
 			acc.drainFrameTimes()

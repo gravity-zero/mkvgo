@@ -62,6 +62,13 @@ func printAnalyzeReport(r *matroska.AnalyzeReport) {
 		}
 		fmt.Printf("  avg %d kb/s, peak %d kb/s, duration %s, %s\n",
 			ts.AvgBitrateBps/1000, ts.PeakBitrateBps/1000, FmtMs(ts.DurationMs), fps)
+		if ts.MaxFrameBytes > 0 {
+			sizes := fmt.Sprintf("  frame sizes: %d to %d bytes, %d distinct", ts.MinFrameBytes, ts.MaxFrameBytes, ts.DistinctFrameSizes)
+			if ts.FrameSizeChanges > 0 {
+				sizes += fmt.Sprintf(", %d change(s), the first at %s", ts.FrameSizeChanges, FmtMs(ts.FirstFrameSizeChangeMs))
+			}
+			fmt.Println(sizes)
+		}
 		if ts.Type == string(mkv.VideoTrack) && ts.MaxGopFrames > 0 {
 			fmt.Printf("  GOP: min %d, max %d, avg %.1f frames; keyframe every ~%dms (max %dms at %s); reordered=%v\n",
 				ts.MinGopFrames, ts.MaxGopFrames, ts.AvgGopFrames, ts.KeyframeEveryMsAvg,
