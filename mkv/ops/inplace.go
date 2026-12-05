@@ -50,7 +50,9 @@ func EditInPlace(ctx context.Context, path string, edit func(*mkv.Container), op
 	if err != nil {
 		return err
 	}
-	applyEdit(c, edit)
+	if err := applyEdit(c, edit); err != nil {
+		return err
+	}
 	syncDurationMs(c)
 
 	region, err := findMetadataRegion(path, fs)
