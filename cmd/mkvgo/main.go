@@ -55,6 +55,8 @@ func main() {
 		commands.CmdDemux(args)
 	case "mux":
 		commands.CmdMux(args)
+	case "reinterleave":
+		commands.CmdReinterleave(args)
 	case "remove-track":
 		commands.CmdRemoveTrack(args)
 	case "add-track":
@@ -200,6 +202,7 @@ Commands:
   demux         Extract tracks to raw streams (MKV/WebM or MP4)
   mux           Combine tracks into one file (MKV/WebM or MP4)
   remove-track  Remove tracks (MKV/WebM or MP4)
+  reinterleave  Rewrite a Matroska with its blocks in time order across the tracks
   add-track     Add a track from another file of the same container
   edit          Edit metadata from JSON (arg or stdin)
   edit-title    Change the container title (MKV/WebM or MP4)

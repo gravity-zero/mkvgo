@@ -118,6 +118,7 @@ var CmdUsage = map[string]string{
 	"mux":                "mkvgo mux -o <out.mkv|.mp4> <file:trackID> [<file:trackID> ...] (all MKV/WebM or all MP4/MOV)",
 	"merge":              "mkvgo merge -o <out.mkv|.mp4> <file1> [<file2> ...] (all MKV/WebM or all MP4/MOV)",
 	"merge-subtitle":     "mkvgo merge-subtitle <file.mkv|.mp4> -o <out> <subtitle> [-format srt|ass (default: from extension; MP4: srt only)] [-lang code (default: und)] [-name text]",
+	"reinterleave":       "mkvgo reinterleave <file.mkv> -o <out.mkv>",
 	"remove-track":       "mkvgo remove-track <file.mkv|.mp4> -o <out> -t <trackID,...>",
 	"add-track":          "mkvgo add-track <file.mkv|.mp4> -o <out> <source:trackID> [-lang code] [-name text]",
 	"edit":               "mkvgo edit <file.mkv|.mp4> -o <out> '<json>' (or - for stdin)",

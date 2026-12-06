@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -692,6 +693,20 @@ type mergeSource struct {
 	path  string
 	scale int64
 	remap map[uint64]uint64
+	// only, when not 0, is the one source track this reader delivers: the others' blocks are passed over, so
+	// several sources on one file each follow their own track through it.
+	only uint64
+}
+
+// storedOutOfOrder reports whether a source delivers several tracks through one reader: the case where a block
+// behind its cluster's reach means a file stored in blocks, which a reader a track (Reinterleave) puts in order.
+func storedOutOfOrder(sources []mergeSource) bool {
+	for _, s := range sources {
+		if s.only == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // trackStats accumulates one output track's media statistics while streaming,
@@ -794,6 +809,9 @@ func streamMergeToWriter(ctx context.Context, mw *writer.MKVWriter, outScale int
 			f.Close()
 			return nil, err
 		}
+		if src.only != 0 {
+			br.KeepTracks(src.only)
+		}
 		if progress != nil {
 			idx := i
 			br.SetProgress(func(p, _ int64) {
@@ -819,6 +837,9 @@ func streamMergeToWriter(ctx context.Context, mw *writer.MKVWriter, outScale int
 		}
 		err := mw.WriteClusterWithCues(max(clusterTS, 0), outScale, cluster) // a Cluster Timestamp is unsigned
 		cluster = cluster[:0]
+		if errors.Is(err, writer.ErrBlockOutOfCluster) && storedOutOfOrder(sources) {
+			return fmt.Errorf("a source stores its tracks one after the other, not in the order of time: rewrite it in order first with `mkvgo reinterleave` (Reinterleave): %w", err)
+		}
 		return err
 	}
 

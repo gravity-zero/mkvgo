@@ -1049,6 +1049,15 @@ func RemoveTrack(ctx context.Context, srcPath, dstPath string, removeIDs []uint6
 	return ops.RemoveTrack(ctx, srcPath, dstPath, removeIDs, opts...)
 }
 
+// Reinterleave writes dstPath: srcPath with its blocks in the order of time across the tracks, the repair of a
+// file stored one track after the other. See ops.Reinterleave.
+func Reinterleave(ctx context.Context, srcPath, dstPath string, opts ...Options) error {
+	if err := oneopt.Check(opts); err != nil {
+		return err
+	}
+	return ops.Reinterleave(ctx, srcPath, dstPath, opts...)
+}
+
 // AddTrack writes dstPath: srcPath with one track of another file added. See ops.AddTrack.
 func AddTrack(ctx context.Context, srcPath, dstPath string, input TrackInput, opts ...Options) error {
 	if err := oneopt.Check(opts); err != nil {
