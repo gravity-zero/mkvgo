@@ -48,6 +48,10 @@ there are any; an older version moves to its series' file in
   (`blocks-undeclared-track`, a warning per track number, with the count).
 - `Mux`, `Merge` and `AddTrack` refusing a source stored one track after
   the other now say to rewrite it with `reinterleave`.
+- On a Matroska whose timebase is not the millisecond, an operation that
+  rewrites the blocks (`RemoveTrack`, `Mux`, `Merge`, `Split`, ...) moved every
+  timestamp, duration and cue time back by one millisecond, on each pass. A
+  time now reads back as the millisecond it was written from.
 
 ## [0.74.0] - 2026-11-30
 

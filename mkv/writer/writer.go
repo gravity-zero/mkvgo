@@ -705,6 +705,24 @@ func WriteSimpleBlock(w io.Writer, trackNum uint64, relTC int16, keyframe bool, 
 	return err
 }
 
+// unitsOfMs converts milliseconds to the timecode units of scale (nanoseconds a
+// unit), rounding away from zero: the first unit the reader, which truncates,
+// hands back as ms. Truncating here as well lost a millisecond on every
+// rewrite of a file whose timebase is not the millisecond.
+func unitsOfMs(ms, scale int64) int64 {
+	if scale <= 0 {
+		scale = mkv.DefaultTimecodeScale
+	}
+	if scale == mkv.DefaultTimecodeScale {
+		return ms
+	}
+	ns := ms * mkv.DefaultTimecodeScale
+	if ns < 0 {
+		return -((-ns + scale - 1) / scale)
+	}
+	return (ns + scale - 1) / scale
+}
+
 // WriteCluster writes one cluster at clusterTS (milliseconds) holding blocks, timed in timecodeScale units.
 func WriteCluster(w io.Writer, clusterTS int64, timecodeScale int64, blocks []mkv.Block) error {
 	_, err := WriteClusterOffsets(w, clusterTS, timecodeScale, blocks)
@@ -725,7 +743,8 @@ func writeClusterOffsets(w io.Writer, e *ew, clusterTS int64, timecodeScale int6
 	if clusterTS < 0 {
 		return nil, fmt.Errorf("cluster timestamp %dms is negative, which a Cluster Timestamp (unsigned) cannot hold", clusterTS)
 	}
-	rawTS := uint64(clusterTS * 1000000 / timecodeScale)
+	clusterUnits := unitsOfMs(clusterTS, timecodeScale)
+	rawTS := uint64(clusterUnits)
 	e.Reset()
 	e.err = nil
 	e.uint(mkv.IDTimestamp, rawTS)
@@ -738,7 +757,9 @@ func writeClusterOffsets(w io.Writer, e *ew, clusterTS int64, timecodeScale int6
 		offsets[i] = int64(e.Len())
 		// Block timecodes are milliseconds internally; the SimpleBlock offset is
 		// stored in raw timecode-scale units, like the cluster Timestamp above.
-		delta := (b.Timecode - clusterTS) * 1000000 / timecodeScale
+		// Each end is converted on its own: the offset of two converted times
+		// is not the converted offset.
+		delta := unitsOfMs(b.Timecode, timecodeScale) - clusterUnits
 		if delta < math.MinInt16 || delta > math.MaxInt16 {
 			return nil, fmt.Errorf("block timecode %dms is %+d timecode units from cluster start %dms, outside SimpleBlock's int16 range: %w", b.Timecode, delta, clusterTS, ErrBlockOutOfCluster)
 		}
@@ -751,7 +772,7 @@ func writeClusterOffsets(w io.Writer, e *ew, clusterTS int64, timecodeScale int6
 			// to discard is written as a BlockGroup so it can be carried. A Block has no
 			// keyframe flag: a frame that is not a keyframe says so by naming a
 			// ReferenceBlock, without which every demuxer takes it for one.
-			rawDur := uint64(b.Duration * 1000000 / timecodeScale)
+			rawDur := uint64(unitsOfMs(b.Duration, timecodeScale))
 			var ref *int64
 			if !b.Keyframe {
 				// The frame before it on the track, when this cluster holds
@@ -759,7 +780,7 @@ func writeClusterOffsets(w io.Writer, e *ew, clusterTS int64, timecodeScale int6
 				// reference exists.
 				d := int64(-1)
 				if prev, ok := lastTC[b.TrackNumber]; ok && prev < b.Timecode {
-					d = (prev - b.Timecode) * 1000000 / timecodeScale
+					d = min(unitsOfMs(prev, timecodeScale)-unitsOfMs(b.Timecode, timecodeScale), -1)
 				}
 				ref = &d
 			}
@@ -1035,7 +1056,7 @@ func WriteCues(w io.Writer, cues []mkv.CuePoint, timecodeScale int64) error {
 		cp := &cues[i]
 		// CueTime is in timecode units, not milliseconds, and unsigned: a block timed before 0 is cued at 0, where its
 		// cluster starts.
-		cueTime := uint64(max(cp.TimeMs, 0)) * 1000000 / uint64(timecodeScale)
+		cueTime := uint64(unitsOfMs(max(cp.TimeMs, 0), timecodeScale))
 		e.master(mkv.IDCuePoint, func(ce *ew) {
 			ce.uint(mkv.IDCueTime, cueTime)
 			ce.master(mkv.IDCueTrackPositions, func(tp *ew) {

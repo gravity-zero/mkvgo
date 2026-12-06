@@ -25,9 +25,7 @@ var ErrIndexNotHeadDiscoverable = errors.New("reindex: seek index not discoverab
 // the SeekHead entry pointing at it and the Segment framing all round-trip,
 // for the cost of a few milliseconds of header reads.
 //
-// The comparison accounts for the CueTime quantisation WriteCues applies on
-// non-millisecond timecode scales, so it never flags a lossless roundtrip.
-func verifyReindexedCues(ctx context.Context, path string, fs *mkv.FS, want []mkv.CuePoint, timecodeScale int64) error {
+func verifyReindexedCues(ctx context.Context, path string, fs *mkv.FS, want []mkv.CuePoint, _ int64) error {
 	c, err := reader.OpenWithFS(ctx, path, fs, reader.WithoutAttachmentData())
 	if err != nil {
 		return fmt.Errorf("reindex verify: reopen result: %w", err)
@@ -35,17 +33,12 @@ func verifyReindexedCues(ctx context.Context, path string, fs *mkv.FS, want []mk
 	if len(c.Cues) != len(want) {
 		return fmt.Errorf("reindex verify: result has %d cue points, expected %d", len(c.Cues), len(want))
 	}
-	if timecodeScale <= 0 {
-		timecodeScale = 1_000_000
-	}
 	prev := int64(-1 << 62)
 	for i, got := range c.Cues {
-		// Both sides are milliseconds: the walk built want that way and the
-		// reader converts the stored units back. What survives is the ROUNDING
-		// of the round trip - WriteCues truncates ms into timecode units, the
-		// reader truncates them back - so mirror both truncations here rather
-		// than report a lossless roundtrip as a mismatch.
-		wantMs := cueTimeRoundTripMs(want[i].TimeMs, timecodeScale)
+		// Both sides are milliseconds: the walk built want that way, and a
+		// cue time written from a millisecond reads back as that millisecond
+		// on any timebase.
+		wantMs := want[i].TimeMs
 		if got.TimeMs != wantMs || got.Track != want[i].Track || got.ClusterPos != want[i].ClusterPos {
 			return fmt.Errorf("reindex verify: cue %d mismatch: got {time=%dms track=%d cluster=%d}, want {time=%dms track=%d cluster=%d}",
 				i, got.TimeMs, got.Track, got.ClusterPos, wantMs, want[i].Track, want[i].ClusterPos)
