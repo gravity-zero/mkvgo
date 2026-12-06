@@ -8,7 +8,18 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
-## [Unreleased]
+## [0.75.0] - 2026-12-06
+
+### Breaking
+
+- `EditMetadata` and `EditInPlace` on Matroska now refuse an edit whose
+  callback leaves a track out of `Tracks`; they wrote the file. Remove a
+  track with `RemoveTrack`.
+- `MergeSubtitle` and `MergeASS` given an `Options.FS` look for the subtitle
+  file there and no longer on the local disk.
+- On a Matroska whose timebase is not the millisecond, the bytes written by
+  an operation that rewrites the blocks change: a time is rounded up to the
+  timebase where it was truncated. A millisecond timebase is untouched.
 
 ### Added
 
@@ -60,25 +71,3 @@ there are any; an older version moves to its series' file in
   rewrites the blocks (`RemoveTrack`, `Mux`, `Merge`, `Split`, ...) moved every
   timestamp, duration and cue time back by one millisecond, on each pass. A
   time now reads back as the millisecond it was written from.
-
-## [0.74.0] - 2026-11-30
-
-### Breaking
-
-- The bytes of every HLS and DASH media segment change: the `mdat` header is
-  8 bytes shorter and the `trun` data offsets follow, so a segment's size,
-  hash and `Stat` ETag differ from 0.73.0's. Empty every cache of mkvgo
-  segments (CDN, disk cache): an old segment still served keeps the 64-bit
-  header, and AVPlayer still refuses it.
-- An MP3 track at 24 kHz and under is written with object type 0x69 (MPEG-2
-  audio) in its `esds`, where it was 0x6B. It is still announced `mp4a.40.34`.
-
-### Fixed
-
-- MP3 at 24 kHz and under is written with object type 0x69 (MPEG-2 audio);
-  it was written 0x6B, which is MPEG-1 audio.
-- HLS and DASH media segments write their `mdat` header in the 32-bit size
-  form, the 64-bit form only past 4 GiB: AVPlayer played none of mkvgo's HLS.
-  Every segment is 8 bytes shorter. MP3 in fMP4 still does not play there.
-- The docs say what was measured on Apple players (docs/streaming.md, Apple
-  players): AVPlayer on macOS; iOS, tvOS and Safari not tested separately.
