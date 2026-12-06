@@ -34,6 +34,11 @@ there are any; an older version moves to its series' file in
 - `mkvgo.AudioStartDelays` routes by content; `mp4.AudioStartDelays` reads
   the edit lists from the moov alone. A track absent from the map was not
   measured (a fragmented MP4).
+- `mkvgo.StartTimeMs` (and `matroska.StartTimeMs`, `mp4.StartTimeMs`) returns
+  where a file's presentation starts: the earliest first block of a video or
+  audio track on Matroska, the smallest leading empty edit on MP4.
+- `mp4.ReorderDepth` returns the frame reordering depth a video track's H.264
+  or HEVC parameter sets declare, and whether they declare one.
 
 ### Fixed
 

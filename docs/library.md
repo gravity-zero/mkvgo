@@ -2480,6 +2480,17 @@ The facade re-exports `matroska.AudioStartDelays`; the CLI surface is `diagnose`
 
 `mkvgo.AudioStartDelays` (root package) is the same call whatever the container, routed on the first bytes: `matroska.AudioStartDelays` for Matroska/WebM, `mp4.AudioStartDelays` for MP4/MOV, which reads the moov alone and takes each audio track's leading empty edit against the earliest video track's (the values `mp4.Diagnose` reports, without its triage). A track absent from the map was not measured - no block within the bounded scan, or a fragmented MP4, whose timelines live in its fragments - and one present at 0 has no delay. The anchor is not a prober's stream start time: on a Matroska whose video opens on frames ahead of its first keyframe, the two differ by that lead.
 
+## StartTimeMs and ReorderDepth (where the file starts, how deep its video reorders)
+
+```go
+startMs, known, err := mkvgo.StartTimeMs(ctx, "movie.mkv") // 0, true for a file that starts at the head
+depth, declared := mp4.ReorderDepth(&track)               // 2, true for a B-pyramid
+```
+
+`mkvgo.StartTimeMs` (root package) is where the file's presentation starts, routed on the first bytes: on Matroska/WebM the earliest first block among the video and audio tracks, from the head and the first clusters (`matroska.StartTimeMs`); on MP4/MOV the smallest leading empty edit among them, from the moov alone (`mp4.StartTimeMs`). A subtitle ahead of the picture does not move it. `known` is false when nothing measures it: no video or audio block within the bounded scan, a fragmented MP4.
+
+`mp4.ReorderDepth` takes a video track read from either container and returns how many frames its H.264 or HEVC parameter sets allow to precede a frame in decode order and follow it in output order (`max_num_reorder_frames`, `sps_max_num_reorder_pics`): divided by the frame rate, the time a first frame is held back. `declared` is false when nothing states it - another codec, a configuration record that cannot be read, an H.264 stream without a bitstream restriction - and the depth is then unknown, not zero: only decoding frames tells it.
+
 ## Reinterleave (a file stored one track after the other)
 
 ```go

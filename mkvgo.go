@@ -136,6 +136,33 @@ func AudioStartDelays(ctx context.Context, path string, opts ...matroska.Options
 	return mp4.AudioStartDelays(ctx, path, mp4.Options{FS: o.FS})
 }
 
+// StartTimeMs returns where the file's presentation starts, in milliseconds, whatever the container: what a
+// player's timeline calls zero when the first picture or sound does not sit at 0.
+//
+//   - Matroska/WebM -> matroska.StartTimeMs: the earliest first block among the video and audio tracks, from the
+//     head and the first clusters;
+//   - MP4/MOV -> mp4.StartTimeMs: the smallest leading empty edit among the video and audio tracks, from the moov
+//     alone.
+//
+// known is false when nothing measures it (no video or audio block within the bounded scan, a fragmented MP4).
+func StartTimeMs(ctx context.Context, path string, opts ...matroska.Options) (startMs int64, known bool, err error) {
+	if err := oneopt.Check(opts); err != nil {
+		return 0, false, err
+	}
+	o := matroska.Options{}
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	format, err := sniffContainer(path, &o)
+	if err != nil {
+		return 0, false, err
+	}
+	if format == "mkv" {
+		return matroska.StartTimeMs(ctx, path, opts...)
+	}
+	return mp4.StartTimeMs(ctx, path, mp4.Options{FS: o.FS})
+}
+
 // sniffContainer classifies path from its first bytes: "mkv" for an EBML
 // header (Matroska/WebM), "mp4" for an ISO-BMFF box structure.
 func sniffContainer(path string, o *matroska.Options) (string, error) {

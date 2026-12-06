@@ -11,37 +11,47 @@ import (
 // maxReorderDepth is the deepest reordering H.264 and HEVC allow (their decoded picture buffer holds 16 frames).
 const maxReorderDepth = 16
 
-// declaredReorderDepth is how many frames the track's H.264/HEVC parameter sets allow to precede a frame in decode
-// order and follow it in output order (max_num_reorder_frames, sps_max_num_reorder_pics); 0 when nothing states it.
-func declaredReorderDepth(t *mkv.Track) int {
+// ReorderDepth is how many frames the video track's H.264 or HEVC parameter sets allow to precede a frame in decode
+// order and follow it in output order (max_num_reorder_frames, sps_max_num_reorder_pics): the frames a decoder holds
+// back before it shows the first one. The track comes from either container (OpenMeta). declared is false when
+// nothing states it: another codec, a configuration record that cannot be read, an H.264 stream whose parameter sets
+// carry no bitstream restriction - the depth is then unknown, not zero.
+func ReorderDepth(t *mkv.Track) (depth int, declared bool) {
 	hevc := t.Codec == "hevc"
 	if !hevc && t.Codec != "h264" {
-		return 0
+		return 0, false
 	}
 	sets, _, ok := configParameterSets(hevc, t.CodecPrivate)
 	if !ok {
-		return 0
+		return 0, false
 	}
-	depth := 0
 	for _, nal := range sets {
 		switch {
 		case hevc && len(nal) > 2 && nal[0]>>1&0x3f == 33:
 			if _, sps, ok := parseHEVCSPS(newNALReader(nal[2:])); ok {
-				depth = max(depth, sps.numReorderPics)
+				depth, declared = max(depth, sps.numReorderPics), true
 			}
 		case !hevc && len(nal) > 1 && nal[0]&0x1f == 7:
-			depth = max(depth, avcReorderFrames(newNALReader(nal[1:])))
+			if n, ok := avcReorderFrames(newNALReader(nal[1:])); ok {
+				depth, declared = max(depth, n), true
+			}
 		}
 	}
+	return depth, declared
+}
+
+// declaredReorderDepth is ReorderDepth with 0 when nothing states it.
+func declaredReorderDepth(t *mkv.Track) int {
+	depth, _ := ReorderDepth(t)
 	return depth
 }
 
-// avcReorderFrames reads an H.264 SPS through its VUI to max_num_reorder_frames (ITU-T H.264 E.1.1); 0 when the SPS
-// carries no bitstream restriction or cannot be read.
-func avcReorderFrames(r *nalReader) int {
+// avcReorderFrames reads an H.264 SPS through its VUI to max_num_reorder_frames (ITU-T H.264 E.1.1); false when the
+// SPS carries no bitstream restriction or cannot be read.
+func avcReorderFrames(r *nalReader) (int, bool) {
 	_, sps, ok := parseAVCSPS(r)
 	if !ok {
-		return 0
+		return 0, false
 	}
 	if !sps.frameMbsOnly {
 		r.skip(1) // mb_adaptive_frame_field_flag
@@ -54,7 +64,7 @@ func avcReorderFrames(r *nalReader) int {
 		r.ue()
 	}
 	if !r.flag() { // vui_parameters_present_flag
-		return 0
+		return 0, false
 	}
 	if r.flag() && r.u(8) == 255 { // aspect_ratio_info_present_flag, Extended_SAR
 		r.skip(32)
@@ -88,7 +98,7 @@ func avcReorderFrames(r *nalReader) int {
 	}
 	r.skip(1)      // pic_struct_present_flag
 	if !r.flag() { // bitstream_restriction_flag
-		return 0
+		return 0, false
 	}
 	r.skip(1) // motion_vectors_over_pic_boundaries_flag
 	r.ue()    // max_bytes_per_pic_denom
@@ -97,9 +107,9 @@ func avcReorderFrames(r *nalReader) int {
 	r.ue()    // log2_max_mv_length_vertical
 	n := r.ue()
 	if r.err || n > maxReorderDepth {
-		return 0
+		return 0, false
 	}
-	return int(n)
+	return int(n), true
 }
 
 func skipAVCHRD(r *nalReader) {

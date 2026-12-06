@@ -244,3 +244,27 @@ func TestAudioStartDelaysRoutesByContent(t *testing.T) {
 		t.Error("a file of neither container gave delays")
 	}
 }
+
+// TestStartTimeRoutesByContent: the start is read from either container, whatever the file is called.
+func TestStartTimeRoutesByContent(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	mkvPath := routerFixtureMKV(t, dir) // video at 0, audio +300ms
+	mp4Path := filepath.Join(dir, "mislabeled.mkv")
+	if err := mp4.RemuxToMP4(ctx, mkvPath, mp4Path); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{mkvPath, mp4Path} {
+		got, known, err := StartTimeMs(ctx, path)
+		if err != nil || !known || got != 0 {
+			t.Errorf("%s: StartTimeMs = %d, %v, %v, want 0, true", path, got, known, err)
+		}
+	}
+	junk := filepath.Join(dir, "junk.bin")
+	if err := os.WriteFile(junk, []byte("this is neither container"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := StartTimeMs(ctx, junk); err == nil {
+		t.Error("a file of neither container gave a start")
+	}
+}

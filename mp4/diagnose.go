@@ -243,31 +243,31 @@ func diagnoseTracks(moovPayload []byte, d *mkv.Diagnosis) error {
 	return nil
 }
 
-// audioDelaysFromMoov derives, from each track's edit list, how late every audio track is presented against the
-// earliest video, by the track number the probe and retime use. A fragmented moov gives an empty map: its
-// timelines live in the fragments.
-func audioDelaysFromMoov(moovPayload []byte) (map[uint64]int64, error) {
-	delays := map[uint64]int64{}
+// trackLead is how late a track's presentation starts on the movie timeline: the leading empty edits of its edit
+// list, by the track number the probe and retime use.
+type trackLead struct {
+	num     uint64
+	handler string
+	ns      int64
+}
+
+// trackLeadsFromMoov reads each track's leading empty edit. fragmented is true, with no track, for a fragmented moov:
+// its timelines live in the fragments.
+func trackLeadsFromMoov(moovPayload []byte) (tracks []trackLead, fragmented bool, err error) {
 	boxes, err := iterBoxes(moovPayload)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if _, fragmented := findMemBox(boxes, "mvex"); fragmented {
-		return delays, nil
+		return nil, true, nil
 	}
 	mvhd, ok := findMemBox(boxes, "mvhd")
 	if !ok {
-		return nil, fmt.Errorf("moov without mvhd")
+		return nil, false, fmt.Errorf("moov without mvhd")
 	}
 	movieTS, _ := parseMovieHeader(mvhd.payload)
 	if movieTS == 0 {
-		return nil, fmt.Errorf("mvhd declares no timescale")
-	}
-
-	type trackDelay struct {
-		num     uint64
-		handler string
-		ns      int64
+		return nil, false, fmt.Errorf("mvhd declares no timescale")
 	}
 	// Tracks are named as the probe and retime number them: a chapter or timecode trak is no track of theirs.
 	probeNum := map[int]uint64{}
@@ -276,7 +276,6 @@ func audioDelaysFromMoov(moovPayload []byte) (map[uint64]int64, error) {
 			probeNum[tr.trakIndex] = uint64(i + 1)
 		}
 	}
-	var tracks []trackDelay
 	trakIndex := -1
 	for _, b := range boxes {
 		if b.typ != "trak" {
@@ -301,11 +300,19 @@ func audioDelaysFromMoov(moovPayload []byte) (map[uint64]int64, error) {
 				empty += e.segDur
 			}
 		}
-		tracks = append(tracks, trackDelay{
-			num:     num,
-			handler: trakHandler(tb),
-			ns:      ticksToNs(empty, movieTS),
-		})
+		tracks = append(tracks, trackLead{num: num, handler: trakHandler(tb), ns: ticksToNs(empty, movieTS)})
+	}
+	return tracks, false, nil
+}
+
+// audioDelaysFromMoov derives, from each track's edit list, how late every audio track is presented against the
+// earliest video, by the track number the probe and retime use. A fragmented moov gives an empty map: its
+// timelines live in the fragments.
+func audioDelaysFromMoov(moovPayload []byte) (map[uint64]int64, error) {
+	delays := map[uint64]int64{}
+	tracks, _, err := trackLeadsFromMoov(moovPayload)
+	if err != nil {
+		return nil, err
 	}
 
 	// Anchor on the earliest video presentation (0 without video), exactly
@@ -336,28 +343,63 @@ func AudioStartDelays(ctx context.Context, path string, opts ...Options) (map[ui
 	if err := oneopt.Check(opts); err != nil {
 		return nil, err
 	}
-	o := optionsFrom(opts)
-	if err := ctx.Err(); err != nil {
+	moov, err := moovOf(ctx, path, optionsFrom(opts), "audio delays")
+	if err != nil {
 		return nil, err
-	}
-	f, err := o.FS.DoOpen(path)
-	if err != nil {
-		return nil, errf("audio delays: %w", err)
-	}
-	defer f.Close()
-	size, err := f.Seek(0, io.SeekEnd)
-	if err != nil {
-		return nil, errf("audio delays: %w", err)
-	}
-	moov, err := readMoov(f, size)
-	if err != nil {
-		return nil, errf("audio delays: %s: %w", shown.Path(path), err)
 	}
 	delays, err := audioDelaysFromMoov(moov)
 	if err != nil {
 		return nil, errf("audio delays: %s: %w", shown.Path(path), err)
 	}
 	return delays, nil
+}
+
+// StartTimeMs returns where the file's presentation starts, in milliseconds: the smallest leading empty edit among
+// its video and audio tracks, 0 for a file whose first picture or sound sits at the head of the timeline. Only the
+// moov is read. known is false when nothing measures it: a fragmented file, whose timelines live in the fragments,
+// or a file with no video or audio track.
+func StartTimeMs(ctx context.Context, path string, opts ...Options) (startMs int64, known bool, err error) {
+	if err := oneopt.Check(opts); err != nil {
+		return 0, false, err
+	}
+	moov, err := moovOf(ctx, path, optionsFrom(opts), "start time")
+	if err != nil {
+		return 0, false, err
+	}
+	tracks, _, err := trackLeadsFromMoov(moov)
+	if err != nil {
+		return 0, false, errf("start time: %s: %w", shown.Path(path), err)
+	}
+	for _, t := range tracks {
+		if t.handler != "vide" && t.handler != "soun" {
+			continue
+		}
+		if ms := t.ns / 1_000_000; !known || ms < startMs {
+			startMs, known = ms, true
+		}
+	}
+	return startMs, known, nil
+}
+
+// moovOf reads the moov of path; what names the operation in the error.
+func moovOf(ctx context.Context, path string, o Options, what string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f, err := o.FS.DoOpen(path)
+	if err != nil {
+		return nil, errf("%s: %w", what, err)
+	}
+	defer f.Close()
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, errf("%s: %w", what, err)
+	}
+	moov, err := readMoov(f, size)
+	if err != nil {
+		return nil, errf("%s: %s: %w", what, shown.Path(path), err)
+	}
+	return moov, nil
 }
 
 // trakHandler returns the trak's mdia/hdlr handler fourcc ("vide", "soun",

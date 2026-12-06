@@ -927,6 +927,16 @@ func Diagnose(ctx context.Context, path string, opts ...Options) (*Diagnosis, er
 	return ops.Diagnose(ctx, path, opts...)
 }
 
+// StartTimeMs returns where the file's content starts, in milliseconds: the
+// earliest first block among its video and audio tracks. known is false when
+// none produced a block within the bounded scan. See ops.StartTimeMs.
+func StartTimeMs(ctx context.Context, path string, opts ...Options) (startMs int64, known bool, err error) {
+	if err := oneopt.Check(opts); err != nil {
+		return 0, false, err
+	}
+	return ops.StartTimeMs(ctx, path, opts...)
+}
+
 // AudioStartDelays returns, per audio track number, how late the track's
 // content starts relative to the first video keyframe, in nanoseconds
 // (positive = audio late; hand the negated values to RetimeTracks to cancel
