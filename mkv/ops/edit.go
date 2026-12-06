@@ -177,7 +177,9 @@ func EditMetadata(ctx context.Context, srcPath, dstPath string, edit func(*mkv.C
 		return err
 	}
 
-	applyEdit(c, edit)
+	if err := applyEdit(c, edit); err != nil {
+		return err
+	}
 	syncDurationMs(c)
 
 	out, err := createOutput(fs, mkv.SyncOutputFrom(opts), dstPath, append([]string{srcPath}, attachmentPaths(c.Attachments)...)...)

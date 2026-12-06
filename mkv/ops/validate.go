@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -157,6 +159,12 @@ func Validate(ctx context.Context, path string, opts ...mkv.Options) ([]mkv.Issu
 	}
 	if !hasKeyframe && blockTotal > 0 {
 		issues = append(issues, mkv.Issue{Severity: mkv.SeverityWarning, Code: "no-keyframes", Message: "no keyframes found"})
+	}
+
+	undeclared := br.UndeclaredBlocks()
+	for _, id := range slices.Sorted(maps.Keys(undeclared)) {
+		issues = append(issues, mkv.Issue{Severity: mkv.SeverityWarning, Code: "blocks-undeclared-track", Track: id,
+			Message: fmt.Sprintf("%d block(s) name track %d, which the file does not declare - no reader delivers them", undeclared[id], id)})
 	}
 
 	for _, t := range c.Tracks {

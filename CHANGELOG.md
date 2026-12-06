@@ -24,6 +24,11 @@ there are any; an older version moves to its series' file in
   `Options.FS` when one is given, as the source is read: they opened it on
   the local disk, so a subtitle on a remote source was not found. With an FS,
   the subtitle file is now looked for there and no longer on the local disk.
+- `EditMetadata` and `EditInPlace` on Matroska refuse an edit whose callback
+  leaves a track out of `Tracks`, removed or renumbered: they wrote a file
+  whose blocks named a track it no longer declared. Use `RemoveTrack`.
+- `Validate` reports blocks naming a track the file does not declare
+  (`blocks-undeclared-track`, a warning per track number, with the count).
 
 ## [0.74.0] - 2026-11-30
 

@@ -157,6 +157,7 @@ type BlockReader struct {
 	// since the last Cluster header (suspected) - where a damaged region most
 	// likely starts, should the walk fail further on.
 	known         map[uint64]bool
+	undeclared    map[uint64]int64 // blocks dropped for naming a track outside known, per track number
 	suspected     bool
 	suspectAt     int64
 	progressFn    mkv.ProgressFunc
@@ -544,6 +545,10 @@ func (br *BlockReader) SetKnownTracks(tracks []mkv.Track) {
 		br.known[t.ID] = true
 	}
 }
+
+// UndeclaredBlocks counts, per track number, the blocks the walk has dropped so far for naming a track the file
+// does not declare.
+func (br *BlockReader) UndeclaredBlocks() map[uint64]int64 { return br.undeclared }
 
 // SetProgress makes the walk report its position to fn as it reads, against total bytes (-1 when unknown).
 func (br *BlockReader) SetProgress(fn mkv.ProgressFunc, total int64) {
@@ -972,6 +977,10 @@ func (br *BlockReader) parseBlock(size int64, simple bool) (mkv.Block, error) {
 		if !br.suspected {
 			br.suspected, br.suspectAt = true, br.blockStart
 		}
+		if br.undeclared == nil {
+			br.undeclared = make(map[uint64]int64)
+		}
+		br.undeclared[uint64(trackNum)]++
 		if err := br.r.discard(size - (br.r.tell() - start)); err != nil {
 			return mkv.Block{}, err
 		}
