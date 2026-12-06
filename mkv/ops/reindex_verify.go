@@ -24,7 +24,6 @@ var ErrIndexNotHeadDiscoverable = errors.New("reindex: seek index not discoverab
 // walk. This is the always-on light verification: it proves the Cues element,
 // the SeekHead entry pointing at it and the Segment framing all round-trip,
 // for the cost of a few milliseconds of header reads.
-//
 func verifyReindexedCues(ctx context.Context, path string, fs *mkv.FS, want []mkv.CuePoint, _ int64) error {
 	c, err := reader.OpenWithFS(ctx, path, fs, reader.WithoutAttachmentData())
 	if err != nil {
