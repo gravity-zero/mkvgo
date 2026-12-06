@@ -2,6 +2,7 @@ package writer
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -10,6 +11,10 @@ import (
 	"github.com/gravity-zero/mkvgo/internal/shown"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
+
+// ErrBlockOutOfCluster is returned (errors.Is) when a block's time is further from its Cluster's Timestamp than
+// the 16 bits of a block's relative timecode hold.
+var ErrBlockOutOfCluster = errors.New("block out of its cluster's reach")
 
 type ew struct {
 	bytes.Buffer
@@ -735,7 +740,7 @@ func writeClusterOffsets(w io.Writer, e *ew, clusterTS int64, timecodeScale int6
 		// stored in raw timecode-scale units, like the cluster Timestamp above.
 		delta := (b.Timecode - clusterTS) * 1000000 / timecodeScale
 		if delta < math.MinInt16 || delta > math.MaxInt16 {
-			return nil, fmt.Errorf("block timecode %dms is %+d timecode units from cluster start %dms, outside SimpleBlock's int16 range", b.Timecode, delta, clusterTS)
+			return nil, fmt.Errorf("block timecode %dms is %+d timecode units from cluster start %dms, outside SimpleBlock's int16 range: %w", b.Timecode, delta, clusterTS, ErrBlockOutOfCluster)
 		}
 		relTC := int16(delta)
 		if e.err != nil {

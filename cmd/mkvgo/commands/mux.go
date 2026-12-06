@@ -118,6 +118,25 @@ func CmdRemoveTrack(args []string) {
 	fmt.Printf("removed tracks %v → %s\n", trackIDs, outPath)
 }
 
+// CmdReinterleave rewrites a Matroska file with its blocks in the order of time across the tracks.
+func CmdReinterleave(args []string) {
+	var outPath string
+	fl := newFlags("reinterleave")
+	fl.String(&outPath, "-o")
+	source, _ := fl.ParseSource(args, CmdUsage["reinterleave"])
+	if outPath == "" {
+		FatalUsage("usage: " + CmdUsage["reinterleave"])
+	}
+	GuardOverwrite(outPath)
+	guardDistinct(outPath, source)
+	err := matroska.Reinterleave(cliCtx, source, outPath, writeOptions())
+	ClearProgress()
+	if err != nil {
+		FatalErr(err)
+	}
+	fmt.Printf("reinterleaved → %s\n", outPath)
+}
+
 func CmdAddTrack(args []string) {
 	if len(args) < 4 {
 		FatalUsage("usage: " + CmdUsage["add-track"])

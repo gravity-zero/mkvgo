@@ -214,6 +214,24 @@ func ExtractKeyframeSample(ctx context.Context, srcPath string, atMs int64, opts
 	return ops.ExtractKeyframeSample(ctx, srcPath, atMs, opts...)
 }
 
+// VideoFrameTime is a video frame's stored presentation time, its track and that track's declared frame rate.
+// See FirstVideoFrameAtOrAfter.
+type VideoFrameTime = ops.VideoFrameTime
+
+// ErrNoFrameAtOrAfter is returned (errors.Is) by FirstVideoFrameAtOrAfter when the instant is past the last frame.
+var ErrNoFrameAtOrAfter = ops.ErrNoFrameAtOrAfter
+
+// FirstVideoFrameAtOrAfter returns the earliest frame of the first video track presented at or after atMs, the
+// frame an accurate seek to atMs keeps, on a Matroska/WebM or an MP4/MOV: a bounded read of block headers from
+// the Cues on the first, the sample tables on the second. It fails with ErrNoKeyframeIndex, ErrNoVideo or
+// ErrNoFrameAtOrAfter when it cannot answer. See ops.FirstVideoFrameAtOrAfter.
+func FirstVideoFrameAtOrAfter(ctx context.Context, path string, atMs int64, opts ...Options) (*VideoFrameTime, error) {
+	if err := oneopt.Check(opts); err != nil {
+		return nil, err
+	}
+	return ops.FirstVideoFrameAtOrAfter(ctx, path, atMs, opts...)
+}
+
 // KeyframeSelect, KeyframeBatchSample and KeyframeStats describe a batch
 // keyframe extraction. See ExtractKeyframes.
 type KeyframeSelect = ops.KeyframeSelect
@@ -1038,6 +1056,15 @@ func RemoveTrack(ctx context.Context, srcPath, dstPath string, removeIDs []uint6
 		return err
 	}
 	return ops.RemoveTrack(ctx, srcPath, dstPath, removeIDs, opts...)
+}
+
+// Reinterleave writes dstPath: srcPath with its blocks in the order of time across the tracks, the repair of a
+// file stored one track after the other. See ops.Reinterleave.
+func Reinterleave(ctx context.Context, srcPath, dstPath string, opts ...Options) error {
+	if err := oneopt.Check(opts); err != nil {
+		return err
+	}
+	return ops.Reinterleave(ctx, srcPath, dstPath, opts...)
 }
 
 // AddTrack writes dstPath: srcPath with one track of another file added. See ops.AddTrack.

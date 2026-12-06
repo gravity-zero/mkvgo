@@ -198,6 +198,7 @@ mkvgo <command> [options]      # global: -json, -f/--force, --version
 | | `edit-inplace` | Edit metadata without rewriting the media - instant (MKV: header patch; MP4: crash-ordered moov swap) |
 | | `set-chapters` · `extract-chapters` | Import/export chapters as OGM text (the standard chapter interchange format) |
 | | `remove-track` · `add-track` | Remove / add a track |
+| | `reinterleave` | Put a file stored one track after the other back in time order |
 | **Assemble** | `mux` · `merge` · `join` | Combine tracks / files |
 | | `merge-subtitle` | Inject an external SRT/ASS |
 | | `split` | Split by time ranges, chapters or fixed duration (`-every`) |

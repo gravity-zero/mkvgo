@@ -22,6 +22,18 @@ there are any; an older version moves to its series' file in
   metadata there, then `Mux` writes the result once.
 - `TrackInput.IsForced` (a `*bool`) sets or clears a track's forced flag in
   `Mux` and `AddTrack`, Matroska and MP4; nil keeps the source's.
+- `matroska.Reinterleave` and `mkvgo reinterleave` rewrite a Matroska whose
+  tracks are stored one after the other with its blocks in time order: one
+  read of the file per track, one frame per track in memory.
+- `matroska.FirstVideoFrameAtOrAfter` returns the earliest video frame
+  presented at or after an instant, the frame an accurate seek keeps, from
+  the Cues on Matroska and the sample tables on MP4.
+- `Analyze` reports an audio track's frame sizes (`MinFrameBytes`,
+  `MaxFrameBytes`, `DistinctFrameSizes`, `FrameSizeChanges`,
+  `FirstFrameSizeChangeMs`), on Matroska and MP4.
+- `mkvgo.AudioStartDelays` routes by content; `mp4.AudioStartDelays` reads
+  the edit lists from the moov alone. A track absent from the map was not
+  measured (a fragmented MP4).
 
 ### Fixed
 
@@ -34,6 +46,8 @@ there are any; an older version moves to its series' file in
   whose blocks named a track it no longer declared. Use `RemoveTrack`.
 - `Validate` reports blocks naming a track the file does not declare
   (`blocks-undeclared-track`, a warning per track number, with the count).
+- `Mux`, `Merge` and `AddTrack` refusing a source stored one track after
+  the other now say to rewrite it with `reinterleave`.
 
 ## [0.74.0] - 2026-11-30
 

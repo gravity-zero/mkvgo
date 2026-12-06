@@ -946,6 +946,16 @@ decoded: pipe `ks.Data` to a decoder (`ffmpeg -i - -frames:v 1 thumb.jpg`) for
 the image. For a whole storyboard use the batch form below: a loop of this
 call re-reads the metadata and the Cues once per thumbnail.
 
+### The frame a seek keeps (`matroska.FirstVideoFrameAtOrAfter`)
+
+```go
+ft, err := matroska.FirstVideoFrameAtOrAfter(ctx, "movie.mkv", 36_000)
+// ft.PtsMs: the earliest frame presented at or after 36.000 s (36036 on a 24000/1001 source)
+// ft.TrackID, ft.FrameRate (the track's declared rate, 0 when it declares none)
+```
+
+The earliest frame of the first video track presented at or after an instant: the frame an accurate seek to that instant keeps. The minimum is taken in presentation order, so with B-frames it is not the first block the file stores at or after the instant: the 16 video frames stored after that one are read too, the most a decoder's picture buffer holds back. On a Matroska/WebM the read is the head and the Cues, then block headers from the cued keyframe at or before the instant (no payload is decoded or handed out); on an MP4/MOV the answer comes from the sample tables. The time is the stored one, in milliseconds. `errors.Is` tells the cases it cannot answer: `ErrNoKeyframeIndex` (a Matroska without Cues), `ErrNoVideo`, `ErrNoFrameAtOrAfter` (the instant is past the last frame).
+
 ### Trickplay strips (`matroska.ExtractKeyframes`, `matroska.WriteKeyframeStream`)
 
 ```go
@@ -2468,6 +2478,16 @@ plan, err := mp4.PlanHLS(ctx, "movie.mkv", mp4.Options{AudioPresentationShift: d
 
 The facade re-exports `matroska.AudioStartDelays`; the CLI surface is `diagnose` (per-track values in `audio_delays_ns`, threshold crossings as findings).
 
+`mkvgo.AudioStartDelays` (root package) is the same call whatever the container, routed on the first bytes: `matroska.AudioStartDelays` for Matroska/WebM, `mp4.AudioStartDelays` for MP4/MOV, which reads the moov alone and takes each audio track's leading empty edit against the earliest video track's (the values `mp4.Diagnose` reports, without its triage). A track absent from the map was not measured - no block within the bounded scan, or a fragmented MP4, whose timelines live in its fragments - and one present at 0 has no delay. The anchor is not a prober's stream start time: on a Matroska whose video opens on frames ahead of its first keyframe, the two differ by that lead.
+
+## Reinterleave (a file stored one track after the other)
+
+```go
+err := matroska.Reinterleave(ctx, "stored-in-blocks.mkv", "ordered.mkv")
+```
+
+`ops.Reinterleave` rewrites a Matroska/WebM with its blocks in the order of their time across the tracks. It is the repair of a file stored in blocks - minutes of video, then the same minutes of audio - which `Analyze` shows as `ClusterTimecodeBackstepMs` and which `Mux`, `Merge` and `AddTrack` refuse once a block sits further behind than a Cluster reaches (their error names this rewrite). Each track is followed through the file by its own reader: the file is read once per track, and the memory held is one frame per track and the cluster being written, whatever the size of the stored blocks. The frames, their bytes and their order within a track are the source's, with the tracks, title, chapters, tags and attachments; clusters and Cues are written anew. As in every rewrite of blocks, the laced frames of a track that states a frame duration go out one a block (`Frames` is kept, `Packets` grows), and block times go through milliseconds: exact on the 1 ms timebase, within a millisecond on a finer one. To check a result, compare `Analyze` on both files: `ClusterTimecodeBackstepMs` at 0, and the same `Frames`, `Keyframes` and `Bytes` on every track.
+
 ## Reindex
 
 `ops.Reindex` copies every cluster from `srcPath` to `dstPath` verbatim and writes a new SeekHead and Cues index derived from the cluster contents. All other elements (Info, Tracks, Tags, Chapters, Attachments) are also copied verbatim.
@@ -2687,6 +2707,8 @@ The facade re-exports `matroska.ApplyRollback` and `matroska.RollbackInfo`.
 ## Analyze (Stream Statistics)
 
 `ops.Analyze` walks a Matroska/WebM file's block HEADERS - track, timecode, keyframe flag, byte size, duration - to compute the frame-accurate stream statistics a `-count_frames`/`-show_packets`-style probe reports, without ever decoding a sample: no pixel or audio decoding happens anywhere in the walk.
+
+For an audio track the report also summarises the frame sizes, lacing expanded as `Frames` is: `MinFrameBytes`, `MaxFrameBytes`, `DistinctFrameSizes` (counted up to 256; 257 means more), `FrameSizeChanges` (frames whose size differs from the one before, in stored order) and `FirstFrameSizeChangeMs`. An average hides a splice: on a constant-bitrate codec, a track whose frames change size at a join decodes without an error and plays silent. The same fields come from an MP4's sample sizes.
 
 `BlockReader.SetHeaderOnly` discards each unlaced block's payload instead of handing it out (`Block.Size` is still reported), so the CPU and memory cost is proportional to the block-HEADER count, never the media volume. The I/O is not: every block header is visited, and the payloads between them are mostly read through by the read-ahead rather than seeked over - a 6.2 GB 1080p film reads 97 % of its bytes. Plan on a full read of the file, remote sources included. A laced block's lacing header still has to be decoded to size its frames, but the payload is dropped right after, never held. Memory stays bounded: only small per-track counters and a trailing-1-second bitrate window are kept, never the blocks themselves - `Analyze` scales to files with millions of blocks.
 
