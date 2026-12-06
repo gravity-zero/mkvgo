@@ -163,18 +163,6 @@ func TestReinterleaveRestoresTimeOrder(t *testing.T) {
 	}
 }
 
-func simpleTagCount(c *mkv.Container, name string) int {
-	n := 0
-	for _, tag := range c.Tags {
-		for _, st := range tag.SimpleTags {
-			if strings.EqualFold(st.Name, name) {
-				n++
-			}
-		}
-	}
-	return n
-}
-
 // TestReinterleaveKeepsAnOrderedFile: a file already in order keeps every track's frames.
 func TestReinterleaveKeepsAnOrderedFile(t *testing.T) {
 	dir := t.TempDir()
