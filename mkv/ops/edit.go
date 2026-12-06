@@ -127,6 +127,9 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 		t.Name = input.Name
 	}
 	t.IsDefault = input.IsDefault
+	if input.IsForced != nil {
+		t.IsForced = *input.IsForced
+	}
 	tracks := append(c.Tracks, t)
 
 	// An added track that outlasts the source makes the output longer than the

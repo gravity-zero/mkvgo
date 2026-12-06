@@ -79,6 +79,31 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 	return mw.Finalize()
 }
 
+// MuxOptionsFrom fills the options that mux srcPath again as it is: every track in the file's order with its
+// language, name and default flag, the title, the chapters, the attachments and the tags, less those a mux measures
+// for itself (statistics, content hash). OutputPath is left to the caller, who edits the rest before Mux.
+func MuxOptionsFrom(ctx context.Context, srcPath string, opts ...mkv.Options) (mkv.MuxOptions, error) {
+	if err := oneopt.Check(opts); err != nil {
+		return mkv.MuxOptions{}, err
+	}
+	c, err := reader.OpenWithFS(ctx, srcPath, mkv.FSFrom(opts), reader.WithoutAttachmentData())
+	if err != nil {
+		return mkv.MuxOptions{}, err
+	}
+	mo := mkv.MuxOptions{
+		Title:       c.Info.Title,
+		Chapters:    c.Chapters,
+		Tags:        planContentTags(c.Tags).kept,
+		Attachments: c.Attachments,
+	}
+	for _, t := range c.Tracks {
+		mo.Tracks = append(mo.Tracks, mkv.TrackInput{
+			SourcePath: srcPath, TrackID: t.ID, Language: t.Language, Name: t.Name, IsDefault: t.IsDefault,
+		})
+	}
+	return mo, nil
+}
+
 // statsTags builds convention per-track statistics tags (BPS, DURATION,
 // NUMBER_OF_FRAMES, NUMBER_OF_BYTES), keyed by track UID - the values probers
 // surfaces as TAG:BPS etc. and matroska.WithBitrate reads back head-only.
@@ -180,6 +205,9 @@ func buildMuxTracks(ctx context.Context, inputs []mkv.TrackInput, fs *mkv.FS) ([
 			t.Name = inp.Name
 		}
 		t.IsDefault = inp.IsDefault
+		if inp.IsForced != nil {
+			t.IsForced = *inp.IsForced
+		}
 
 		trackMap[trackKey{inp.SourcePath, inp.TrackID}] = nextID
 		tracks = append(tracks, t)

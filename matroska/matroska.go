@@ -511,6 +511,15 @@ func Mux(ctx context.Context, opts MuxOptions, extra ...Options) error {
 	return ops.Mux(ctx, opts, extra...)
 }
 
+// MuxOptionsFrom fills the options that mux srcPath again as it is, for the caller to edit before Mux. See
+// ops.MuxOptionsFrom.
+func MuxOptionsFrom(ctx context.Context, srcPath string, opts ...Options) (MuxOptions, error) {
+	if err := oneopt.Check(opts); err != nil {
+		return MuxOptions{}, err
+	}
+	return ops.MuxOptionsFrom(ctx, srcPath, opts...)
+}
+
 // Demux writes each requested track of a file to its own file. See ops.Demux.
 func Demux(ctx context.Context, opts DemuxOptions, extra ...Options) error {
 	if err := oneopt.Check(extra); err != nil {

@@ -17,6 +17,11 @@ there are any; an older version moves to its series' file in
 - `subtitle.ReaderToWebVTT` (and `matroska.SubtitleReaderToWebVTT`) converts
   an SRT, ASS/SSA or WebVTT sidecar from a reader, the file's extension
   saying the format; content that yields no cue is `ErrNoCues` as for a file.
+- `matroska.MuxOptionsFrom` fills a `MuxOptions` from a file (tracks, title,
+  chapters, attachments, tags): drop, reorder or add tracks and change the
+  metadata there, then `Mux` writes the result once.
+- `TrackInput.IsForced` (a `*bool`) sets or clears a track's forced flag in
+  `Mux` and `AddTrack`, Matroska and MP4; nil keeps the source's.
 
 ### Fixed
 
