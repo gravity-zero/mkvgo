@@ -24,6 +24,10 @@ there are any; an older version moves to its series' file in
   `Options.FS` when one is given, as the source is read: they opened it on
   the local disk, so a subtitle on a remote source was not found. With an FS,
   the subtitle file is now looked for there and no longer on the local disk.
+- On a Matroska whose timebase is not the millisecond, an operation that
+  rewrites the blocks (`RemoveTrack`, `Mux`, `Merge`, `Split`, ...) moved every
+  timestamp, duration and cue time back by one millisecond, on each pass. A
+  time now reads back as the millisecond it was written from.
 
 ## [0.74.0] - 2026-11-30
 

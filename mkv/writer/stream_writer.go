@@ -116,7 +116,7 @@ func newStreamWriter(w io.Writer, info mkv.SegmentInfo, tracks []mkv.Track, writ
 // at a negative offset from it.
 func (s *StreamWriter) openCluster(tsMs int64) error {
 	tsMs = max(tsMs, 0)
-	rawTS := uint64(tsMs * 1_000_000 / s.timecodeScale)
+	rawTS := uint64(unitsOfMs(tsMs, s.timecodeScale))
 	s.clusterTS = tsMs
 
 	// Cluster ID + unknown size.
@@ -152,7 +152,7 @@ func (s *StreamWriter) FlushCluster() {
 // nearer cluster (a keyframe block via WriteBlock, or FlushCluster) before
 // writing.
 func (s *StreamWriter) relativeTimecode(b mkv.Block) (int16, error) {
-	delta := (b.Timecode - s.clusterTS) * 1_000_000 / s.timecodeScale
+	delta := unitsOfMs(b.Timecode, s.timecodeScale) - unitsOfMs(s.clusterTS, s.timecodeScale)
 	if delta < math.MinInt16 || delta > math.MaxInt16 {
 		return 0, fmt.Errorf("stream writer: block timecode %dms is %+d timecode units from cluster start %dms, outside SimpleBlock's int16 range; open a new cluster", b.Timecode, delta, s.clusterTS)
 	}
