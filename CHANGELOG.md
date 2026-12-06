@@ -39,6 +39,9 @@ there are any; an older version moves to its series' file in
   audio track on Matroska, the smallest leading empty edit on MP4.
 - `mp4.ReorderDepth` returns the frame reordering depth a video track's H.264
   or HEVC parameter sets declare, and whether they declare one.
+- `matroska.VideoReorderDepth` returns a file's video reordering depth where
+  the configuration record declares none: from the parameter sets in the
+  first keyframe, else measured on the first 64 frames' order and times.
 
 ### Fixed
 

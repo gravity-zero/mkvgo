@@ -2491,6 +2491,14 @@ depth, declared := mp4.ReorderDepth(&track)               // 2, true for a B-pyr
 
 `mp4.ReorderDepth` takes a video track read from either container and returns how many frames its H.264 or HEVC parameter sets allow to precede a frame in decode order and follow it in output order (`max_num_reorder_frames`, `sps_max_num_reorder_pics`): divided by the frame rate, the time a first frame is held back. `declared` is false when nothing states it - another codec, a configuration record that cannot be read, an H.264 stream without a bitstream restriction - and the depth is then unknown, not zero: only decoding frames tells it.
 
+`matroska.VideoReorderDepth` answers for a file, Matroska/WebM or MP4/MOV, where the track alone cannot:
+
+```go
+r, err := matroska.VideoReorderDepth(ctx, "movie.mkv") // {TrackID: 1, Depth: 1, Declared: false, MeasuredFrames: 64}
+```
+
+It returns the declared depth when the configuration record states one. Otherwise, on a Matroska, the first keyframe is read for parameter sets the stream carries itself; and when nothing declares a depth, it is measured on the stored order and the presentation times of the first 64 frames, no payload read: `Declared` is then false, `MeasuredFrames` says how many frames were looked at, and the rest of the stream may reorder deeper. `ErrNoVideo` on a file without a video track.
+
 ## Reinterleave (a file stored one track after the other)
 
 ```go

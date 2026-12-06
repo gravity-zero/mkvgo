@@ -40,6 +40,43 @@ func ReorderDepth(t *mkv.Track) (depth int, declared bool) {
 	return depth, declared
 }
 
+// ReorderDepthInBand is ReorderDepth from a frame of the track, for a stream that carries its parameter sets in its
+// frames instead of its configuration record: frame is a frame as the container stores it, its NAL units behind
+// their length. declared is false when the frame holds no parameter set that states a depth.
+func ReorderDepthInBand(t *mkv.Track, frame []byte) (depth int, declared bool) {
+	hevc := t.Codec == "hevc"
+	if !hevc && t.Codec != "h264" {
+		return 0, false
+	}
+	_, lenSize, ok := configParameterSets(hevc, t.CodecPrivate)
+	if !ok || lenSize < 1 || lenSize > 4 {
+		lenSize = 4
+	}
+	for len(frame) >= lenSize {
+		n := 0
+		for _, b := range frame[:lenSize] {
+			n = n<<8 | int(b)
+		}
+		frame = frame[lenSize:]
+		if n <= 0 || n > len(frame) {
+			break
+		}
+		nal := frame[:n]
+		frame = frame[n:]
+		switch {
+		case hevc && len(nal) > 2 && nal[0]>>1&0x3f == 33:
+			if _, sps, ok := parseHEVCSPS(newNALReader(nal[2:])); ok {
+				depth, declared = max(depth, sps.numReorderPics), true
+			}
+		case !hevc && len(nal) > 1 && nal[0]&0x1f == 7:
+			if d, ok := avcReorderFrames(newNALReader(nal[1:])); ok {
+				depth, declared = max(depth, d), true
+			}
+		}
+	}
+	return depth, declared
+}
+
 // declaredReorderDepth is ReorderDepth with 0 when nothing states it.
 func declaredReorderDepth(t *mkv.Track) int {
 	depth, _ := ReorderDepth(t)

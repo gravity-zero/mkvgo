@@ -214,6 +214,19 @@ func ExtractKeyframeSample(ctx context.Context, srcPath string, atMs int64, opts
 	return ops.ExtractKeyframeSample(ctx, srcPath, atMs, opts...)
 }
 
+// VideoReorder is a video track's frame reordering depth and whether the stream declares it. See VideoReorderDepth.
+type VideoReorder = ops.VideoReorder
+
+// VideoReorderDepth returns the frame reordering depth of the first video track of a Matroska/WebM or an MP4/MOV:
+// the one its parameter sets declare, else the one the first frames show. It fails with ErrNoVideo on a file
+// without a video track. See ops.VideoReorderDepth.
+func VideoReorderDepth(ctx context.Context, path string, opts ...Options) (*VideoReorder, error) {
+	if err := oneopt.Check(opts); err != nil {
+		return nil, err
+	}
+	return ops.VideoReorderDepth(ctx, path, opts...)
+}
+
 // VideoFrameTime is a video frame's stored presentation time, its track and that track's declared frame rate.
 // See FirstVideoFrameAtOrAfter.
 type VideoFrameTime = ops.VideoFrameTime
