@@ -17,6 +17,18 @@ there are any; an older version moves to its series' file in
 - `subtitle.ReaderToWebVTT` (and `matroska.SubtitleReaderToWebVTT`) converts
   an SRT, ASS/SSA or WebVTT sidecar from a reader, the file's extension
   saying the format; content that yields no cue is `ErrNoCues` as for a file.
+- `matroska.Reinterleave` and `mkvgo reinterleave` rewrite a Matroska whose
+  tracks are stored one after the other with its blocks in time order: one
+  read of the file per track, one frame per track in memory.
+- `matroska.FirstVideoFrameAtOrAfter` returns the earliest video frame
+  presented at or after an instant, the frame an accurate seek keeps, from
+  the Cues on Matroska and the sample tables on MP4.
+- `Analyze` reports an audio track's frame sizes (`MinFrameBytes`,
+  `MaxFrameBytes`, `DistinctFrameSizes`, `FrameSizeChanges`,
+  `FirstFrameSizeChangeMs`), on Matroska and MP4.
+- `mkvgo.AudioStartDelays` routes by content; `mp4.AudioStartDelays` reads
+  the edit lists from the moov alone. A track absent from the map was not
+  measured (a fragmented MP4).
 
 ### Fixed
 
@@ -24,6 +36,8 @@ there are any; an older version moves to its series' file in
   `Options.FS` when one is given, as the source is read: they opened it on
   the local disk, so a subtitle on a remote source was not found. With an FS,
   the subtitle file is now looked for there and no longer on the local disk.
+- `Mux`, `Merge` and `AddTrack` refusing a source stored one track after
+  the other now say to rewrite it with `reinterleave`.
 
 ## [0.74.0] - 2026-11-30
 
