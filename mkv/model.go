@@ -876,10 +876,11 @@ type DroppedTrack struct {
 // TrackInput is one track ops.Mux takes from a source file, with the language, name, default and forced flags it gets.
 type TrackInput struct {
 	SourcePath string
-	TrackID    uint64
-	Language   string
-	Name       string
-	IsDefault  bool
+	// TrackID is the track taken from the source; 0 is the only track of a source that holds one (a subtitle file).
+	TrackID   uint64
+	Language  string
+	Name      string
+	IsDefault bool
 	// IsForced replaces the track's forced flag; nil keeps the source's.
 	IsForced *bool
 }

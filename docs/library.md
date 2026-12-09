@@ -2272,6 +2272,8 @@ opts.OutputPath = "out.mkv"
 err = matroska.Mux(ctx, opts)
 ```
 
+A source of `matroska.Mux` and `AddTrack` is a Matroska/WebM file or a text subtitle file (SRT, ASS/SSA), told by its content: `matroska.TrackInput{SourcePath: "subs.ass", Language: "fre"}` adds the track `MergeASS` adds, in the mux's one write. `TrackID` 0 takes the only track of a source that holds one; a source with several is refused until the ID is given. `MergeSubtitle` reads SRT and ASS/SSA alike. A subtitle file is read whole, and refused past 64 MiB.
+
 `MuxOptionsFrom` fills the options that mux the file again as it is: each track with its language, name and default flag, the title, the chapters, the attachments (not loaded, copied from the source at write time) and the tags, less the statistics and content hash a mux measures for itself. `OutputPath` is left empty. A tag that targets a track you drop stays in `opts.Tags`: remove it there. The source is a Matroska/WebM, as every `Mux` source.
 
 **Demux** -- extract tracks, each as the file its codec's tools read:

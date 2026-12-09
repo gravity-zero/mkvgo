@@ -8,6 +8,23 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
+## [Unreleased]
+
+### Breaking
+
+- `MergeSubtitle` and `MergeASS` refuse a subtitle file past 64 MiB, as the
+  MP4 side already does; split the file.
+
+### Added
+
+- `matroska.Mux` and `AddTrack` take a text subtitle file (SRT, ASS/SSA) as a
+  `TrackInput` source, told by its content; the track is the one
+  `MergeSubtitle`/`MergeASS` add.
+- `TrackInput.TrackID` 0 takes the only track of a source that holds one; a
+  source with several asks for the ID.
+- `MergeSubtitle` reads an ASS/SSA file too, told by its content, and writes
+  what `MergeASS` writes.
+
 ## [0.75.0] - 2026-12-06
 
 ### Breaking

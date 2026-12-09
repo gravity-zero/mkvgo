@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
-	"github.com/gravity-zero/mkvgo/internal/shown"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 	"github.com/gravity-zero/mkvgo/mkv/writer"
@@ -92,7 +91,8 @@ func RemoveTrack(ctx context.Context, srcPath, dstPath string, removeIDs []uint6
 	return mw.Finalize()
 }
 
-// AddTrack writes dstPath: srcPath with one track taken from another file added (input).
+// AddTrack writes dstPath: srcPath with one track added (input): a track of another Matroska/WebM file, or a text
+// subtitle file (SRT, ASS/SSA) as a track.
 func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput, opts ...mkv.Options) (err error) {
 	if err := oneopt.Check(opts); err != nil {
 		return err
@@ -103,19 +103,13 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 		return err
 	}
 
-	srcAdd, err := reader.OpenWithFS(ctx, input.SourcePath, fs, reader.WithoutAttachmentData())
+	srcAdd, err := openMuxSource(ctx, input.SourcePath, fs)
 	if err != nil {
 		return err
 	}
-	var addedTrack *mkv.Track
-	for i := range srcAdd.Tracks {
-		if srcAdd.Tracks[i].ID == input.TrackID {
-			addedTrack = &srcAdd.Tracks[i]
-			break
-		}
-	}
-	if addedTrack == nil {
-		return fmt.Errorf("track %d not found in %s", input.TrackID, shown.Path(input.SourcePath))
+	addedTrack, err := srcAdd.track(input.TrackID, input.SourcePath)
+	if err != nil {
+		return err
 	}
 
 	remap := identityRemap(c.Tracks)
@@ -137,8 +131,8 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	// keeping it preserves its sub-millisecond precision).
 	meta := *c
 	durationMs := c.DurationMs
-	if srcAdd.DurationMs > durationMs {
-		durationMs = srcAdd.DurationMs
+	if srcAdd.durationMs > durationMs {
+		durationMs = srcAdd.durationMs
 		meta = metaForNewDuration(c)
 	}
 	// A file with one more track is not the file it came from (derivedSegmentUID).
@@ -160,7 +154,7 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	}
 	sources := []mergeSource{
 		{path: srcPath, scale: c.Info.TimecodeScale, remap: remap},
-		{path: input.SourcePath, scale: srcAdd.Info.TimecodeScale, remap: map[uint64]uint64{input.TrackID: newID}},
+		srcAdd.mergeSource(input.SourcePath, map[uint64]uint64{addedTrack.ID: newID}),
 	}
 	if _, err := streamMergeToWriter(ctx, mw, c.Info.TimecodeScale, fs, sources, mkv.ProgressFrom(opts)); err != nil {
 		return err

@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 
+	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/internal/dovi"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
@@ -696,13 +697,28 @@ type mergeSource struct {
 	// only, when not 0, is the one source track this reader delivers: the others' blocks are passed over, so
 	// several sources on one file each follow their own track through it.
 	only uint64
+	// open, when set, hands out the blocks of a source that is no Matroska file, in place of a reader on path.
+	open func() (assemble.Source, error)
+}
+
+// input opens the source's blocks, numbered for the output.
+func (s mergeSource) input(fs *mkv.FS) (assemble.Input, error) {
+	if s.open != nil {
+		src, err := s.open()
+		return assemble.Input{Source: src, Remap: s.remap}, err
+	}
+	f, err := assemble.OpenFile(fs, s.path, s.scale, s.only)
+	if err != nil {
+		return assemble.Input{}, err
+	}
+	return assemble.Input{Source: f, Remap: s.remap}, nil
 }
 
 // storedOutOfOrder reports whether a source delivers several tracks through one reader: the case where a block
 // behind its cluster's reach means a file stored in blocks, which a reader a track (Reinterleave) puts in order.
 func storedOutOfOrder(sources []mergeSource) bool {
 	for _, s := range sources {
-		if s.only == 0 {
+		if s.only == 0 && s.open == nil {
 			return true
 		}
 	}
@@ -750,21 +766,6 @@ func (s *trackStats) durationMs() int64 {
 // comparison needs no scale normalisation. The returned map holds each output
 // track's accumulated statistics (keyed by output track number).
 func streamMergeToWriter(ctx context.Context, mw *writer.MKVWriter, outScale int64, fs *mkv.FS, sources []mergeSource, progress mkv.ProgressFunc) (map[uint64]*trackStats, error) {
-	type state struct {
-		br   *reader.BlockReader
-		f    mkv.ReadSeekCloser
-		head mkv.Block
-		ok   bool
-	}
-	states := make([]*state, len(sources))
-	defer func() {
-		for _, s := range states {
-			if s != nil && s.f != nil {
-				s.f.Close()
-			}
-		}
-	}()
-
 	// Aggregated progress: each source reports its own byte position; the
 	// caller sees the sum over the total size of all sources.
 	var progTotal int64
@@ -772,50 +773,26 @@ func streamMergeToWriter(ctx context.Context, mw *writer.MKVWriter, outScale int
 	if progress != nil {
 		progPositions = make([]int64, len(sources))
 		for _, src := range sources {
+			if src.open != nil {
+				continue
+			}
 			if st, _ := fs.DoStat(src.path); st != nil {
 				progTotal += st.Size()
 			}
 		}
 	}
 
-	advance := func(i int) error {
-		st := states[i]
-		for {
-			blk, err := st.br.Next()
-			if err == io.EOF {
-				st.ok = false
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			newID, ok := sources[i].remap[blk.TrackNumber]
-			if !ok {
-				continue
-			}
-			blk.TrackNumber = newID
-			st.head, st.ok = blk, true
-			return nil
-		}
-	}
-
+	inputs := make([]assemble.Input, 0, len(sources))
 	for i, src := range sources {
-		f, err := fs.DoOpen(src.path)
+		in, err := src.input(fs)
 		if err != nil {
+			assemble.CloseAll(inputs)
 			return nil, err
 		}
-		br, err := reader.NewBlockReader(f, src.scale)
-		if err != nil {
-			f.Close()
-			return nil, err
-		}
-		if src.only != 0 {
-			br.KeepTracks(src.only)
-		}
-		if progress != nil {
-			idx := i
-			br.SetProgress(func(p, _ int64) {
-				progPositions[idx] = p
+		inputs = append(inputs, in)
+		if f, ok := in.Source.(*assemble.File); ok && progress != nil {
+			f.SetProgress(func(p, _ int64) {
+				progPositions[i] = p
 				var sum int64
 				for _, v := range progPositions {
 					sum += v
@@ -823,11 +800,13 @@ func streamMergeToWriter(ctx context.Context, mw *writer.MKVWriter, outScale int
 				progress(sum, progTotal)
 			}, progTotal)
 		}
-		states[i] = &state{br: br, f: f}
-		if err := advance(i); err != nil {
-			return nil, err
-		}
 	}
+	merged, err := assemble.Merge(inputs)
+	if err != nil {
+		assemble.CloseAll(inputs)
+		return nil, err
+	}
+	defer merged.Close()
 
 	var cluster []mkv.Block
 	clusterTS := noCluster
@@ -848,23 +827,11 @@ func streamMergeToWriter(ctx context.Context, mw *writer.MKVWriter, outScale int
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		// Pick the source whose head block has the smallest timecode. Each
-		// source is read in file order; for the common single-track-per-source
-		// case that order is already sorted, so this reproduces a global sort.
-		mi := -1
-		for i, st := range states {
-			if !st.ok {
-				continue
-			}
-			if mi < 0 || st.head.Timecode < states[mi].head.Timecode {
-				mi = i
-			}
-		}
-		if mi < 0 {
+		blk, err := merged.Next()
+		if err == io.EOF {
 			break
 		}
-		blk := states[mi].head
-		if err := advance(mi); err != nil {
+		if err != nil {
 			return nil, err
 		}
 		ts := stats[blk.TrackNumber]

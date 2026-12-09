@@ -1,15 +1,19 @@
 package ops
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 
+	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/internal/lang"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/internal/shown"
+	"github.com/gravity-zero/mkvgo/internal/sniff"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 	"github.com/gravity-zero/mkvgo/mkv/writer"
@@ -24,15 +28,15 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 	// The sources are read before the output is created: a request naming a
 	// missing file or track is refused without emptying whatever already
 	// sits at the output path.
-	tracks, trackMap, err := buildMuxTracks(ctx, opts.Tracks, fs)
+	opened, err := openMuxSources(ctx, opts.Tracks, fs)
 	if err != nil {
 		return err
 	}
-
-	sources, timecodeScale, durationMs, err := buildMuxSources(ctx, opts.Tracks, trackMap, fs)
+	tracks, trackMap, err := buildMuxTracks(opts.Tracks, opened)
 	if err != nil {
 		return err
 	}
+	sources, timecodeScale, durationMs := buildMuxSources(opts.Tracks, trackMap, opened)
 
 	inputs := make([]string, 0, len(opts.Tracks))
 	for _, in := range opts.Tracks {
@@ -177,25 +181,102 @@ func formatStatsDuration(ms int64) string {
 		ms/3_600_000, ms/60_000%60, ms/1000%60, ms%1000*1_000_000)
 }
 
-func buildMuxTracks(ctx context.Context, inputs []mkv.TrackInput, fs *mkv.FS) ([]mkv.Track, map[trackKey]uint64, error) {
+// muxSource is one source file of a mux, opened once: the tracks it declares and how its blocks are read.
+type muxSource struct {
+	tracks     []mkv.Track
+	scale      int64 // 0 for a source with no timebase of its own (a subtitle file)
+	durationMs int64
+	subtitle   *assemble.Subtitle // a text subtitle file, held whole; nil for a Matroska file
+}
+
+// openMuxSource opens path as a Matroska/WebM file or, failing that, as a text subtitle file (SRT, ASS/SSA) told by
+// its content; a file that is neither keeps the Matroska reader's word on it.
+func openMuxSource(ctx context.Context, path string, fs *mkv.FS) (*muxSource, error) {
+	c, err := reader.OpenWithFS(ctx, path, fs, reader.WithoutAttachmentData())
+	if err == nil {
+		return &muxSource{tracks: c.Tracks, scale: c.Info.TimecodeScale, durationMs: c.DurationMs}, nil
+	}
+	sub, serr := readSubtitleSource(ctx, path, fs)
+	if serr != nil {
+		return nil, serr
+	}
+	if sub == nil {
+		return nil, err
+	}
+	return &muxSource{tracks: []mkv.Track{sub.Track}, durationMs: sub.EndMs(), subtitle: sub}, nil
+}
+
+// subtitleSniffBytes is how much of a file says whether it is text, before a mux reads it whole as a subtitle.
+const subtitleSniffBytes = 4096
+
+// readSubtitleSource reads path as a text subtitle file: nil when its head is not text or its content no subtitle.
+func readSubtitleSource(ctx context.Context, path string, fs *mkv.FS) (*assemble.Subtitle, error) {
+	head, fs, err := sniff.Head(ctx, path, fs, subtitleSniffBytes)
+	if err != nil || len(head) == 0 || bytes.IndexByte(head, 0) >= 0 {
+		return nil, nil
+	}
+	text, err := assemble.ReadText(ctx, fs, path)
+	if err != nil {
+		return nil, err
+	}
+	sub, err := assemble.ParseText(text, path)
+	if errors.Is(err, assemble.ErrNotSubtitle) {
+		return nil, nil
+	}
+	return sub, err
+}
+
+// openMuxSources opens each source file the inputs name, once.
+func openMuxSources(ctx context.Context, inputs []mkv.TrackInput, fs *mkv.FS) (map[string]*muxSource, error) {
+	opened := make(map[string]*muxSource)
+	for _, inp := range inputs {
+		if opened[inp.SourcePath] != nil {
+			continue
+		}
+		src, err := openMuxSource(ctx, inp.SourcePath, fs)
+		if err != nil {
+			return nil, fmt.Errorf("open %s: %w", shown.Path(inp.SourcePath), err)
+		}
+		opened[inp.SourcePath] = src
+	}
+	return opened, nil
+}
+
+// mergeSource is the source at path as an input of the merge, remap naming the output number of each track taken.
+func (s *muxSource) mergeSource(path string, remap map[uint64]uint64) mergeSource {
+	ms := mergeSource{path: path, scale: s.scale, remap: remap}
+	if sub := s.subtitle; sub != nil {
+		ms.open = func() (assemble.Source, error) { return assemble.Blocks(sub.Blocks), nil }
+	}
+	return ms
+}
+
+// track is the source's track id; 0 is the only track of a source that holds one.
+func (s *muxSource) track(id uint64, path string) (*mkv.Track, error) {
+	if id == 0 && len(s.tracks) == 1 {
+		return &s.tracks[0], nil
+	}
+	for i := range s.tracks {
+		if s.tracks[i].ID == id && id != 0 {
+			return &s.tracks[i], nil
+		}
+	}
+	if id == 0 {
+		return nil, fmt.Errorf("%s holds %d tracks: name the one to take by its track ID", shown.Path(path), len(s.tracks))
+	}
+	return nil, fmt.Errorf("track %d not found in %s", id, shown.Path(path))
+}
+
+// buildMuxTracks is the output's tracks, one per input in the inputs' order, and the output number of each.
+func buildMuxTracks(inputs []mkv.TrackInput, opened map[string]*muxSource) ([]mkv.Track, map[trackKey]uint64, error) {
 	var tracks []mkv.Track
 	trackMap := make(map[trackKey]uint64)
 	nextID := uint64(1)
 
 	for _, inp := range inputs {
-		c, err := reader.OpenWithFS(ctx, inp.SourcePath, fs, reader.WithoutAttachmentData())
+		srcTrack, err := opened[inp.SourcePath].track(inp.TrackID, inp.SourcePath)
 		if err != nil {
-			return nil, nil, fmt.Errorf("open %s: %w", shown.Path(inp.SourcePath), err)
-		}
-		var srcTrack *mkv.Track
-		for i := range c.Tracks {
-			if c.Tracks[i].ID == inp.TrackID {
-				srcTrack = &c.Tracks[i]
-				break
-			}
-		}
-		if srcTrack == nil {
-			return nil, nil, fmt.Errorf("track %d not found in %s", inp.TrackID, shown.Path(inp.SourcePath))
+			return nil, nil, err
 		}
 
 		t := *srcTrack
@@ -209,7 +290,7 @@ func buildMuxTracks(ctx context.Context, inputs []mkv.TrackInput, fs *mkv.FS) ([
 			t.IsForced = *inp.IsForced
 		}
 
-		trackMap[trackKey{inp.SourcePath, inp.TrackID}] = nextID
+		trackMap[trackKey{inp.SourcePath, srcTrack.ID}] = nextID
 		tracks = append(tracks, t)
 		nextID++
 	}
@@ -225,7 +306,7 @@ type trackKey struct {
 // mergeSource with a track remap) and returns them along with the output
 // TimecodeScale and duration -- read from source metadata, so no blocks are
 // loaded. streamMergeToWriter then merges them with bounded memory.
-func buildMuxSources(ctx context.Context, inputs []mkv.TrackInput, trackMap map[trackKey]uint64, fs *mkv.FS) ([]mergeSource, int64, int64, error) {
+func buildMuxSources(inputs []mkv.TrackInput, trackMap map[trackKey]uint64, opened map[string]*muxSource) ([]mergeSource, int64, int64) {
 	order := make([]string, 0, len(inputs))
 	remaps := make(map[string]map[uint64]uint64)
 	for _, inp := range inputs {
@@ -235,28 +316,24 @@ func buildMuxSources(ctx context.Context, inputs []mkv.TrackInput, trackMap map[
 			remaps[inp.SourcePath] = rm
 			order = append(order, inp.SourcePath)
 		}
-		rm[inp.TrackID] = trackMap[trackKey{inp.SourcePath, inp.TrackID}]
+		src, _ := opened[inp.SourcePath].track(inp.TrackID, inp.SourcePath)
+		rm[src.ID] = trackMap[trackKey{inp.SourcePath, src.ID}]
 	}
 
 	var timecodeScale, durationMs int64
 	sources := make([]mergeSource, 0, len(order))
 	for _, path := range order {
-		c, err := reader.OpenWithFS(ctx, path, fs, reader.WithoutAttachmentData())
-		if err != nil {
-			return nil, 0, 0, err
-		}
+		src := opened[path]
 		if timecodeScale == 0 {
-			timecodeScale = c.Info.TimecodeScale
+			timecodeScale = src.scale
 		}
-		if c.DurationMs > durationMs {
-			durationMs = c.DurationMs
-		}
-		sources = append(sources, mergeSource{path: path, scale: c.Info.TimecodeScale, remap: remaps[path]})
+		durationMs = max(durationMs, src.durationMs)
+		sources = append(sources, src.mergeSource(path, remaps[path]))
 	}
 	if timecodeScale == 0 {
 		timecodeScale = 1000000
 	}
-	return sources, timecodeScale, durationMs, nil
+	return sources, timecodeScale, durationMs
 }
 
 // setLanguage gives t the language lang, when set; a language that changes drops the BCP-47 tag that would take
