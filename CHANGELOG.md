@@ -55,6 +55,11 @@ there are any; an older version moves to its series' file in
   `.vtt` file: header, cue ids, settings, comments and text kept;
   `Track` and `Blocks` give the S_TEXT/WEBVTT track and its blocks.
 
+### Fixed
+
+- `Merge` stated the per-track statistics (`BPS`, `DURATION`...) twice when its
+  first input already carried them; they are measured once, on the output.
+
 ## [0.75.0] - 2026-12-06
 
 ### Breaking

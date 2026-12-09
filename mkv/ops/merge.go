@@ -78,7 +78,7 @@ func Merge(ctx context.Context, opts mkv.MergeOptions, extra ...mkv.Options) err
 		Tracks:      trackInputs,
 		Title:       first.Info.Title,
 		Chapters:    first.Chapters,
-		Tags:        first.Tags,
+		Tags:        planContentTags(first.Tags).kept, // the mux measures the statistics itself: the first input's would be stated twice
 		Attachments: first.Attachments,
 	}
 
