@@ -101,6 +101,9 @@ func ReadText(ctx context.Context, fs *mkv.FS, path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if bytes.HasPrefix(data, []byte{0xFF, 0xFE}) || bytes.HasPrefix(data, []byte{0xFE, 0xFF}) {
+		return nil, fmt.Errorf("the subtitle file is encoded in UTF-16: convert it to UTF-8 first")
+	}
 	if len(data) > MaxSubtitleBytes {
 		return nil, fmt.Errorf("the subtitle file passes the %d MiB a subtitle track takes: split it into several files", MaxSubtitleBytes>>20)
 	}

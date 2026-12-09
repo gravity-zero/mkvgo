@@ -123,3 +123,16 @@ func TestReadTextRefusesAFilePastTheCap(t *testing.T) {
 		t.Fatalf("got %v, want the cap's refusal", err)
 	}
 }
+
+// TestReadTextRefusesUTF16: a subtitle file saved as UTF-16 is refused by its encoding, with what to do, in place
+// of an empty reading.
+func TestReadTextRefusesUTF16(t *testing.T) {
+	for name, bom := range map[string]string{"little-endian": "\xff\xfe", "big-endian": "\xfe\xff"} {
+		mem := mkv.NewMemFS()
+		mem.Put("/subs.srt", []byte(bom+"1\x00\n\x00"))
+		_, err := ReadText(context.Background(), mem.FS(), "/subs.srt")
+		if err == nil || !strings.Contains(err.Error(), "UTF-16") || !strings.Contains(err.Error(), "UTF-8") {
+			t.Fatalf("%s: got %v, want a refusal that says to convert the file to UTF-8", name, err)
+		}
+	}
+}

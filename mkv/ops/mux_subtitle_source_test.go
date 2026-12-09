@@ -225,3 +225,21 @@ func TestWebVTTFileAsASource(t *testing.T) {
 		t.Fatalf("first cue: settings %q id %q, want align:start and intro", settings, id)
 	}
 }
+
+// TestMergeSubtitleNamesAUTF16File: a UTF-16 file is refused for its encoding, not called empty.
+func TestMergeSubtitleNamesAUTF16File(t *testing.T) {
+	dir := t.TempDir()
+	src := buildTestMKV(t, dir)
+	sub := filepath.Join(dir, "subs.srt")
+	mustNil(t, os.WriteFile(sub, []byte("\xff\xfe1\x00\n\x00"), 0o644))
+	for name, merge := range map[string]func() error{
+		"merge-subtitle": func() error {
+			return MergeSubtitle(context.Background(), src, sub, filepath.Join(dir, "a.mkv"), "eng", "")
+		},
+		"merge-ass": func() error { return MergeASS(context.Background(), src, sub, filepath.Join(dir, "b.mkv"), "eng", "") },
+	} {
+		if err := merge(); err == nil || !strings.Contains(err.Error(), "UTF-16") {
+			t.Fatalf("%s: got %v, want the encoding named", name, err)
+		}
+	}
+}
