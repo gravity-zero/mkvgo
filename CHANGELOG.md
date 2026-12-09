@@ -30,6 +30,9 @@ there are any; an older version moves to its series' file in
 - `matroska.AttachmentFromFile` describes a file as an attachment (name,
   sniffed MIME type, size) with its payload left on disk; `AddAttachment`
   and `Mux` copy it through at write time.
+- `subtitle.ParseWebVTT` / `ParseWebVTTReader` (and in `matroska`) read a
+  `.vtt` file: header, cue ids, settings, comments and text kept;
+  `Track` and `Blocks` give the S_TEXT/WEBVTT track and its blocks.
 
 ## [0.75.0] - 2026-12-06
 

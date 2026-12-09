@@ -3429,6 +3429,25 @@ assFile, err := subtitle.ParseASS("subs.ass")
 `subtitle.ParseASSReader(r)` parses a reader the caller opened, as `ParseSRTReader` does for SRT, event for event
 as `ParseASS` parses a file.
 
+### WebVTT
+
+```go
+vtt, err := subtitle.ParseWebVTT("subs.vtt") // or ParseWebVTTReader(r)
+// vtt.Header: the WEBVTT line and the STYLE, REGION and NOTE blocks before the first cue
+// vtt.Cues: []subtitle.WebVTTCue{ID, StartMs, EndMs, Settings, Comments, Text}, in file order
+track := vtt.Track()     // Type SubtitleTrack, Codec "webvtt", the header as CodecPrivate
+blocks := vtt.Blocks(id) // in time order; settings, id and comments in BlockAddition 1
+```
+
+Kept: the header, each cue's identifier, timings (`hh:mm:ss.ttt` or `mm:ss.ttt`, hours of any width), settings and
+text verbatim (`<i>`, `<v Name>`, `<c.class>`, timestamp tags are not interpreted), the NOTE blocks before a cue as
+its `Comments`. Line ends may be CRLF, LF or CR, a UTF-8 byte order mark is dropped. Skipped and counted in
+`Skipped`: a block whose timing line does not parse or ends at or before its start, a block with no timing line, a
+STYLE or REGION after the first cue; NOTE blocks after the last cue are dropped. Refused: content whose first line is
+not `WEBVTT` (`ErrNotWebVTT`), UTF-16 (convert it to UTF-8), blocks of which none is a cue (`ErrNoCues`), a line over
+64 KiB, a cue or the comments before it over 1 MiB, a header over 1 MiB. A header alone is a file with no cue.
+`subtitle.WebVTTToCues` turns the cues into the `[]Cue` `WriteWebVTT` writes.
+
 ### Extract from MKV
 
 ```go

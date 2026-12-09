@@ -46,6 +46,41 @@ func FuzzParseASS(f *testing.F) {
 	})
 }
 
+// FuzzParseWebVTTReader: any text read as WebVTT gives a file or an error, never a panic, within the input's time
+// budget; every cue ends after it starts, its blocks give back its settings and id, and it writes as WebVTT.
+func FuzzParseWebVTTReader(f *testing.F) {
+	f.Add([]byte("WEBVTT\n\n00:01.000 --> 00:02.500 line:0 align:start\n<v A>Hello <i>there</i>\n"))
+	f.Add([]byte("\xef\xbb\xbfWEBVTT title\r\nKind: captions\r\n\r\nSTYLE\r\n::cue { color: red }\r\n\r\nREGION\r\nid:r\r\n\r\nid1\r\n01:00:00.000 --> 01:00:01.000 region:r\r\ntext\r\n"))
+	f.Add([]byte("WEBVTT\r\rNOTE a\rb\r\r00:00.000 --> 00:00.001\rx\r00:00.002 --> 00:00.003\ry\r"))
+	f.Add([]byte("WEBVTT\n00:02.000 --> 00:01.000\nback\n\n00:01.000 -> 00:02.000\nno\n\nNOTE x\n\n100:00:00.000-->100:00:00.001 a-->b\nz\n"))
+	f.Add([]byte("WEBVTT\n\nNOTE\n00:01.000 --> 00:02.000\nnote as id\n\n\t\n00:03.000 --> 00:04.000\n"))
+	f.Add([]byte("\xff\xfeW\x00E\x00B\x00"))
+	f.Add([]byte("WEBVTTX\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		costguard.Fuzz(t, len(data), func() {
+			vtt, err := ParseWebVTTReader(bytes.NewReader(data))
+			if err != nil {
+				return
+			}
+			byStart := map[int64][]WebVTTCue{}
+			for _, c := range vtt.Cues {
+				if c.StartMs < 0 || c.EndMs <= c.StartMs {
+					t.Fatalf("cue %+v does not end after it starts", c)
+				}
+				byStart[c.StartMs] = append(byStart[c.StartMs], c)
+			}
+			for _, b := range vtt.Blocks(1) {
+				c := byStart[b.Timecode][0]
+				byStart[b.Timecode] = byStart[b.Timecode][1:]
+				if settings, id := WebVTTAddition(b.Additions); settings != c.Settings || id != c.ID || string(b.Data) != c.Text {
+					t.Fatalf("block %+v gives %q %q, cue %+v", b, settings, id, c)
+				}
+			}
+			_ = WriteWebVTT(&bytes.Buffer{}, WebVTTToCues(vtt.Cues))
+		})
+	})
+}
+
 // FuzzASSBlock: any Matroska ASS block flattens to text, never a panic.
 func FuzzASSBlock(f *testing.F) {
 	f.Add([]byte("0,0,Default,,0,0,0,,{\\i1}Hello{\\i0}\\Nworld"))

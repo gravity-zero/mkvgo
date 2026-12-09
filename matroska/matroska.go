@@ -130,6 +130,12 @@ type ASSFile = subtitle.ASSFile
 // ASSEvent is subtitle.ASSEvent: one ASS Dialogue line.
 type ASSEvent = subtitle.ASSEvent
 
+// WebVTTFile is subtitle.WebVTTFile: a parsed WebVTT file, its header and its cues.
+type WebVTTFile = subtitle.WebVTTFile
+
+// WebVTTCue is subtitle.WebVTTCue: one cue of a WebVTT file.
+type WebVTTCue = subtitle.WebVTTCue
+
 // --- Constants ---
 
 // The track kinds, the severities of an Issue and the kinds of a Diff, as in package mkv.
@@ -1000,8 +1006,10 @@ var (
 	// ErrTrackHasNoBlocks: the named track exists but has nothing to shift.
 	ErrTrackHasNoBlocks = ops.ErrTrackHasNoBlocks
 	// ErrNoCues: a subtitle file with content in it yielded no cue
-	// (SubtitleFileToWebVTT) - another encoding, or not subtitles at all.
+	// (SubtitleFileToWebVTT, ParseWebVTTReader) - another encoding, or not subtitles at all.
 	ErrNoCues = subtitle.ErrNoCues
+	// ErrNotWebVTT: ParseWebVTTReader read content that does not start with the WEBVTT signature line.
+	ErrNotWebVTT = subtitle.ErrNotWebVTT
 	// ErrShiftNotRepresentable: the shift is smaller than one timecode unit at
 	// the file's TimecodeScale, so it rounds to no shift at all. A shift that
 	// is merely not an exact multiple of a unit is applied to the nearest one,
@@ -1365,11 +1373,14 @@ func MergeWithSubtitles(ctx context.Context, basePath, srtPath, dstPath string, 
 // --- Subtitle parsers ---
 
 // The subtitle file parsers and the ASS time formatter of package subtitle: ParseSRT and ParseSRTReader read
-// SubRip, ParseASS and ParseASSReader read ASS/SSA, FormatASSTimestamp formats milliseconds as an ASS time.
+// SubRip, ParseASS and ParseASSReader read ASS/SSA, ParseWebVTT and ParseWebVTTReader read WebVTT,
+// FormatASSTimestamp formats milliseconds as an ASS time.
 var (
 	ParseSRT           = subtitle.ParseSRT
 	ParseSRTReader     = subtitle.ParseSRTReader
 	ParseASS           = subtitle.ParseASS
 	ParseASSReader     = subtitle.ParseASSReader
+	ParseWebVTT        = subtitle.ParseWebVTT
+	ParseWebVTTReader  = subtitle.ParseWebVTTReader
 	FormatASSTimestamp = subtitle.FormatASSTimestamp
 )
