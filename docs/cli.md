@@ -532,11 +532,14 @@ mkvgo edit <file.mkv> -o <out.mkv> -
 |---|---|
 | `-o` | Output file path (required) |
 
-The JSON is a patch with four optional keys - `title`, `tracks` (each `id` with any of `language`, `language_bcp47`, `name`, `is_default`, `is_forced`), `chapters` and `tags` - and only the fields you include change. An unknown key, text after the object or a track ID the file does not have is an error.
+The JSON is a patch of optional keys. Four edit the metadata - `title`, `tracks` (each `id` with any of `language`, `language_bcp47`, `name`, `is_default`, `is_forced`), `chapters` and `tags` - and only the fields you include change. An unknown key, text after the object or a track ID the file does not have is an error.
+
+Four more keys change what the file holds, and are written in one pass as a mux of the file (`mkvgo.MuxOptionsFrom` then `mkvgo.Mux` in the library): `remove` (track IDs to leave out), `order` (track IDs to put first, in that order; the others follow as the file has them), `add_tracks` (each a `file` and, when it holds several tracks, a `track`, with optional `language`, `name`, `is_default`, `is_forced`; appended after the file's own tracks) and `attachments` (`add`: files to attach, their MIME type sniffed; `remove`: attachment IDs). The track IDs are the source's, as `tracks` lists them, in `tracks`, `remove` and `order` alike. An added track comes from any source `mux` takes; the output's name picks the container, as for `mux`.
 
 ```bash
 mkvgo edit video.mkv -o out.mkv '{"title":"New Title"}'
 cat patch.json | mkvgo edit video.mkv -o out.mkv -
+mkvgo edit video.mkv -o out.mkv '{"remove":[3],"order":[2,1],"add_tracks":[{"file":"subs.ass","language":"fre"}],"attachments":{"add":["cover.jpg"]},"tracks":[{"id":2,"is_default":true}]}'
 ```
 
 ### edit-title

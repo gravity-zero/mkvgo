@@ -34,6 +34,8 @@ there are any; an older version moves to its series' file in
   content; `mp4.MuxOptionsFrom` is the MP4 counterpart of the Matroska one.
 - `mkvgo mux` mixes sources (Matroska, MP4, subtitle and elementary files)
   into a Matroska or WebM output and takes a bare `file` for its only track.
+- `mkvgo edit`'s JSON patch gains `remove`, `order`, `add_tracks` and
+  `attachments`: several changes to the tracks and attachments in one write.
 - `mp4.OpenBlocks` streams the blocks `RemuxFromMP4` would write, one at a
   time (`Container`, `Next`, `Close`).
 - `TrackInput.TrackID` 0 takes the only track of a source that holds one; a

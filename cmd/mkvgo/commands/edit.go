@@ -8,9 +8,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/gravity-zero/mkvgo"
 	"github.com/gravity-zero/mkvgo/internal/lang"
 	"github.com/gravity-zero/mkvgo/internal/outguard"
 	"github.com/gravity-zero/mkvgo/matroska"
@@ -22,6 +24,35 @@ type EditPatch struct {
 	Tracks   []TrackPatch       `json:"tracks"`
 	Chapters []matroska.Chapter `json:"chapters"`
 	Tags     []matroska.Tag     `json:"tags"`
+	// Remove lists the tracks to leave out, Order the tracks to put first, in that order (the others follow as the
+	// file has them): both by the file's track IDs.
+	Remove []uint64 `json:"remove"`
+	Order  []uint64 `json:"order"`
+	// AddTracks are tracks of other files, appended after the file's own.
+	AddTracks   []AddTrackPatch  `json:"add_tracks"`
+	Attachments *AttachmentPatch `json:"attachments"`
+}
+
+// AddTrackPatch names a track to add: a file and, when it holds several tracks, the track's ID.
+type AddTrackPatch struct {
+	File      string `json:"file"`
+	Track     uint64 `json:"track"`
+	Language  string `json:"language"`
+	Name      string `json:"name"`
+	IsDefault *bool  `json:"is_default"`
+	IsForced  *bool  `json:"is_forced"`
+}
+
+// AttachmentPatch adds files as attachments and removes attachments by ID.
+type AttachmentPatch struct {
+	Add    []string `json:"add"`
+	Remove []uint64 `json:"remove"`
+}
+
+// structural reports whether the patch changes which tracks or attachments the file holds: that takes a mux, where
+// a patch of the metadata alone is an edit.
+func (p EditPatch) structural() bool {
+	return len(p.Remove) > 0 || len(p.Order) > 0 || len(p.AddTracks) > 0 || p.Attachments != nil
 }
 
 type TrackPatch struct {
@@ -41,24 +72,9 @@ func applyPatch(c *matroska.Container, patch EditPatch) {
 	for _, tp := range patch.Tracks {
 		found := false
 		for i := range c.Tracks {
-			if c.Tracks[i].ID != tp.ID {
-				continue
-			}
-			found = true
-			if tp.Language != nil {
-				c.Tracks[i].Language, c.Tracks[i].LanguageBCP47 = lang.Set(c.Tracks[i].Language, c.Tracks[i].LanguageBCP47, *tp.Language)
-			}
-			if tp.LanguageBCP47 != nil {
-				c.Tracks[i].LanguageBCP47 = *tp.LanguageBCP47
-			}
-			if tp.Name != nil {
-				c.Tracks[i].Name = *tp.Name
-			}
-			if tp.IsDefault != nil {
-				c.Tracks[i].IsDefault = *tp.IsDefault
-			}
-			if tp.IsForced != nil {
-				c.Tracks[i].IsForced = *tp.IsForced
+			if c.Tracks[i].ID == tp.ID {
+				found = true
+				tp.apply(&c.Tracks[i])
 			}
 		}
 		if !found {
@@ -71,6 +87,125 @@ func applyPatch(c *matroska.Container, patch EditPatch) {
 	if patch.Tags != nil {
 		c.Tags = patch.Tags
 	}
+}
+
+// apply sets on t what the patch gives.
+func (tp TrackPatch) apply(t *matroska.Track) {
+	if tp.Language != nil {
+		t.Language, t.LanguageBCP47 = lang.Set(t.Language, t.LanguageBCP47, *tp.Language)
+	}
+	if tp.LanguageBCP47 != nil {
+		t.LanguageBCP47 = *tp.LanguageBCP47
+	}
+	if tp.Name != nil {
+		t.Name = *tp.Name
+	}
+	if tp.IsDefault != nil {
+		t.IsDefault = *tp.IsDefault
+	}
+	if tp.IsForced != nil {
+		t.IsForced = *tp.IsForced
+	}
+}
+
+// muxPatch writes source to outPath with the patch applied in one write: the tracks chosen, ordered and added, the
+// attachments changed, then the metadata edited. It is a mux of the file, where a patch of the metadata is an edit.
+func muxPatch(source, outPath string, patch EditPatch) error {
+	opts, err := mkvgo.MuxOptionsFrom(cliCtx, source)
+	if err != nil {
+		return err
+	}
+	opts.OutputPath = outPath
+	opts.Tracks = patchedTracks(opts.Tracks, patch)
+	patched := make(map[int]TrackPatch, len(patch.Tracks)) // place in the output -> the patch of that track
+	for _, tp := range patch.Tracks {
+		at := slices.IndexFunc(opts.Tracks, func(in matroska.TrackInput) bool { return in.SourcePath == source && in.TrackID == tp.ID })
+		if at < 0 {
+			Fatal(fmt.Sprintf("track %d is not among the tracks the output keeps", tp.ID))
+		}
+		patched[at] = tp
+	}
+	inputs := []string{source}
+	for _, add := range patch.AddTracks {
+		if add.File == "" {
+			FatalUsage("an added track needs its \"file\"")
+		}
+		in := matroska.TrackInput{SourcePath: add.File, TrackID: add.Track, Language: add.Language, Name: add.Name, IsForced: add.IsForced}
+		in.IsDefault = add.IsDefault != nil && *add.IsDefault
+		opts.Tracks = append(opts.Tracks, in)
+		inputs = append(inputs, add.File)
+	}
+	if ap := patch.Attachments; ap != nil {
+		for _, id := range ap.Remove {
+			at := slices.IndexFunc(opts.Attachments, func(a matroska.Attachment) bool { return a.ID == id })
+			if at < 0 {
+				Fatal(fmt.Sprintf("attachment %d not found (the file has %d attachments)", id, len(opts.Attachments)))
+			}
+			opts.Attachments = slices.Delete(slices.Clone(opts.Attachments), at, at+1)
+		}
+		for _, path := range ap.Add {
+			att, err := matroska.AttachmentFromFile(cliCtx, path)
+			if err != nil {
+				return err
+			}
+			opts.Attachments = append(opts.Attachments, att)
+			inputs = append(inputs, path)
+		}
+	}
+	if patch.Title != nil {
+		opts.Title = *patch.Title
+	}
+	if patch.Chapters != nil {
+		opts.Chapters = patch.Chapters
+	}
+	if patch.Tags != nil {
+		opts.Tags = patch.Tags
+	}
+	if len(patched) > 0 {
+		opts.Edit = func(c *matroska.Container) {
+			for at, tp := range patched {
+				if at < len(c.Tracks) {
+					tp.apply(&c.Tracks[at])
+				}
+			}
+		}
+	}
+	guardDistinct(outPath, inputs...)
+	return mkvgo.Mux(cliCtx, opts, mkvgo.Options{Matroska: writeOptions(), MP4: mp4Options()})
+}
+
+// patchedTracks is the file's tracks less the removed ones, the ordered ones first.
+func patchedTracks(tracks []matroska.TrackInput, patch EditPatch) []matroska.TrackInput {
+	has := func(id uint64) bool {
+		return slices.ContainsFunc(tracks, func(in matroska.TrackInput) bool { return in.TrackID == id })
+	}
+	for _, id := range slices.Concat(patch.Remove, patch.Order) {
+		if !has(id) {
+			Fatal(fmt.Sprintf("track %d not found (the file has %d tracks)", id, len(tracks)))
+		}
+	}
+	for _, id := range patch.Order {
+		if slices.Contains(patch.Remove, id) {
+			FatalUsage(fmt.Sprintf("track %d is both removed and ordered", id))
+		}
+	}
+	var out []matroska.TrackInput
+	for _, id := range patch.Order {
+		at := slices.IndexFunc(tracks, func(in matroska.TrackInput) bool { return in.TrackID == id })
+		if slices.ContainsFunc(out, func(in matroska.TrackInput) bool { return in.TrackID == id }) {
+			FatalUsage(fmt.Sprintf("track %d is ordered twice", id))
+		}
+		out = append(out, tracks[at])
+	}
+	for _, in := range tracks {
+		if !slices.Contains(patch.Remove, in.TrackID) && !slices.Contains(patch.Order, in.TrackID) {
+			out = append(out, in)
+		}
+	}
+	if len(out) == 0 && len(patch.AddTracks) == 0 {
+		FatalUsage("the patch removes every track and adds none")
+	}
+	return out
 }
 
 // decodePatch parses an edit patch, refusing a field it does not know rather than ignoring it.
@@ -133,8 +268,13 @@ JSON schema:
   "title": "New Title",
   "tracks": [{"id": 2, "language": "fre", "language_bcp47": "fr-CA", "name": "French", "is_default": true, "is_forced": false}],
   "chapters": [{"id": 1, "title": "Intro", "start_ms": 0, "end_ms": 5000}],
-  "tags": [{"target_type": "MOVIE", "simple_tags": [{"name": "TITLE", "value": "X"}]}]
-}`)
+  "tags": [{"target_type": "MOVIE", "simple_tags": [{"name": "TITLE", "value": "X"}]}],
+  "remove": [3],
+  "order": [2, 1],
+  "add_tracks": [{"file": "dub.mp4", "track": 2, "language": "ara", "name": "Arabic", "is_default": false}, {"file": "subs.ass"}],
+  "attachments": {"add": ["cover.jpg"], "remove": [1]}
+}
+The track IDs are the file's own ("tracks"); a patch that removes, orders or adds is written as a mux of the file.`)
 	}
 	var outPath, jsonStr string
 
@@ -162,9 +302,14 @@ JSON schema:
 	patch := decodePatch(raw)
 	GuardOverwrite(outPath)
 
-	err := editMetadata(source, outPath, func(c *matroska.Container) {
-		applyPatch(c, patch)
-	})
+	var err error
+	if patch.structural() {
+		err = muxPatch(source, outPath, patch)
+	} else {
+		err = editMetadata(source, outPath, func(c *matroska.Container) {
+			applyPatch(c, patch)
+		})
+	}
 	ClearProgress()
 	if err != nil {
 		FatalErr(err)
