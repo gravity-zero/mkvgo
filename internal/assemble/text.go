@@ -18,7 +18,7 @@ import (
 const MaxSubtitleBytes = 64 << 20
 
 // ErrNotSubtitle says a file's content is no text subtitle format a mux reads.
-var ErrNotSubtitle = errors.New("not a subtitle file (SRT, ASS/SSA)")
+var ErrNotSubtitle = errors.New("not a subtitle file (SRT, ASS/SSA, WebVTT)")
 
 // Subtitle is a text subtitle file as one track, numbered 1, and its blocks in the order of time.
 type Subtitle struct {
@@ -122,9 +122,33 @@ func LooksLikeASS(text []byte) bool {
 	return false
 }
 
-// ParseText is the track of a subtitle file's content, its format told by the content: an ASS/SSA script by its
+// LooksLikeWebVTT reports whether text opens on the WebVTT signature.
+func LooksLikeWebVTT(text []byte) bool {
+	text = bytes.TrimPrefix(text, []byte("\xef\xbb\xbf"))
+	return bytes.HasPrefix(text, []byte("WEBVTT")) && (len(text) == 6 || strings.ContainsRune(" \t\r\n", rune(text[6])))
+}
+
+// FromWebVTT is the S_TEXT/WEBVTT track of a WebVTT file: its header as the private data, each cue's settings and
+// identifier beside its text.
+func FromWebVTT(text []byte) (*Subtitle, error) {
+	vtt, err := subtitle.ParseWebVTTReader(bytes.NewReader(text))
+	if err != nil {
+		return nil, fmt.Errorf("parse WebVTT: %w", err)
+	}
+	if len(vtt.Cues) == 0 {
+		return nil, fmt.Errorf("WebVTT file has no cues")
+	}
+	track := vtt.Track()
+	track.ID, track.Language = 1, cmp.Or(track.Language, "und")
+	return &Subtitle{Track: track, Blocks: vtt.Blocks(1)}, nil
+}
+
+// ParseText is the track of a subtitle file's content, its format told by the content: WebVTT by its signature, an ASS/SSA script by its
 // sections (path's extension says which of the two), SRT by its cues. ErrNotSubtitle is content that is neither.
 func ParseText(text []byte, path string) (*Subtitle, error) {
+	if LooksLikeWebVTT(text) {
+		return FromWebVTT(text)
+	}
 	if LooksLikeASS(text) {
 		ass, err := subtitle.ParseASSReader(bytes.NewReader(text))
 		if err != nil {

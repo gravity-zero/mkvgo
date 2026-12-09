@@ -11,6 +11,7 @@ import (
 
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
+	"github.com/gravity-zero/mkvgo/mkv/subtitle"
 )
 
 // subtitleOf is the last track of path and its blocks: where a merge and a mux both put an added subtitle.
@@ -178,5 +179,43 @@ func TestMuxKeepsTheReadersWordOnAnUnknownSource(t *testing.T) {
 	}
 	if err := mux(filepath.Join(dir, "missing.srt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a missing file: got %v, want a not-exist error", err)
+	}
+}
+
+const sourceVTT = "WEBVTT\n\nSTYLE\n::cue { color: lime }\n\nintro\n00:00:00.100 --> 00:00:00.200 align:start\nHello\n\n00:00:00.300 --> 00:00:00.400\nWorld\n"
+
+// TestWebVTTFileAsASource: a .vtt file muxed or merged lands as a WebVTT track whose cues read back with their
+// times, text, settings and identifier, and whose header keeps the file's style block.
+func TestWebVTTFileAsASource(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	src := buildTestMKV(t, dir)
+	vtt := filepath.Join(dir, "subs.vtt")
+	mustNil(t, os.WriteFile(vtt, []byte(sourceVTT), 0o644))
+	muxed, merged := filepath.Join(dir, "muxed.mkv"), filepath.Join(dir, "merged.mkv")
+	opts, err := MuxOptionsFrom(ctx, src)
+	mustNil(t, err)
+	opts.Tracks = append(opts.Tracks, mkv.TrackInput{SourcePath: vtt, Language: "eng", Name: "Subs"})
+	opts.OutputPath = muxed
+	mustNil(t, Mux(ctx, opts))
+	mustNil(t, MergeSubtitle(ctx, src, vtt, merged, "eng", "Subs"))
+	sameSubtitle(t, merged, muxed)
+
+	track, _ := subtitleOf(t, muxed)
+	if track.Codec != "webvtt" || !strings.Contains(string(track.CodecPrivate), "::cue { color: lime }") {
+		t.Fatalf("track %s, private %q", track.Codec, track.CodecPrivate)
+	}
+	var cues []mkv.Block
+	for _, b := range collectAllBlocks(t, muxed) {
+		if b.TrackNumber == track.ID {
+			cues = append(cues, b)
+		}
+	}
+	if len(cues) != 2 || cues[0].Timecode != 100 || cues[0].Duration != 100 || string(cues[0].Data) != "Hello" || string(cues[1].Data) != "World" {
+		t.Fatalf("cues %+v", cues)
+	}
+	settings, id := subtitle.WebVTTAddition(cues[0].Additions)
+	if settings != "align:start" || id != "intro" {
+		t.Fatalf("first cue: settings %q id %q, want align:start and intro", settings, id)
 	}
 }

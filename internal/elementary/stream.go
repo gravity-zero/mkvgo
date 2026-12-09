@@ -32,7 +32,26 @@ var ErrTruncated = errors.New("the file is cut short inside a frame")
 // longest ADTS frame and two bytes. IVF and WAV are told from their first 12 bytes.
 const SniffLen = 1<<13 + 2
 
-// Sniff names the elementary format head opens on: "adts", "ivf", "wav", or "" for none of them. An ADTS header must
+// Open reads r as the format Sniff named.
+func Open(format string, r io.ReadSeeker) (Stream, error) {
+	switch format {
+	case "adts":
+		return OpenADTS(r)
+	case "ivf":
+		return OpenIVF(r)
+	case "wav":
+		return OpenWAV(r)
+	case "flac":
+		return OpenFLAC(r)
+	case "caf":
+		return OpenCAF(r)
+	case "ogg":
+		return OpenOgg(r)
+	}
+	return nil, fmt.Errorf("no reader for the format %q", format)
+}
+
+// Sniff names the elementary format head opens on: "adts", "ivf", "wav", "flac", "caf", "ogg", or "" for none. An ADTS header must
 // be legal, and when head reaches past the first frame a second sync word must sit where the first frame ends; an
 // ID3v2 tag ahead of it is looked past when head holds the whole tag.
 func Sniff(head []byte) string {
@@ -41,6 +60,12 @@ func Sniff(head []byte) string {
 		return "ivf"
 	case len(head) >= 12 && (string(head[:4]) == "RIFF" || string(head[:4]) == "RF64") && string(head[8:12]) == "WAVE":
 		return "wav"
+	case sniffFLAC(head):
+		return "flac"
+	case sniffCAF(head):
+		return "caf"
+	case sniffOgg(head) != "":
+		return "ogg"
 	}
 	if n, ok := id3Len(head); ok {
 		if n > len(head) {

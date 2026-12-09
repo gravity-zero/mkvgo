@@ -17,13 +17,16 @@ there are any; an older version moves to its series' file in
 
 ### Added
 
-- `matroska.Mux` and `AddTrack` take a text subtitle file (SRT, ASS/SSA) as a
-  `TrackInput` source, told by its content; the track is the one
-  `MergeSubtitle`/`MergeASS` add.
+- `matroska.Mux` and `AddTrack` take a text subtitle file (SRT, ASS/SSA,
+  WebVTT) as a `TrackInput` source, told by its content; the track is the
+  one `MergeSubtitle`/`MergeASS` add.
+- `matroska.Mux` and `AddTrack` read back the audio and VP8/VP9 files
+  `Demux` writes: ADTS (`.aac`), FLAC, Ogg Opus and Vorbis, WAV, ALAC in CAF,
+  IVF. A file cut short is refused.
 - `TrackInput.TrackID` 0 takes the only track of a source that holds one; a
   source with several asks for the ID.
-- `MergeSubtitle` reads an ASS/SSA file too, told by its content, and writes
-  what `MergeASS` writes.
+- `MergeSubtitle` reads an ASS/SSA or a WebVTT file too, told by its
+  content; an ASS/SSA file gives what `MergeASS` writes.
 - `MuxOptions.Edit` runs over a `Mux`'s output metadata before it is
   written, after the `TrackInput` overrides: set the flags `TrackInput` does
   not reach (hearing impaired, commentary...). Matroska and MP4.

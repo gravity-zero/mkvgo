@@ -331,7 +331,7 @@ func decodeSubtitleCue(codec string, data []byte) string {
 }
 
 // MergeSubtitle writes dstPath: srcPath with the subtitle file subPath added as a subtitle track with the given
-// language and name. The file's content says its format: SRT, or an ASS/SSA script, added as MergeASS adds it. The
+// language and name. The file's content says its format: SRT, WebVTT, or an ASS/SSA script, added as MergeASS adds it. The
 // file is read through the FS of the options, as the source is.
 func MergeSubtitle(ctx context.Context, srcPath, subPath, dstPath string, lang, name string, opts ...mkv.Options) (err error) {
 	if err := oneopt.Check(opts); err != nil {
@@ -341,6 +341,13 @@ func MergeSubtitle(ctx context.Context, srcPath, subPath, dstPath string, lang, 
 	text, err := assemble.ReadText(ctx, fs, subPath)
 	if err != nil {
 		return fmt.Errorf("parse SRT: %w", err)
+	}
+	if assemble.LooksLikeWebVTT(text) {
+		sub, err := assemble.FromWebVTT(text)
+		if err != nil {
+			return err
+		}
+		return mergeSubtitleTrack(ctx, srcPath, subPath, dstPath, sub, lang, name, "merge-subtitle", fs, opts)
 	}
 	if assemble.LooksLikeASS(text) {
 		return mergeASS(ctx, srcPath, subPath, dstPath, text, lang, name, fs, opts)

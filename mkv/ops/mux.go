@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/gravity-zero/mkvgo/internal/assemble"
+	"github.com/gravity-zero/mkvgo/internal/elementary"
 	"github.com/gravity-zero/mkvgo/internal/lang"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/internal/shown"
@@ -210,6 +212,8 @@ type muxSource struct {
 	scale      int64 // 0 for a source with no timebase of its own (a subtitle file)
 	durationMs int64
 	subtitle   *assemble.Subtitle // a text subtitle file, held whole; nil for a Matroska file
+	// open, when set, opens the blocks of a source that is no Matroska file.
+	open func() (assemble.Source, error)
 }
 
 // openMuxSource opens path as a Matroska/WebM file or, failing that, as a text subtitle file (SRT, ASS/SSA) told by
@@ -219,7 +223,14 @@ func openMuxSource(ctx context.Context, path string, fs *mkv.FS) (*muxSource, er
 	if err == nil {
 		return &muxSource{tracks: c.Tracks, scale: c.Info.TimecodeScale, durationMs: c.DurationMs}, nil
 	}
-	sub, serr := readSubtitleSource(ctx, path, fs)
+	head, fs, herr := sniff.Head(ctx, path, fs, elementary.SniffLen)
+	if herr != nil || len(head) == 0 {
+		return nil, err
+	}
+	if format := elementary.Sniff(head); format != "" {
+		return openElementarySource(ctx, path, fs, format)
+	}
+	sub, serr := readSubtitleSource(ctx, path, fs, head)
 	if serr != nil {
 		return nil, serr
 	}
@@ -229,13 +240,61 @@ func openMuxSource(ctx context.Context, path string, fs *mkv.FS) (*muxSource, er
 	return &muxSource{tracks: []mkv.Track{sub.Track}, durationMs: sub.EndMs(), subtitle: sub}, nil
 }
 
+// elementaryFile is an elementary stream file read as a source.
+type elementaryFile struct {
+	elementary.Stream
+	f mkv.ReadSeekCloser
+}
+
+func (e *elementaryFile) Close() error { return e.f.Close() }
+
+// openElementary opens the elementary stream file at path, of the format its head showed.
+func openElementary(ctx context.Context, path string, fs *mkv.FS, format string) (*elementaryFile, error) {
+	f, err := fs.DoOpenContext(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	st, err := elementary.Open(format, f)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &elementaryFile{Stream: st, f: f}, nil
+}
+
+// openElementarySource reads the elementary stream at path through once for its track and where its last frame
+// ends, which the output declares before its blocks are written; the mux reads it again for the frames.
+func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format string) (*muxSource, error) {
+	e, err := openElementary(ctx, path, fs, format)
+	if err != nil {
+		return nil, err
+	}
+	defer e.Close()
+	track := e.Track()
+	var end int64
+	for {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		blk, err := e.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		end = max(end, blk.Timecode+max(blk.Duration, (track.DefaultDurationNs+500000)/1000000))
+	}
+	open := func() (assemble.Source, error) { return openElementary(ctx, path, fs, format) }
+	return &muxSource{tracks: []mkv.Track{track}, durationMs: end, open: open}, nil
+}
+
 // subtitleSniffBytes is how much of a file says whether it is text, before a mux reads it whole as a subtitle.
 const subtitleSniffBytes = 4096
 
 // readSubtitleSource reads path as a text subtitle file: nil when its head is not text or its content no subtitle.
-func readSubtitleSource(ctx context.Context, path string, fs *mkv.FS) (*assemble.Subtitle, error) {
-	head, fs, err := sniff.Head(ctx, path, fs, subtitleSniffBytes)
-	if err != nil || len(head) == 0 || bytes.IndexByte(head, 0) >= 0 {
+func readSubtitleSource(ctx context.Context, path string, fs *mkv.FS, head []byte) (*assemble.Subtitle, error) {
+	if bytes.IndexByte(head[:min(len(head), subtitleSniffBytes)], 0) >= 0 {
 		return nil, nil
 	}
 	text, err := assemble.ReadText(ctx, fs, path)
@@ -268,6 +327,7 @@ func openMuxSources(ctx context.Context, inputs []mkv.TrackInput, fs *mkv.FS) (m
 // mergeSource is the source at path as an input of the merge, remap naming the output number of each track taken.
 func (s *muxSource) mergeSource(path string, remap map[uint64]uint64) mergeSource {
 	ms := mergeSource{path: path, scale: s.scale, remap: remap}
+	ms.open = s.open
 	if sub := s.subtitle; sub != nil {
 		ms.open = func() (assemble.Source, error) { return assemble.Blocks(sub.Blocks), nil }
 	}
