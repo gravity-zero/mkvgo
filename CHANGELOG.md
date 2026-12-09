@@ -14,6 +14,8 @@ there are any; an older version moves to its series' file in
 
 - `MergeSubtitle` and `MergeASS` refuse a subtitle file past 64 MiB, as the
   MP4 side already does; split the file.
+- `matroska.Mux` to a `.webm` path writes a WebM and refuses codecs WebM
+  does not carry, and attachments; it wrote a Matroska.
 
 ### Added
 
@@ -23,6 +25,10 @@ there are any; an older version moves to its series' file in
 - `matroska.Mux` and `AddTrack` read back the audio and VP8/VP9 files
   `Demux` writes: ADTS (`.aac`), FLAC, Ogg Opus and Vorbis, WAV, ALAC in CAF,
   IVF. A file cut short is refused.
+- `matroska.Mux` and `AddTrack` take the tracks of an MP4/MOV as `TrackInput`
+  sources, numbered as its remux to Matroska numbers them.
+- `mp4.OpenBlocks` streams the blocks `RemuxFromMP4` would write, one at a
+  time (`Container`, `Next`, `Close`).
 - `TrackInput.TrackID` 0 takes the only track of a source that holds one; a
   source with several asks for the ID.
 - `MergeSubtitle` reads an ASS/SSA or a WebVTT file too, told by its

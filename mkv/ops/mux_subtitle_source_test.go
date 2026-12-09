@@ -161,7 +161,8 @@ func TestMuxTrackZeroIsTheOnlyTrack(t *testing.T) {
 	}
 }
 
-// TestMuxKeepsTheReadersWordOnAnUnknownSource: a source that is neither Matroska nor a subtitle is refused as before.
+// TestMuxKeepsTheReadersWordOnAnUnknownSource: a source of no kind a mux reads is refused with the Matroska
+// reader's word; an MP4, which it now reads, is taken.
 func TestMuxKeepsTheReadersWordOnAnUnknownSource(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -169,8 +170,13 @@ func TestMuxKeepsTheReadersWordOnAnUnknownSource(t *testing.T) {
 	mux := func(src string) error {
 		return Mux(ctx, mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: src, TrackID: 1}}})
 	}
-	if err := mux("../../internal/testdata/bframes_aac.mp4"); !errors.Is(err, reader.ErrNotMatroska) {
-		t.Fatalf("an MP4 source: got %v, want ErrNotMatroska", err)
+	junk := filepath.Join(dir, "junk.bin")
+	mustNil(t, os.WriteFile(junk, append([]byte{'P', 'K', 3, 4}, make([]byte, 64)...), 0o644))
+	if err := mux(junk); err == nil || !strings.Contains(err.Error(), "EBML header") {
+		t.Fatalf("a binary file of no known kind: got %v, want the Matroska reader's refusal", err)
+	}
+	if err := mux("../../internal/testdata/bframes_aac.mp4"); err != nil {
+		t.Fatalf("an MP4 source: %v", err)
 	}
 	text := filepath.Join(dir, "notes.txt")
 	mustNil(t, os.WriteFile(text, []byte("no cue in here\njust lines\n"), 0o644))

@@ -20,9 +20,12 @@ import (
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 	"github.com/gravity-zero/mkvgo/mkv/writer"
+	"github.com/gravity-zero/mkvgo/mp4"
 )
 
-// Mux writes a new file from tracks taken from one or more source files, with the metadata opts gives.
+// Mux writes a new file from tracks taken from one or more source files, with the metadata opts gives. A source is a
+// Matroska/WebM, an MP4/MOV (its tracks numbered as mp4.OpenBlocks numbers them), an elementary stream or a text
+// subtitle file. An OutputPath ending in .webm writes a WebM, refusing what WebM does not carry; any other a Matroska.
 func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err error) {
 	if err := oneopt.Check(extra); err != nil {
 		return err
@@ -61,6 +64,12 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 		}
 		timecodeScale = c.Info.TimecodeScale
 	}
+	webm := strings.HasSuffix(strings.ToLower(opts.OutputPath), ".webm")
+	if webm {
+		if err := checkWebMMux(c); err != nil {
+			return err
+		}
+	}
 
 	inputs := make([]string, 0, len(opts.Tracks))
 	for _, in := range opts.Tracks {
@@ -74,7 +83,11 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 
 	mw := writer.NewMKVWriter(out)
 	mw.SetAttachmentSource(attachmentSource(fs))
-	if err := mw.WriteStart(); err != nil {
+	start := mw.WriteStart
+	if webm {
+		start = func() error { return mw.WriteStartWebM(mkv.WebMDocTypeVersion(c)) }
+	}
+	if err := start(); err != nil {
 		return err
 	}
 	if err := mw.WriteMetadata(c, c.Tracks, durationMs); err != nil {
@@ -91,6 +104,17 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 		return err
 	}
 	return mw.Finalize()
+}
+
+// checkWebMMux refuses, before the output is created, a mux to a .webm path of what WebM does not carry.
+func checkWebMMux(c *mkv.Container) error {
+	if len(c.Attachments) > 0 {
+		return fmt.Errorf("a WebM output carries no attachments (%d asked for): leave Attachments empty, or write the output as .mkv", len(c.Attachments))
+	}
+	if err := mkv.ValidateWebM(c); err != nil {
+		return fmt.Errorf("%w: leave those tracks out, or write the output as .mkv", err)
+	}
+	return nil
 }
 
 // editMux runs a Mux's Edit over c, the caller's tags in c.Tags for the call, and returns the tags it leaves: they
@@ -214,10 +238,12 @@ type muxSource struct {
 	subtitle   *assemble.Subtitle // a text subtitle file, held whole; nil for a Matroska file
 	// open, when set, opens the blocks of a source that is no Matroska file.
 	open func() (assemble.Source, error)
+	// dropped are the tracks of an MP4 source its remux to Matroska leaves out, named when the caller asks for one.
+	dropped []mp4.DroppedTrack
 }
 
-// openMuxSource opens path as a Matroska/WebM file or, failing that, as a text subtitle file (SRT, ASS/SSA) told by
-// its content; a file that is neither keeps the Matroska reader's word on it.
+// openMuxSource opens path as a Matroska/WebM file or, failing that, by its content as an MP4/MOV, an elementary
+// stream or a text subtitle file (SRT, ASS/SSA, WebVTT); a file that is none keeps the Matroska reader's word on it.
 func openMuxSource(ctx context.Context, path string, fs *mkv.FS) (*muxSource, error) {
 	c, err := reader.OpenWithFS(ctx, path, fs, reader.WithoutAttachmentData())
 	if err == nil {
@@ -226,6 +252,9 @@ func openMuxSource(ctx context.Context, path string, fs *mkv.FS) (*muxSource, er
 	head, fs, herr := sniff.Head(ctx, path, fs, elementary.SniffLen)
 	if herr != nil || len(head) == 0 {
 		return nil, err
+	}
+	if mp4.OpensLikeISOBMFF(head) {
+		return openMP4Source(ctx, path, fs)
 	}
 	if format := elementary.Sniff(head); format != "" {
 		return openElementarySource(ctx, path, fs, format)
@@ -289,6 +318,26 @@ func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format s
 	return &muxSource{tracks: []mkv.Track{track}, durationMs: end, open: open}, nil
 }
 
+// openMP4Source reads the movie header of the MP4/MOV at path for the tracks and the duration its remux to Matroska
+// declares; the mux opens it again for the blocks. A track the remux cannot carry is left out and remembered.
+func openMP4Source(ctx context.Context, path string, fs *mkv.FS) (*muxSource, error) {
+	src := &muxSource{scale: mkv.DefaultTimecodeScale}
+	bs, err := mp4.OpenBlocks(ctx, path, mp4.Options{FS: fs, SkipUnsupported: true,
+		OnDrop: func(d mp4.DroppedTrack) { src.dropped = append(src.dropped, d) }})
+	if err != nil {
+		return nil, err
+	}
+	c := bs.Container()
+	src.tracks, src.durationMs = c.Tracks, c.DurationMs
+	if err := bs.Close(); err != nil {
+		return nil, err
+	}
+	src.open = func() (assemble.Source, error) {
+		return mp4.OpenBlocks(ctx, path, mp4.Options{FS: fs, SkipUnsupported: true})
+	}
+	return src, nil
+}
+
 // subtitleSniffBytes is how much of a file says whether it is text, before a mux reads it whole as a subtitle.
 const subtitleSniffBytes = 4096
 
@@ -347,7 +396,20 @@ func (s *muxSource) track(id uint64, path string) (*mkv.Track, error) {
 	if id == 0 {
 		return nil, fmt.Errorf("%s holds %d tracks: name the one to take by its track ID", shown.Path(path), len(s.tracks))
 	}
+	if len(s.dropped) > 0 {
+		return nil, fmt.Errorf("track %d not found in %s, which holds %d tracks a mux can take, numbered as its remux to Matroska numbers them; left out: %s",
+			id, shown.Path(path), len(s.tracks), droppedList(s.dropped))
+	}
 	return nil, fmt.Errorf("track %d not found in %s", id, shown.Path(path))
+}
+
+// droppedList names each track an MP4 source leaves out, by its own track ID, with its codec and why.
+func droppedList(dropped []mp4.DroppedTrack) string {
+	parts := make([]string, len(dropped))
+	for i, d := range dropped {
+		parts[i] = fmt.Sprintf("MP4 track %d (%s): %s", d.ID, d.Codec, d.Reason)
+	}
+	return strings.Join(parts, "; ")
 }
 
 // buildMuxTracks is the output's tracks, one per input in the inputs' order, and the output number of each.

@@ -91,8 +91,8 @@ func RemoveTrack(ctx context.Context, srcPath, dstPath string, removeIDs []uint6
 	return mw.Finalize()
 }
 
-// AddTrack writes dstPath: srcPath with one track added (input): a track of another Matroska/WebM file, or a text
-// subtitle file (SRT, ASS/SSA) as a track.
+// AddTrack writes dstPath: srcPath with one track added (input): a track of another Matroska/WebM or MP4/MOV file (the
+// sources Mux takes), or a text subtitle file (SRT, ASS/SSA) as a track.
 func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput, opts ...mkv.Options) (err error) {
 	if err := oneopt.Check(opts); err != nil {
 		return err
