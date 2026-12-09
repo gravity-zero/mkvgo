@@ -1,0 +1,320 @@
+package elementary
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+
+	"github.com/gravity-zero/mkvgo/mkv"
+)
+
+// h26xAU is one access unit: length-prefixed NAL units, and how many leading ones repeat the decoder record.
+type h26xAU struct {
+	data      []byte
+	off       int64 // the first NAL unit's first byte
+	first     bool  // the stream's first, which Demux always opens with the record
+	nals      int
+	strip     int  // leading NAL units equal to the record's, in order
+	stripLen  int  // the bytes they take in data
+	matching  bool // every NAL unit so far equals the record's at its index
+	pic       bool
+	key       bool
+	intra     bool // every slice intra
+	poc       int64
+	newPeriod bool
+	idx       int64 // display rank, -1 until known
+}
+
+// h26xStream is an H.264 or HEVC Annex-B stream read as a Stream. Access units are handed out in stream (decode)
+// order, each timed by its display rank once the pictures it may display after have been read.
+type h26xStream struct {
+	nals   h26xNALs
+	codec  h26xCodec
+	track  mkv.Track
+	record [][]byte // the run the stream opens on, as Demux repeats it from the decoder record ahead of keyframes
+	recReq int      // how many of them an access unit must open on for them to be stripped
+	cp     [][]byte // what the CodecPrivate is built from: the record, and parameter sets the lead holds past it
+	// the clock: rank idx is at idx*1000*tdNum/tdDen ms when exact, else idx*1000/rate
+	tdNum, tdDen uint32
+	rate         float64
+	depth        int // pictures that may precede another in stream order and follow it in display order
+
+	cur       *h26xAU
+	held      []byte // a NAL unit read that opens the next access unit, with its parse
+	heldInfo  h26xNAL
+	heldOff   int64
+	queue     []*h26xAU // stream order, not yet handed out
+	window    []*h26xAU // not yet ranked, current period
+	pendBytes int
+	nextIdx   int64
+	lastPOC   int64
+	ranked    bool // a picture of the current period was ranked
+	err       error
+}
+
+// h26xLead is the stream's leading NAL units through the first picture's first slice, with their parses.
+type h26xLead struct {
+	nals  [][]byte
+	infos []h26xNAL
+	offs  []int64
+}
+
+// h26xReadLead reads the NAL units up to and including the first slice: what the track is described from.
+func h26xReadLead(n *h26xNALs, c h26xCodec) (h26xLead, error) {
+	var l h26xLead
+	total := 0
+	for {
+		nal, off, err := n.next()
+		if errors.Is(err, io.EOF) {
+			return l, fmt.Errorf("%s stream ends at byte %d before its first picture: %w", c.name(), n.src.off, ErrTruncated)
+		}
+		if err != nil {
+			return l, err
+		}
+		info, err := c.parse(nal)
+		if err != nil {
+			if n.done && h26xCut(err) {
+				return l, fmt.Errorf("%s stream: %w: the NAL unit at byte %d stops at byte %d before the first picture is complete", c.name(), ErrTruncated, off, n.src.off)
+			}
+			return l, fmt.Errorf("%s stream: NAL unit at byte %d: %w", c.name(), off, err)
+		}
+		if total += len(nal); total > h26xMaxAU {
+			return l, fmt.Errorf("%s stream opens on %d bytes without a picture; give an %s elementary stream (Annex-B)", c.name(), total, c.name())
+		}
+		l.nals = append(l.nals, append([]byte(nil), nal...))
+		l.infos = append(l.infos, info)
+		l.offs = append(l.offs, off)
+		if info.kind == h26xSlice {
+			return l, nil
+		}
+	}
+}
+
+// h26xRecord is the run Demux writes from the decoder record: the parameter sets (and record SEI) opening the stream,
+// up to a repeated key or another kind of NAL unit; req is its length through its last parameter set.
+func h26xRecord(l h26xLead) (rec [][]byte, req int) {
+	seen := map[uint32]bool{}
+	for i, info := range l.infos {
+		switch {
+		case info.param && !seen[info.paramKey]:
+			seen[info.paramKey] = true
+			rec = append(rec, l.nals[i])
+			req = len(rec)
+		case info.recordSEI && len(rec) > 0:
+			rec = append(rec, l.nals[i])
+		default:
+			return rec, req
+		}
+	}
+	return rec, req
+}
+
+// h26xOpen sets up the stream from its lead: the record, the first access unit begun with the lead's NAL units.
+func h26xOpen(s *h26xStream, l h26xLead) error {
+	s.record, s.recReq = h26xRecord(l)
+	s.cp = append([][]byte(nil), s.record...)
+	seen := map[uint32]bool{}
+	for i, info := range l.infos {
+		if info.param && !seen[info.paramKey] {
+			seen[info.paramKey] = true
+			if i >= len(s.record) {
+				s.cp = append(s.cp, l.nals[i])
+			}
+		}
+	}
+	s.cur = s.newAU(l.offs[0])
+	s.cur.first = true
+	for i, nal := range l.nals {
+		if err := s.add(s.cur, nal, l.infos[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setRate sets the clock: num/den pictures per second when both are given, else rate.
+func (s *h26xStream) setRate(num, den uint32, rate float64) {
+	s.tdNum, s.tdDen, s.rate = den, num, rate
+	if num > 0 && den > 0 {
+		s.rate = float64(num) / float64(den)
+	}
+	s.track.DefaultDurationNs = int64(math.Round(1e9 / s.rate))
+}
+
+// setTicks sets the clock to scale/units pictures per second, the rate alone when units passes 32 bits.
+func (s *h26xStream) setTicks(scale uint32, units uint64) {
+	if units <= math.MaxUint32 {
+		s.setRate(scale, uint32(units), 0)
+		return
+	}
+	s.setRate(0, 0, float64(scale)/float64(units))
+}
+
+// ms is the time of display rank idx, from the rank, never accumulated.
+func (s *h26xStream) ms(idx int64) int64 {
+	if s.tdNum > 0 && s.tdDen > 0 {
+		if v, ok := scaleMs(idx, s.tdNum, s.tdDen); ok {
+			return v
+		}
+	}
+	return int64(min(math.Round(float64(idx)*1000/s.rate), math.MaxInt64/2))
+}
+
+// h26xRateOK reports whether a frame rate the caller gives can time frames: finite, at least one frame in 1000 s.
+func h26xRateOK(rate float64) bool { return rate >= 0.001 && rate <= 1e6 }
+
+func (s *h26xStream) Track() mkv.Track { return s.track }
+
+func (s *h26xStream) Next() (mkv.Block, error) {
+	for {
+		if len(s.queue) > 0 && s.queue[0].idx >= 0 {
+			au := s.queue[0]
+			s.queue[0] = nil
+			s.queue = s.queue[1:]
+			s.pendBytes -= len(au.data)
+			data := au.data
+			if s.recReq > 0 && au.strip >= s.recReq && (au.first || au.intra) {
+				data = data[au.stripLen:]
+			}
+			return frameBlock(s.ms(au.idx), au.key, data), nil
+		}
+		if s.err != nil {
+			return mkv.Block{}, s.err
+		}
+		if err := s.readAU(); err != nil {
+			s.err = err
+			s.flushWindow() // every queued unit is complete: it gets its rank and is handed out ahead of the error
+		}
+	}
+}
+
+func (s *h26xStream) newAU(off int64) *h26xAU {
+	return &h26xAU{off: off, matching: true, intra: true, idx: -1}
+}
+
+// add appends one parsed NAL unit to the access unit.
+func (s *h26xStream) add(au *h26xAU, nal []byte, info h26xNAL) error {
+	if len(au.data)+4+len(nal) > h26xMaxAU {
+		return fmt.Errorf("%s access unit at byte %d runs past %d bytes, more than one may hold here; the stream is damaged from there", s.codec.name(), au.off, h26xMaxAU)
+	}
+	if au.matching && au.nals < len(s.record) && bytes.Equal(nal, s.record[au.nals]) {
+		au.strip++
+		au.stripLen = len(au.data) + 4 + len(nal)
+	} else {
+		au.matching = false
+	}
+	au.nals++
+	au.data = binary.BigEndian.AppendUint32(au.data, uint32(len(nal)))
+	au.data = append(au.data, nal...)
+	if info.kind == h26xSlice {
+		if !au.pic {
+			au.pic, au.key, au.poc, au.newPeriod = true, info.key, info.poc, info.newPeriod
+		}
+		au.intra = au.intra && info.intra
+	}
+	return nil
+}
+
+// readAU reads NAL units until an access unit is complete and queues it; io.EOF once the stream is spent.
+func (s *h26xStream) readAU() error {
+	for {
+		var nal []byte
+		var off int64
+		var info h26xNAL
+		if s.held != nil {
+			nal, off, info = s.held, s.heldOff, s.heldInfo
+			s.held = nil
+		} else {
+			var err error
+			nal, off, err = s.nals.next()
+			if errors.Is(err, io.EOF) {
+				cur := s.cur
+				s.cur = nil
+				switch {
+				case cur == nil:
+					return io.EOF
+				case !cur.pic:
+					return fmt.Errorf("%s stream: %w: the access unit at byte %d stops at byte %d before its picture; the frames before it are complete", s.codec.name(), ErrTruncated, cur.off, s.nals.src.off)
+				}
+				if err := s.queueAU(cur); err != nil {
+					return err
+				}
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			var perr error
+			if info, perr = s.codec.parse(nal); perr != nil {
+				if (info.kind != h26xSlice || info.newPic) && s.cur != nil && s.cur.pic {
+					cur := s.cur // complete: what failed opens the next one
+					s.cur = nil
+					if err := s.queueAU(cur); err != nil {
+						return err
+					}
+				}
+				if s.nals.done && h26xCut(perr) {
+					return fmt.Errorf("%s stream: %w: the NAL unit at byte %d stops at byte %d short of what its header states; the frames before it are complete", s.codec.name(), ErrTruncated, off, s.nals.src.off)
+				}
+				return fmt.Errorf("%s stream: NAL unit at byte %d: %w", s.codec.name(), off, perr)
+			}
+		}
+		if s.cur == nil {
+			s.cur = s.newAU(off)
+		}
+		if s.cur.pic && (info.kind == h26xOpener || info.kind == h26xSlice && info.newPic) {
+			s.held, s.heldOff, s.heldInfo = append([]byte(nil), nal...), off, info
+			cur := s.cur
+			s.cur = s.newAU(off)
+			return s.queueAU(cur)
+		}
+		if err := s.add(s.cur, nal, info); err != nil {
+			return err
+		}
+	}
+}
+
+// queueAU puts a complete access unit among the pictures awaiting their display rank.
+func (s *h26xStream) queueAU(au *h26xAU) error {
+	if au.newPeriod {
+		s.flushWindow()
+	} else if s.ranked && au.poc <= s.lastPOC {
+		return fmt.Errorf("%s stream: the picture at byte %d displays before one already timed: the stream reorders deeper than the %d pictures it declares; the frames before it are complete", s.codec.name(), au.off, s.depth)
+	}
+	if len(s.queue) >= h26xMaxPending || s.pendBytes+len(au.data) > h26xMaxPendingBytes {
+		return fmt.Errorf("%s stream: more than %d pictures or %d bytes wait for their display order at byte %d; the stream is not one this reader can time", s.codec.name(), h26xMaxPending, h26xMaxPendingBytes, au.off)
+	}
+	s.queue = append(s.queue, au)
+	s.window = append(s.window, au)
+	s.pendBytes += len(au.data)
+	for len(s.window) > s.depth {
+		s.rankMin()
+	}
+	return nil
+}
+
+// rankMin gives the next display rank to the waiting picture of lowest order count, the earliest on a tie.
+func (s *h26xStream) rankMin() {
+	m := 0
+	for i, a := range s.window {
+		if a.poc < s.window[m].poc {
+			m = i
+		}
+	}
+	a := s.window[m]
+	a.idx = s.nextIdx
+	s.nextIdx++
+	s.lastPOC, s.ranked = a.poc, true
+	s.window = append(s.window[:m], s.window[m+1:]...)
+}
+
+// flushWindow ranks every waiting picture: the display order of the period is closed.
+func (s *h26xStream) flushWindow() {
+	for len(s.window) > 0 {
+		s.rankMin()
+	}
+	s.ranked = false
+}
