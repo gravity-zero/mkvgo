@@ -24,6 +24,12 @@ there are any; an older version moves to its series' file in
   source with several asks for the ID.
 - `MergeSubtitle` reads an ASS/SSA file too, told by its content, and writes
   what `MergeASS` writes.
+- `MuxOptions.Edit` runs over a `Mux`'s output metadata before it is
+  written, after the `TrackInput` overrides: set the flags `TrackInput` does
+  not reach (hearing impaired, commentary...). Matroska and MP4.
+- `matroska.AttachmentFromFile` describes a file as an attachment (name,
+  sniffed MIME type, size) with its payload left on disk; `AddAttachment`
+  and `Mux` copy it through at write time.
 
 ## [0.75.0] - 2026-12-06
 

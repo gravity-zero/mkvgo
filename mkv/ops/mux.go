@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -38,16 +39,6 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 	}
 	sources, timecodeScale, durationMs := buildMuxSources(opts.Tracks, trackMap, opened)
 
-	inputs := make([]string, 0, len(opts.Tracks))
-	for _, in := range opts.Tracks {
-		inputs = append(inputs, in.SourcePath)
-	}
-	out, err := createOutput(fs, mkv.SyncOutputFrom(extra), opts.OutputPath, append(inputs, attachmentPaths(opts.Attachments)...)...)
-	if err != nil {
-		return fmt.Errorf("create output: %w", err)
-	}
-	defer out.finish(&err) // a failed write leaves no truncated output, nor touches a file already there
-
 	c := &mkv.Container{
 		Info: mkv.SegmentInfo{
 			TimecodeScale: timecodeScale,
@@ -60,13 +51,31 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 		Attachments: opts.Attachments,
 		DurationMs:  durationMs,
 	}
+	tags := opts.Tags
+	if opts.Edit != nil {
+		// Edit runs before the output is created: a refused one leaves whatever sits at the output path as it was.
+		if tags, err = editMux(c, tags, opts.Edit); err != nil {
+			return err
+		}
+		timecodeScale = c.Info.TimecodeScale
+	}
+
+	inputs := make([]string, 0, len(opts.Tracks))
+	for _, in := range opts.Tracks {
+		inputs = append(inputs, in.SourcePath)
+	}
+	out, err := createOutput(fs, mkv.SyncOutputFrom(extra), opts.OutputPath, append(inputs, attachmentPaths(c.Attachments)...)...)
+	if err != nil {
+		return fmt.Errorf("create output: %w", err)
+	}
+	defer out.finish(&err) // a failed write leaves no truncated output, nor touches a file already there
 
 	mw := writer.NewMKVWriter(out)
 	mw.SetAttachmentSource(attachmentSource(fs))
 	if err := mw.WriteStart(); err != nil {
 		return err
 	}
-	if err := mw.WriteMetadata(c, tracks, durationMs); err != nil {
+	if err := mw.WriteMetadata(c, c.Tracks, durationMs); err != nil {
 		return err
 	}
 	stats, err := streamMergeToWriter(ctx, mw, timecodeScale, fs, sources, mkv.ProgressFrom(extra))
@@ -76,11 +85,25 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 	// One Tags element after the clusters: the caller's tags plus the
 	// convention per-track statistics accumulated during the stream. The
 	// SeekHead points to it, so head-only readers (WithBitrate) still find it.
-	tags := append(append([]mkv.Tag{}, opts.Tags...), statsTags(tracks, stats)...)
-	if err := mw.WriteTagsElement(tags); err != nil {
+	if err := mw.WriteTagsElement(append(append([]mkv.Tag{}, tags...), statsTags(c.Tracks, stats)...)); err != nil {
 		return err
 	}
 	return mw.Finalize()
+}
+
+// editMux runs a Mux's Edit over c, the caller's tags in c.Tags for the call, and returns the tags it leaves: they
+// are written after the clusters with the statistics, so c goes back to the writer without them.
+func editMux(c *mkv.Container, tags []mkv.Tag, edit func(*mkv.Container)) ([]mkv.Tag, error) {
+	c.Chapters, c.Attachments, c.Tags = slices.Clone(c.Chapters), slices.Clone(c.Attachments), slices.Clone(tags)
+	n, scale := len(c.Tracks), c.Info.TimecodeScale
+	if err := applyEdit(c, edit); err != nil || len(c.Tracks) != n {
+		return nil, fmt.Errorf("a mux edit keeps the output's %d tracks as numbered: choose, order and add tracks through Tracks (TrackInput), not in Edit", n)
+	}
+	if c.Info.TimecodeScale <= 0 {
+		c.Info.TimecodeScale = scale
+	}
+	tags, c.Tags = c.Tags, nil
+	return tags, nil
 }
 
 // MuxOptionsFrom fills the options that mux srcPath again as it is: every track in the file's order with its

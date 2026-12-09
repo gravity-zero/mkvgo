@@ -639,6 +639,15 @@ func Fingerprint(ctx context.Context, path string, opts ...Options) (*Fingerprin
 	return ops.Fingerprint(ctx, path, opts...)
 }
 
+// AttachmentFromFile describes the file at path as an attachment: its base name, the MIME type its bytes show, and
+// its size, the payload left on disk for AddAttachment or Mux to copy. See ops.AttachmentFromFile.
+func AttachmentFromFile(ctx context.Context, path string, opts ...Options) (Attachment, error) {
+	if err := oneopt.Check(opts); err != nil {
+		return Attachment{}, err
+	}
+	return ops.AttachmentFromFile(ctx, path, opts...)
+}
+
 // AddAttachment rewrites srcPath to dstPath with att appended to the
 // attachments (ID auto-assigned when 0). See ops.AddAttachment.
 func AddAttachment(ctx context.Context, srcPath, dstPath string, att Attachment, opts ...Options) error {

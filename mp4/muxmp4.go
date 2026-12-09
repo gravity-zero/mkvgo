@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -57,9 +58,25 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) error {
 	for _, ti := range opts.Tracks {
 		inputs = append(inputs, muxInput{path: ti.SourcePath, id: ti.TrackID, apply: trackInputOverride(ti)})
 	}
-	return muxMP4(ctx, inputs, opts.OutputPath, func(c *mkv.Container) {
+	var regrouped bool
+	err := muxMP4(ctx, inputs, opts.OutputPath, func(c *mkv.Container) {
 		c.Info.Title, c.Tags, c.Chapters = opts.Title, opts.Tags, opts.Chapters
+		if opts.Edit != nil {
+			n := len(c.Tracks)
+			c.Tags, c.Chapters = slices.Clone(c.Tags), slices.Clone(c.Chapters)
+			opts.Edit(c)
+			regrouped = len(c.Tracks) != n
+		}
 	}, optionsFrom(extra))
+	var u unstorable
+	switch {
+	case err == nil || opts.Edit == nil:
+	case regrouped:
+		return errf("mux: an edit keeps the output's %d tracks: choose, order and add tracks through Tracks (TrackInput), not in Edit", len(opts.Tracks))
+	case errors.As(err, &u):
+		return fmt.Errorf("%w; a mux to MKV (matroska.Mux) keeps it", err)
+	}
+	return err
 }
 
 func trackInputOverride(ti mkv.TrackInput) func(*mkv.Track) {

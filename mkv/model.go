@@ -834,6 +834,9 @@ type MuxOptions struct {
 	Chapters    []Chapter
 	Tags        []Tag
 	Attachments []Attachment
+	// Edit, when set, runs over the output's metadata before it is written, with EditMetadata's rules: it may not
+	// add, remove or renumber a track. It sees the tracks in output numbering, after the TrackInput overrides.
+	Edit func(*Container)
 }
 
 // DemuxOptions says what ops.Demux extracts: the source, the output directory and the tracks (all when empty).

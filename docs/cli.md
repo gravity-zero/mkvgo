@@ -416,7 +416,7 @@ mkvgo add-attachment <file.mkv> -o <out.mkv> <attachment file> [-name text] [-mi
 |---|---|
 | `-o` | Output file path (required) |
 | `-name` | Attachment name (default: the file's base name) |
-| `-mime` | MIME type (default: sniffed from content, then extension) |
+| `-mime` | MIME type (default: sniffed from content, then the attached file's extension) |
 
 ```bash
 mkvgo add-attachment video.mkv -o out.mkv cover.jpg

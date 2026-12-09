@@ -2261,6 +2261,17 @@ accumulated during the stream - `WithBitrate()` reads them back head-only.
 
 `TrackInput.Language` and `Name` replace the source track's when set, `IsDefault` always, `IsForced` when not nil (a `*bool`: nil keeps the source's forced flag).
 
+`MuxOptions.Edit` sets what `TrackInput` does not reach - the hearing-impaired, visual-impaired, text-descriptions, original or commentary flag - on the output's metadata before it is written:
+
+```go
+opts.Edit = func(c *matroska.Container) {
+    c.Tracks[1].HearingImpaired = true // output track 2
+    c.Tracks[1].Commentary = true
+}
+```
+
+Edit runs with `EditMetadata`'s rules, after the `TrackInput` overrides: it sees the output's tracks in output numbering, the title, the chapters, the attachments and your tags (not the statistics, measured during the write), and what it leaves is what is written. It may not add, remove or renumber a track: choose and order tracks through `Tracks`. A refused Edit writes nothing and leaves a file already at the output path untouched. `mp4.Mux` runs it too, and refuses by field name a change an MP4 cannot store (only the title, the tags, the chapters and each track's language, name, default and forced flags).
+
 **MuxOptionsFrom** -- start from a file, change several things, write once:
 
 ```go
@@ -2370,8 +2381,19 @@ err := matroska.AddAttachment(ctx, "in.mkv", "out.mkv", matroska.Attachment{
     Description: "front cover", // the FileDescription, optional; read back and carried by every rewrite
 })
 
+// Attach a file from disk: its base name, the MIME type its first bytes show
+// (images, fonts, PDF, else by extension) and its size; the payload stays on
+// disk and is copied through at write time, never held whole.
+att, err := matroska.AttachmentFromFile(ctx, "fonts/Subtitle.ttf")
+att.Description = "subtitle font" // Name and MIMEType can be changed too
+err = matroska.AddAttachment(ctx, "in.mkv", "out.mkv", att)
+// Or in a Mux: opts.Attachments = append(opts.Attachments, att)
+
 // Remove by decimal ID or exact name; errors BEFORE writing when nothing matches.
 err = matroska.RemoveAttachment(ctx, "in.mkv", "out.mkv", "cover.jpg")
+
+// AttachmentFromFile refuses an empty file and a directory, reads through
+// Options.FS, and the output may not be the attached file itself.
 
 // Replace the chapter list; ParseOGMChapters/FormatOGMChapters convert to and
 // from the OGM text format (CHAPTER01=... / CHAPTER01NAME=...) that chapter-aware tools exchange.

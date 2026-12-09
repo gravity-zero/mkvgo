@@ -56,3 +56,23 @@ func TestCmdAddRemoveAttachment(t *testing.T) {
 		t.Errorf("output file written despite unknown attachment target")
 	}
 }
+
+// TestCmdAddAttachmentOverrides: -name and -mime replace what the file shows.
+func TestCmdAddAttachmentOverrides(t *testing.T) {
+	dir := t.TempDir()
+	font := filepath.Join(dir, "font.ttf")
+	if err := os.WriteFile(font, []byte{0x00, 0x01, 0x00, 0x00, 0x00, 0x0A}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withAtt := filepath.Join(dir, "with_att.mkv")
+	out := capture(t, func() {
+		commands.CmdAddAttachment([]string{regfixMKV, "-o", withAtt, font, "-name", "Subtitle font", "-mime", "application/x-truetype-font"})
+	})
+	if !strings.Contains(out, "attached Subtitle font (application/x-truetype-font, ") {
+		t.Errorf("overrides not applied\noutput: %s", out)
+	}
+	list := capture(t, func() { commands.CmdAttachments(withAtt) })
+	if !strings.Contains(list, "Subtitle font") {
+		t.Fatalf("attachment missing from output file:\n%s", list)
+	}
+}

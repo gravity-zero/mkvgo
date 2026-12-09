@@ -162,6 +162,11 @@ func moovContainer(r io.ReadSeeker, payload []byte, size int64) (*mkv.Container,
 // editableHint closes every refusal of a field EditInPlace cannot change.
 const editableHint = "an MP4 edit changes the title, the tags, the chapters and each track's language, name, default and forced flags; tracks are removed or added with remove-track, add-track or mux (mp4.RemoveTrack, AddTrack, Mux); anything else goes through MKV (from-mp4, edit, to-mp4)"
 
+// unstorable is checkEditable's refusal of a field outside the editable set, which a caller may say more about.
+type unstorable struct{ error }
+
+func (u unstorable) Unwrap() error { return u.error }
+
 // checkEditable refuses an edit that changes a field outside the editable set, or a value MP4 cannot store.
 func checkEditable(before, after *mkv.Container) error {
 	if len(after.Tracks) != len(before.Tracks) {
@@ -180,10 +185,10 @@ func checkEditable(before, after *mkv.Container) error {
 		w.IsForced, w.ForcedPresent = a.IsForced, a.ForcedPresent
 	}
 	if field := firstDiff(reflect.ValueOf(want), reflect.ValueOf(*after), ""); field != "" {
-		return fmt.Errorf("%s cannot be changed: %s", trackFieldName(field, after), editableHint)
+		return unstorable{fmt.Errorf("%s cannot be changed: %s", trackFieldName(field, after), editableHint)}
 	}
 	if !reflect.DeepEqual(want, *after) {
-		return fmt.Errorf("an internal field cannot be changed: %s", editableHint)
+		return unstorable{fmt.Errorf("an internal field cannot be changed: %s", editableHint)}
 	}
 	for i := range after.Tracks {
 		b, a := &before.Tracks[i], &after.Tracks[i]
