@@ -9,13 +9,13 @@ import (
 	"io"
 	"maps"
 	"slices"
-	"sort"
 
+	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/internal/lang"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/internal/shown"
+	"github.com/gravity-zero/mkvgo/internal/sniff"
 	"github.com/gravity-zero/mkvgo/mkv"
-	"github.com/gravity-zero/mkvgo/mkv/subtitle"
 )
 
 // muxInput is one output track: a probe track of an MP4 source, or a built trak whose samples sit in mem.
@@ -54,9 +54,19 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) error {
 	if len(opts.Tracks) == 0 {
 		return errf("mux: no tracks given")
 	}
+	o := optionsFrom(extra)
 	var inputs []muxInput
+	var media bool
 	for _, ti := range opts.Tracks {
-		inputs = append(inputs, muxInput{path: ti.SourcePath, id: ti.TrackID, apply: trackInputOverride(ti)})
+		in, err := trackInput(ctx, &o, ti, opts.OutputPath)
+		if err != nil {
+			return errf("mux: %w", err)
+		}
+		media = media || in.trak == nil
+		inputs = append(inputs, in)
+	}
+	if !media {
+		return errf("mux: an MP4 of subtitle files alone has no track to time it by; give a track of an MP4/MOV source too, or mux to MKV")
 	}
 	var regrouped bool
 	err := muxMP4(ctx, inputs, opts.OutputPath, func(c *mkv.Container) {
@@ -67,7 +77,7 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) error {
 			opts.Edit(c)
 			regrouped = len(c.Tracks) != n
 		}
-	}, optionsFrom(extra))
+	}, o)
 	var u unstorable
 	switch {
 	case err == nil || opts.Edit == nil:
@@ -93,27 +103,6 @@ func trackInputOverride(ti mkv.TrackInput) func(*mkv.Track) {
 		}
 	}
 }
-
-// readSRT parses an SRT file through fs, refusing one past maxSRTBytes rather than holding it.
-func readSRT(fs *mkv.FS, path string) ([]subtitle.SRTEntry, error) {
-	f, err := fs.DoOpen(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	lr := &io.LimitedReader{R: f, N: maxSRTBytes + 1}
-	entries, err := subtitle.ParseSRTReader(lr)
-	if lr.N == 0 {
-		return nil, fmt.Errorf("the SRT file passes the %d MiB a subtitle track takes: split it into several files", maxSRTBytes>>20)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("parse SRT: %w", err)
-	}
-	return entries, nil
-}
-
-// maxSRTBytes bounds the SRT file merge-subtitle reads whole.
-const maxSRTBytes = 64 << 20
 
 // LanguageFields splits a language as a user gives it into the mdhd's 3-letter code (ISO 639-2/T for a tag's 2-letter language) and, for a BCP-47 tag, the elng tag.
 func LanguageFields(tag string) (language, bcp47 string) {
@@ -170,12 +159,63 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	if err != nil {
 		return errf("add-track: %w", err)
 	}
-	inputs = append(inputs, muxInput{path: input.SourcePath, id: input.TrackID, apply: trackInputOverride(input)})
-	return muxMP4(ctx, inputs, dstPath, nil, o)
+	added, err := trackInput(ctx, &o, input, dstPath)
+	if err != nil {
+		return errf("add-track: %w", err)
+	}
+	return muxMP4(ctx, append(inputs, added), dstPath, nil, o)
 }
 
-// MergeSubtitle writes srcPath to dstPath with an SRT file added as a timed-text (tx3g) subtitle track.
-func MergeSubtitle(ctx context.Context, srcPath, srtPath, dstPath string, lang, name string, opts ...Options) error {
+// textSniffBytes is how much of a source says whether it is text, before a mux reads it whole as a subtitle file.
+const textSniffBytes = 4096
+
+// trackInput is ti as an input of the mux: a track of an MP4/MOV source, or a text subtitle file (SRT, WebVTT,
+// ASS/SSA under FlattenStyledSubs) built into a timed-text track. o.FS is replaced where the sniff kept a reader.
+func trackInput(ctx context.Context, o *Options, ti mkv.TrackInput, dstPath string) (muxInput, error) {
+	source := muxInput{path: ti.SourcePath, id: ti.TrackID, apply: trackInputOverride(ti)}
+	head, fs, err := sniff.Head(ctx, ti.SourcePath, o.FS, textSniffBytes)
+	if err != nil {
+		return source, nil // the mux says what is wrong with the source
+	}
+	o.FS = fs
+	if OpensLikeISOBMFF(head) || len(head) == 0 || bytes.IndexByte(head, 0) >= 0 {
+		return source, nil
+	}
+	if ti.TrackID > 1 {
+		return muxInput{}, fmt.Errorf("%s is a subtitle file, which holds one track: leave its track ID out", shown.Path(ti.SourcePath))
+	}
+	in, err := subtitleFileTrak(ctx, *o, ti.SourcePath, dstPath, "", "")
+	if errors.Is(err, assemble.ErrNotSubtitle) {
+		return source, nil
+	}
+	in.apply = source.apply
+	return in, err
+}
+
+// subtitleFileTrak builds the timed-text track of the subtitle file at path, its format told by its content.
+func subtitleFileTrak(ctx context.Context, o Options, path, dstPath, lang, name string) (muxInput, error) {
+	// The file reaches the mux as memory, out of sight of its own output check.
+	if err := distinctOutput(o.FS, dstPath, path); err != nil {
+		return muxInput{}, err
+	}
+	text, err := assemble.ReadText(ctx, o.FS, path)
+	if err != nil {
+		return muxInput{}, err
+	}
+	sub, err := assemble.ParseText(text, path)
+	if err != nil {
+		return muxInput{}, err
+	}
+	trak, data, err := buildTextTrak(sub, lang, name, o)
+	if err != nil {
+		return muxInput{}, fmt.Errorf("%s: %w", shown.Path(path), err)
+	}
+	return muxInput{trak: trak, mem: data}, nil
+}
+
+// MergeSubtitle writes srcPath to dstPath with a subtitle file added as a timed-text (tx3g) track: SRT or WebVTT,
+// or ASS/SSA flattened to plain text under Options.FlattenStyledSubs. The file's content says its format.
+func MergeSubtitle(ctx context.Context, srcPath, subPath, dstPath string, lang, name string, opts ...Options) error {
 	if err := oneopt.Check(opts); err != nil {
 		return err
 	}
@@ -183,21 +223,13 @@ func MergeSubtitle(ctx context.Context, srcPath, srtPath, dstPath string, lang, 
 		return err
 	}
 	o := optionsFrom(opts)
-	// The SRT reaches the mux as memory, out of sight of its own output check.
-	if err := distinctOutput(o.FS, dstPath, srtPath); err != nil {
-		return err
-	}
-	entries, err := readSRT(o.FS, srtPath)
-	if err != nil {
-		return errf("merge-subtitle: %w", err)
-	}
-	if len(entries) == 0 {
-		return errf("merge-subtitle: the SRT file holds no cue")
-	}
 	if _, bcp := LanguageFields(lang); bcp != "" && !validBCP47(bcp) {
 		return errf("merge-subtitle: %q is not a BCP-47 language tag (letters and digits in subtags of 1 to 8, joined by \"-\", e.g. \"pt-BR\")", lang)
 	}
-	trak, data, err := buildSRTTrak(entries, lang, name)
+	added, err := subtitleFileTrak(ctx, o, subPath, dstPath, lang, name)
+	if errors.Is(err, assemble.ErrNotSubtitle) {
+		return errf("merge-subtitle: the subtitle file holds no cue: give an SRT, a WebVTT or an ASS/SSA file")
+	}
 	if err != nil {
 		return errf("merge-subtitle: %w", err)
 	}
@@ -205,8 +237,7 @@ func MergeSubtitle(ctx context.Context, srcPath, srtPath, dstPath string, lang, 
 	if err != nil {
 		return errf("merge-subtitle: %w", err)
 	}
-	inputs = append(inputs, muxInput{trak: trak, mem: data})
-	return muxMP4(ctx, inputs, dstPath, nil, o)
+	return muxMP4(ctx, append(inputs, added), dstPath, nil, o)
 }
 
 // reportDropped tells OnDrop about the traks a mux leaves out (timecode, chapter images...), or refuses them under
@@ -237,11 +268,15 @@ func allTracks(ctx context.Context, path string, o Options) ([]muxInput, error) 
 	return out, nil
 }
 
-// buildSRTTrak builds a tx3g subtitle trak from SRT cues; its chunk offsets start at 0 in the returned data.
-func buildSRTTrak(entries []subtitle.SRTEntry, lang, name string) ([]byte, []byte, error) {
-	sort.SliceStable(entries, func(a, b int) bool { return entries[a].StartMs < entries[b].StartMs })
-	spec, _ := subtitleCarriage("srt", false, false)
-	t := &outTrack{mkv: mkv.Track{ID: 1, Type: mkv.SubtitleTrack, Codec: "srt", Name: name}, spec: spec, mp4ID: 1}
+// buildTextTrak builds the timed-text trak of a subtitle file's track; its chunk offsets start at 0 in the returned
+// data. A styled track is flattened under FlattenStyledSubs and refused without it.
+func buildTextTrak(sub *assemble.Subtitle, lang, name string, o Options) ([]byte, []byte, error) {
+	spec, ok := subtitleCarriage(sub.Track.Codec, o.FlattenStyledSubs, o.NativeWebVTT)
+	if !ok {
+		return nil, nil, errors.New(subtitleDropReason(sub.Track.Codec))
+	}
+	t := &outTrack{mkv: sub.Track, spec: spec, mp4ID: 1}
+	t.mkv.Name, t.mkv.Language = name, ""
 	if lang != "" {
 		t.mkv.Language, t.mkv.LanguageBCP47 = LanguageFields(lang)
 	}
@@ -252,12 +287,8 @@ func buildSRTTrak(entries []subtitle.SRTEntry, lang, name string) ([]byte, []byt
 	t.sampleEntry = entry
 	var buf bytes.Buffer
 	cw := &countWriter{w: &buf}
-	for _, e := range entries {
-		var dur int64
-		if e.EndMs > e.StartMs {
-			dur = e.EndMs - e.StartMs
-		}
-		if err := t.addTextBlock(cw, mkv.Block{Timecode: e.StartMs, Duration: dur, Data: []byte(e.Text)}); err != nil {
+	for _, b := range sub.Blocks {
+		if err := t.addTextBlock(cw, mkv.Block{Timecode: b.Timecode, Duration: b.Duration, Data: b.Data, Additions: b.Additions}); err != nil {
 			return nil, nil, err
 		}
 	}

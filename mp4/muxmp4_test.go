@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -281,7 +282,7 @@ func TestMergeSubtitleReadsThroughTheFS(t *testing.T) {
 	if err := MergeSubtitle(context.Background(), "/in.mp4", "/subs.srt", "/out.mp4", "eng", "", Options{FS: mem.FS()}); err != nil {
 		t.Fatalf("an SRT on the given FS: %v", err)
 	}
-	big := bytes.Repeat([]byte("x\n"), maxSRTBytes/2+10)
+	big := bytes.Repeat([]byte("x\n"), assemble.MaxSubtitleBytes/2+10)
 	mem.Put("/big.srt", big)
 	err := MergeSubtitle(context.Background(), "/in.mp4", "/big.srt", "/out2.mp4", "eng", "", Options{FS: mem.FS()})
 	if err == nil || !strings.Contains(err.Error(), "passes the 64 MiB") {

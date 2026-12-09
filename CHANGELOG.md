@@ -27,6 +27,9 @@ there are any; an older version moves to its series' file in
   source with several asks for the ID.
 - `MergeSubtitle` reads an ASS/SSA or a WebVTT file too, told by its
   content; an ASS/SSA file gives what `MergeASS` writes.
+- `mp4.Mux` and `mp4.AddTrack` take a subtitle file as a `TrackInput`
+  source, and `mp4.MergeSubtitle` reads WebVTT and ASS/SSA besides SRT: plain
+  timed text (`tx3g`), an ASS/SSA file only under `FlattenStyledSubs`.
 - `MuxOptions.Edit` runs over a `Mux`'s output metadata before it is
   written, after the `TrackInput` overrides: set the flags `TrackInput` does
   not reach (hearing impaired, commentary...). Matroska and MP4.
