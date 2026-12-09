@@ -3,6 +3,7 @@ package mkvgo
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -266,5 +267,62 @@ func TestStartTimeRoutesByContent(t *testing.T) {
 	}
 	if _, _, err := StartTimeMs(ctx, junk); err == nil {
 		t.Error("a file of neither container gave a start")
+	}
+}
+
+// TestMuxRoutesByTheOutputsName: one set of options from MuxOptionsFrom muxes an MP4 to an MP4 through the MP4
+// engine and to a Matroska through the Matroska engine, the same tracks under the same IDs.
+func TestMuxRoutesByTheOutputsName(t *testing.T) {
+	ctx := context.Background()
+	src := filepath.Join("internal", "testdata", "bframes_aac.mp4")
+	opts, err := MuxOptionsFrom(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(opts.Tracks) != 2 {
+		t.Fatalf("%d tracks, want the video and the audio", len(opts.Tracks))
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"out.mp4", "out.mkv"} {
+		opts.OutputPath = filepath.Join(dir, name)
+		if err := Mux(ctx, opts); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		back, err := MuxOptionsFrom(ctx, opts.OutputPath)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(back.Tracks) != 2 {
+			t.Fatalf("%s holds %d tracks, want 2", name, len(back.Tracks))
+		}
+	}
+	head := make([]byte, 8)
+	for name, isMP4 := range map[string]bool{"out.mp4": true, "out.mkv": false} {
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.ReadFull(f, head)
+		f.Close()
+		if err != nil || mp4.OpensLikeISOBMFF(head) != isMP4 {
+			t.Fatalf("%s: read %v, opens like an MP4: %v, want %v", name, err, mp4.OpensLikeISOBMFF(head), isMP4)
+		}
+	}
+}
+
+// TestMuxSaysWhatAnMP4OutputTakes: a Matroska source to an MP4 output is refused with the way out, nothing written.
+func TestMuxSaysWhatAnMP4OutputTakes(t *testing.T) {
+	ctx := context.Background()
+	opts, err := MuxOptionsFrom(ctx, filepath.Join("internal", "testdata", "sample.mkv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.OutputPath = filepath.Join(t.TempDir(), "out.mp4")
+	err = Mux(ctx, opts)
+	if err == nil || !strings.Contains(err.Error(), "to-mp4") {
+		t.Fatalf("got %v, want a refusal that points to to-mp4", err)
+	}
+	if _, statErr := os.Stat(opts.OutputPath); !os.IsNotExist(statErr) {
+		t.Fatal("a refused mux left an output")
 	}
 }

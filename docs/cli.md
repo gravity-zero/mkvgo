@@ -695,18 +695,20 @@ mkvgo add-track video.mkv -o out.mkv commentary.mkv:1 -lang eng -name "Commentar
 
 ### mux
 
-Combine specific tracks from one or more files into a single MKV.
+Combine tracks from one or more sources into a single file. The output's name picks the container: `.mp4`, `.m4v`, `.m4a`, `.m4b` and `.mov` write an MP4, `.webm` a WebM, any other name a Matroska.
 
 ```
-mkvgo mux -o <out.mkv> <file:trackID> [<file:trackID> ...]
+mkvgo mux -o <out.mkv|.webm|.mp4> <file[:trackID]> [<file[:trackID]> ...]
 ```
 
 | Flag | Description |
 |---|---|
 | `-o` | Output file path (required) |
 
+A source is told by its content. To a Matroska or WebM output: a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT), or an audio or VP8/VP9 file `demux` writes. To an MP4 output: MP4/MOV sources and subtitle files (SRT, WebVTT). The track IDs are those `mkvgo tracks` lists; a bare `file` takes its only track. Each track keeps the default flag its source gives it.
+
 ```bash
-mkvgo mux -o output.mkv video.mkv:1 audio_eng.mkv:1 audio_jpn.mkv:1
+mkvgo mux -o output.mkv video.mp4:1 audio_eng.mkv:1 audio_jpn.aac subs.ass
 ```
 
 ### merge

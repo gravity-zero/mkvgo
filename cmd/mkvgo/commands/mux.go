@@ -2,8 +2,10 @@ package commands
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 
+	"github.com/gravity-zero/mkvgo"
 	"github.com/gravity-zero/mkvgo/matroska"
 	"github.com/gravity-zero/mkvgo/mp4"
 )
@@ -47,18 +49,13 @@ func CmdMux(args []string) {
 
 	fl := newFlags("mux")
 	fl.String(&outPath, "-o")
+	described := map[string][]matroska.TrackInput{}
 	for _, spec := range fl.Parse(args) {
-		srcPath, trackID, ok := splitTrackSpec(spec)
-		if !ok {
-			FatalUsage(fmt.Sprintf("invalid track spec %q, expected file:trackID", spec))
+		srcPath, id := muxSpec(spec)
+		if _, ok := described[srcPath]; !ok {
+			described[srcPath] = sourceTracks(srcPath)
 		}
-		id, err := strconv.ParseUint(trackID, 10, 64)
-		if err != nil {
-			FatalUsage(fmt.Sprintf("invalid track ID %q: %v", trackID, err))
-		}
-		inputs = append(inputs, matroska.TrackInput{
-			SourcePath: srcPath, TrackID: id, IsDefault: true,
-		})
+		inputs = append(inputs, muxInput(described[srcPath], srcPath, id))
 	}
 	if outPath == "" {
 		FatalUsage("missing -o <out.mkv>")
@@ -66,24 +63,51 @@ func CmdMux(args []string) {
 	if len(inputs) == 0 {
 		FatalUsage("no track inputs specified")
 	}
-	GuardOverwrite(outPath)
-
 	var paths []string
 	for _, in := range inputs {
 		paths = append(paths, in.SourcePath)
 	}
-	mo := matroska.MuxOptions{OutputPath: outPath, Tracks: inputs}
-	var err error
-	if allMP4(outPath, paths...) {
-		err = mp4.Mux(cliCtx, mo, mp4Options())
-	} else {
-		err = matroska.Mux(cliCtx, mo, writeOptions())
-	}
+	guardOutput(outPath, paths...)
+
+	err := mkvgo.Mux(cliCtx, matroska.MuxOptions{OutputPath: outPath, Tracks: inputs}, mkvgo.Options{Matroska: writeOptions(), MP4: mp4Options()})
 	ClearProgress()
 	if err != nil {
 		FatalErr(err)
 	}
 	fmt.Printf("muxed %d tracks → %s\n", len(inputs), outPath)
+}
+
+// muxSpec splits a mux input into its file and track ID: file:trackID, or a bare file for its only track (ID 0).
+func muxSpec(spec string) (string, uint64) {
+	if path, trackID, ok := splitTrackSpec(spec); ok {
+		if id, err := strconv.ParseUint(trackID, 10, 64); err == nil {
+			return path, id
+		}
+		if _, err := os.Stat(spec); err != nil {
+			FatalUsage(fmt.Sprintf("invalid track ID %q in %q: give file:trackID, or a file that holds one track", trackID, spec))
+		}
+	}
+	return spec, 0
+}
+
+// sourceTracks is what a container source says of its tracks, nil for a source that is none (a subtitle file, an
+// elementary stream), whose one track the mux describes.
+func sourceTracks(path string) []matroska.TrackInput {
+	mo, err := mkvgo.MuxOptionsFrom(cliCtx, path)
+	if err != nil {
+		return nil
+	}
+	return mo.Tracks
+}
+
+// muxInput is the input for track id of path: the source's own language, name and default flag when it states them.
+func muxInput(tracks []matroska.TrackInput, path string, id uint64) matroska.TrackInput {
+	for _, t := range tracks {
+		if t.TrackID == id || (id == 0 && len(tracks) == 1) {
+			return matroska.TrackInput{SourcePath: path, TrackID: id, IsDefault: t.IsDefault}
+		}
+	}
+	return matroska.TrackInput{SourcePath: path, TrackID: id, IsDefault: true}
 }
 
 func CmdRemoveTrack(args []string) {

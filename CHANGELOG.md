@@ -14,6 +14,8 @@ there are any; an older version moves to its series' file in
 
 - `MergeSubtitle` and `MergeASS` refuse a subtitle file past 64 MiB, as the
   MP4 side already does; split the file.
+- `mkvgo mux` keeps the default flag each source gives its track; it set
+  every track default.
 - `matroska.Mux` to a `.webm` path writes a WebM and refuses codecs WebM
   does not carry, and attachments; it wrote a Matroska.
 
@@ -27,6 +29,11 @@ there are any; an older version moves to its series' file in
   IVF. A file cut short is refused.
 - `matroska.Mux` and `AddTrack` take the tracks of an MP4/MOV as `TrackInput`
   sources, numbered as `mp4.OpenMeta` lists them, as for `mp4.Mux`.
+- `mkvgo.Mux` and `mkvgo.MuxOptionsFrom` (root package, with
+  `mkvgo.Options`) pick the engine from the output's name and the source's
+  content; `mp4.MuxOptionsFrom` is the MP4 counterpart of the Matroska one.
+- `mkvgo mux` mixes sources (Matroska, MP4, subtitle and elementary files)
+  into a Matroska or WebM output and takes a bare `file` for its only track.
 - `mp4.OpenBlocks` streams the blocks `RemuxFromMP4` would write, one at a
   time (`Container`, `Next`, `Close`).
 - `TrackInput.TrackID` 0 takes the only track of a source that holds one; a
