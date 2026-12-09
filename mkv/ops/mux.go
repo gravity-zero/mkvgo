@@ -24,7 +24,7 @@ import (
 )
 
 // Mux writes a new file from tracks taken from one or more source files, with the metadata opts gives. A source is a
-// Matroska/WebM, an MP4/MOV (its tracks numbered as mp4.OpenBlocks numbers them), an elementary stream or a text
+// Matroska/WebM, an MP4/MOV (its tracks numbered as mp4.OpenMeta lists them), an elementary stream or a text
 // subtitle file. An OutputPath ending in .webm writes a WebM, refusing what WebM does not carry; any other a Matroska.
 func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err error) {
 	if err := oneopt.Check(extra); err != nil {
@@ -319,8 +319,17 @@ func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format s
 }
 
 // openMP4Source reads the movie header of the MP4/MOV at path for the tracks and the duration its remux to Matroska
-// declares; the mux opens it again for the blocks. A track the remux cannot carry is left out and remembered.
+// declares; the mux opens it again for the blocks. A track the remux cannot carry is left out and remembered. The
+// tracks answer to the IDs the file's metadata gives them (mp4.OpenMeta, `mkvgo tracks`), which count such a track.
 func openMP4Source(ctx context.Context, path string, fs *mkv.FS) (*muxSource, error) {
+	meta, _, err := mp4.OpenMetaWithFS(ctx, path, fs)
+	if err != nil {
+		return nil, err
+	}
+	listed := make(map[uint64]uint64, len(meta.Tracks)) // the file's own track ID -> the ID its metadata lists
+	for _, t := range meta.Tracks {
+		listed[t.FileTrackID] = t.ID
+	}
 	src := &muxSource{scale: mkv.DefaultTimecodeScale}
 	bs, err := mp4.OpenBlocks(ctx, path, mp4.Options{FS: fs, SkipUnsupported: true,
 		OnDrop: func(d mp4.DroppedTrack) { src.dropped = append(src.dropped, d) }})
@@ -328,14 +337,39 @@ func openMP4Source(ctx context.Context, path string, fs *mkv.FS) (*muxSource, er
 		return nil, err
 	}
 	c := bs.Container()
-	src.tracks, src.durationMs = c.Tracks, c.DurationMs
+	src.tracks, src.durationMs = slices.Clone(c.Tracks), c.DurationMs
 	if err := bs.Close(); err != nil {
 		return nil, err
 	}
+	numbers := make(map[uint64]uint64, len(src.tracks)) // a block's track number -> the listed ID
+	for i := range src.tracks {
+		t := &src.tracks[i]
+		id, ok := listed[t.FileTrackID]
+		if !ok {
+			return nil, fmt.Errorf("%s: track %d of the file is not among the tracks its metadata lists", shown.Path(path), t.FileTrackID)
+		}
+		numbers[t.ID], t.ID = id, id
+	}
 	src.open = func() (assemble.Source, error) {
-		return mp4.OpenBlocks(ctx, path, mp4.Options{FS: fs, SkipUnsupported: true})
+		bs, err := mp4.OpenBlocks(ctx, path, mp4.Options{FS: fs, SkipUnsupported: true})
+		if err != nil {
+			return nil, err
+		}
+		return &renumbered{Source: bs, numbers: numbers}, nil
 	}
 	return src, nil
+}
+
+// renumbered hands out a source's blocks under other track numbers.
+type renumbered struct {
+	assemble.Source
+	numbers map[uint64]uint64
+}
+
+func (r *renumbered) Next() (mkv.Block, error) {
+	b, err := r.Source.Next()
+	b.TrackNumber = r.numbers[b.TrackNumber]
+	return b, err
 }
 
 // subtitleSniffBytes is how much of a file says whether it is text, before a mux reads it whole as a subtitle.
@@ -397,7 +431,7 @@ func (s *muxSource) track(id uint64, path string) (*mkv.Track, error) {
 		return nil, fmt.Errorf("%s holds %d tracks: name the one to take by its track ID", shown.Path(path), len(s.tracks))
 	}
 	if len(s.dropped) > 0 {
-		return nil, fmt.Errorf("track %d not found in %s, which holds %d tracks a mux can take, numbered as its remux to Matroska numbers them; left out: %s",
+		return nil, fmt.Errorf("track %d of %s is not one a mux can take (it takes %d, numbered as `mkvgo tracks` lists them); left out: %s",
 			id, shown.Path(path), len(s.tracks), droppedList(s.dropped))
 	}
 	return nil, fmt.Errorf("track %d not found in %s", id, shown.Path(path))

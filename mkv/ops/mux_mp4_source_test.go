@@ -126,33 +126,6 @@ func TestAddTrackTakesAnMP4Track(t *testing.T) {
 	}
 }
 
-// TestMuxNamesAnMP4TrackItCannotCarry: asking for a track the remux to Matroska leaves out says which and why.
-func TestMuxNamesAnMP4TrackItCannotCarry(t *testing.T) {
-	ctx := context.Background()
-	found := false
-	for _, name := range []string{"tmcd.mov", "aac_ulaw.mov", "quicktime.mov"} {
-		var dropped []mp4.DroppedTrack
-		bs, err := mp4.OpenBlocks(ctx, testdata(name), mp4.Options{SkipUnsupported: true, OnDrop: func(d mp4.DroppedTrack) { dropped = append(dropped, d) }})
-		if err != nil || len(dropped) == 0 {
-			if bs != nil {
-				bs.Close()
-			}
-			continue
-		}
-		kept := uint64(len(bs.Container().Tracks))
-		bs.Close()
-		found = true
-		out := filepath.Join(t.TempDir(), "out.mkv")
-		err = Mux(ctx, mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: testdata(name), TrackID: kept + 1}}})
-		if err == nil || !strings.Contains(err.Error(), dropped[0].Reason) || !strings.Contains(err.Error(), dropped[0].Codec) {
-			t.Fatalf("%s: got %v, want the left-out track %+v named with its reason", name, err, dropped[0])
-		}
-	}
-	if !found {
-		t.Fatal("no fixture holds a track the remux leaves out")
-	}
-}
-
 // TestMuxToWebM: a .webm output is a WebM, and a track WebM does not carry, or an attachment, is refused before the
 // output is created.
 func TestMuxToWebM(t *testing.T) {
@@ -189,5 +162,32 @@ func TestMuxToWebM(t *testing.T) {
 	}
 	if _, serr := os.Stat(attached); !os.IsNotExist(serr) {
 		t.Fatal("a refused mux left an output")
+	}
+}
+
+// TestMuxNumbersAnMP4sTracksAsItsMetadataDoes: a track is asked for under the ID mp4.OpenMeta lists it with, the
+// one the MP4 mux takes too, whatever tracks the remux to Matroska leaves out before it; asking for one of those
+// names why it is left out.
+func TestMuxNumbersAnMP4sTracksAsItsMetadataDoes(t *testing.T) {
+	ctx := context.Background()
+	for _, name := range []string{"tmcd.mov", "aac_ulaw.mov", "quicktime.mov", "bframes_aac.mp4"} {
+		meta, _, err := mp4.OpenMeta(ctx, testdata(name))
+		mustNil(t, err)
+		for _, want := range meta.Tracks {
+			out := filepath.Join(t.TempDir(), "out.mkv")
+			err := Mux(ctx, mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: testdata(name), TrackID: want.ID}}})
+			if want.Unsupported != "" {
+				if err == nil || !strings.Contains(err.Error(), want.Unsupported) {
+					t.Fatalf("%s track %d: got %v, want a refusal with %q", name, want.ID, err, want.Unsupported)
+				}
+				continue
+			}
+			mustNil(t, err)
+			c, err := reader.Open(ctx, out)
+			mustNil(t, err)
+			if len(c.Tracks) != 1 || c.Tracks[0].Codec != want.Codec || c.Tracks[0].Type != want.Type {
+				t.Fatalf("%s track %d: got %+v, want the %s %s track", name, want.ID, c.Tracks, want.Codec, want.Type)
+			}
+		}
 	}
 }

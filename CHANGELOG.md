@@ -26,7 +26,7 @@ there are any; an older version moves to its series' file in
   `Demux` writes: ADTS (`.aac`), FLAC, Ogg Opus and Vorbis, WAV, ALAC in CAF,
   IVF. A file cut short is refused.
 - `matroska.Mux` and `AddTrack` take the tracks of an MP4/MOV as `TrackInput`
-  sources, numbered as its remux to Matroska numbers them.
+  sources, numbered as `mp4.OpenMeta` lists them, as for `mp4.Mux`.
 - `mp4.OpenBlocks` streams the blocks `RemuxFromMP4` would write, one at a
   time (`Container`, `Next`, `Close`).
 - `TrackInput.TrackID` 0 takes the only track of a source that holds one; a

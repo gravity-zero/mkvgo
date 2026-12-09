@@ -880,7 +880,7 @@ type DroppedTrack struct {
 type TrackInput struct {
 	SourcePath string
 	// TrackID is the track taken from the source; 0 is the only track of a source that holds one (a subtitle file).
-	// For an MP4/MOV it is an ID of the Container mp4.OpenBlocks returns, the numbering of its remux to Matroska.
+	// For an MP4/MOV it is the ID mp4.OpenMeta lists the track under (`mkvgo tracks`), for a Matroska or an MP4 output.
 	TrackID   uint64
 	Language  string
 	Name      string
