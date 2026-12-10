@@ -259,6 +259,14 @@ func openMuxSource(ctx context.Context, path string, fs *mkv.FS, frameRate float
 // tracks and the duration its remux to Matroska declares; the mux opens it again for the blocks. A track the remux
 // cannot carry is left out and remembered. The tracks answer to the IDs the file's metadata gives them
 // (mp4.OpenMeta, `mkvgo tracks`), which count such a track.
+// undetermined states "und" for a track of an MP4 that states no language: with no Language element, Matroska
+// reads the track as English.
+func undetermined(t *mkv.Track) {
+	if t.Language == "" && t.LanguageBCP47 == "" {
+		t.Language = "und"
+	}
+}
+
 func openMP4Source(ctx context.Context, path string, fs *mkv.FS, head []byte) (*assemble.Opened, error) {
 	if !mp4.OpensLikeISOBMFF(head) {
 		return nil, nil
@@ -287,6 +295,7 @@ func openMP4Source(ctx context.Context, path string, fs *mkv.FS, head []byte) (*
 	numbers := make(map[uint64]uint64, len(src.Tracks)) // a block's track number -> the listed ID
 	for i := range src.Tracks {
 		t := &src.Tracks[i]
+		undetermined(t)
 		id, ok := listed[t.FileTrackID]
 		if !ok {
 			return nil, fmt.Errorf("%s: track %d of the file is not among the tracks its metadata lists", shown.Path(path), t.FileTrackID)

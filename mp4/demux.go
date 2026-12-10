@@ -75,6 +75,11 @@ func RemuxFromMP4(ctx context.Context, srcPath, dstPath string, opts ...Options)
 		return errf("the source holds no samples (an initialisation segment?): nothing to remux")
 	}
 	tracks := buildMKVTracks(mv, o.MP3ContainerDelay)
+	for i := range tracks {
+		if tracks[i].Language == "" && tracks[i].LanguageBCP47 == "" {
+			tracks[i].Language = "und" // no Language element reads as English
+		}
+	}
 	layers := map[uint64]*dovi.Track{}
 	for i := range tracks {
 		if layers[tracks[i].ID], err = dovi.For(&tracks[i], o.DolbyVision); err != nil {

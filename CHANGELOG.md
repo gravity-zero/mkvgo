@@ -78,6 +78,9 @@ there are any; an older version moves to its series' file in
 
 - `Demux` writes a text subtitle track as an SRT, ASS/SSA or WebVTT file with
   its cues' times; it wrote the texts one after the other, their times lost.
+- An MP4 track that states no language is written to Matroska as `und`, by
+  `RemuxFromMP4` and `Mux`; with no Language element a player read the
+  track as English. The output of `from-mp4` gains 7 bytes per such track.
 - A raw H.264 or HEVC file that lost a keyframe is muxed without the
   pictures up to its next one, the span reported through `OnSkip`; the mux
   was refused midway.
