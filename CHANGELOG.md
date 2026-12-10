@@ -82,6 +82,8 @@ there are any; an older version moves to its series' file in
   where `edit-track` writes the terminology one (`fra`); both write `fra`.
 - `add-attachment`, `remove-attachment`, `reinterleave` and `to-webm` given
   an MP4 say what to run instead.
+- `Mux` reports its progress on every source; it counted the Matroska ones
+  alone.
 - A subtitle file saved as UTF-16 is refused by its encoding, with what to
   do; `MergeSubtitle` called it empty.
 - `Demux` keeps an AAC track's frames bare when its channel configuration is

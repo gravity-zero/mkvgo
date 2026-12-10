@@ -773,13 +773,18 @@ func streamMergeToWriter(ctx context.Context, mw *writer.MKVWriter, outScale int
 	if progress != nil {
 		progPositions = make([]int64, len(sources))
 		for _, src := range sources {
-			if src.open != nil {
-				continue
-			}
 			if st, _ := fs.DoStat(src.path); st != nil {
 				progTotal += st.Size()
 			}
 		}
+	}
+	report := func(i int, p int64) {
+		progPositions[i] = p
+		var sum int64
+		for _, v := range progPositions {
+			sum += v
+		}
+		progress(sum, progTotal)
 	}
 
 	inputs := make([]assemble.Input, 0, len(sources))
@@ -789,17 +794,16 @@ func streamMergeToWriter(ctx context.Context, mw *writer.MKVWriter, outScale int
 			assemble.CloseAll(inputs)
 			return nil, err
 		}
-		inputs = append(inputs, in)
 		if f, ok := in.Source.(*assemble.File); ok && progress != nil {
-			f.SetProgress(func(p, _ int64) {
-				progPositions[i] = p
-				var sum int64
-				for _, v := range progPositions {
-					sum += v
-				}
-				progress(sum, progTotal)
-			}, progTotal)
+			f.SetProgress(func(p, _ int64) { report(i, p) }, progTotal)
+		} else if progress != nil {
+			var size int64
+			if st, _ := fs.DoStat(src.path); st != nil {
+				size = st.Size()
+			}
+			in.Source = &countedSource{Source: in.Source, size: size, report: func(p int64) { report(i, p) }}
 		}
+		inputs = append(inputs, in)
 	}
 	merged, err := assemble.Merge(inputs)
 	if err != nil {
@@ -887,4 +891,26 @@ func subtitleTrackSet(tracks []mkv.Track) map[uint64]bool {
 		}
 	}
 	return set
+}
+
+// countedSource reports the progress of a source that is no Matroska file by the payload it has handed out, against
+// the size of its file, which it reaches at the source's end.
+type countedSource struct {
+	assemble.Source
+	pos, size int64
+	report    func(int64)
+}
+
+func (c *countedSource) Next() (mkv.Block, error) {
+	b, err := c.Source.Next()
+	switch {
+	case err == io.EOF:
+		c.pos = c.size
+	case err != nil:
+		return b, err
+	default:
+		c.pos = min(c.pos+int64(len(b.Data)), c.size)
+	}
+	c.report(c.pos)
+	return b, err
 }

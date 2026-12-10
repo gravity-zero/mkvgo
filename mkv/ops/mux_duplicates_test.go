@@ -74,3 +74,23 @@ func TestMuxNamesASourceCutShort(t *testing.T) {
 		}
 	}
 }
+
+// TestMuxReportsProgressOnASourceThatIsNoMatroska: a mux of an elementary file alone reports its progress up to the
+// whole of the file.
+func TestMuxReportsProgressOnASourceThatIsNoMatroska(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	mustNil(t, Demux(ctx, mkv.DemuxOptions{SourcePath: filepath.Join("..", "..", "internal", "testdata", "gop2s_aac.mkv"), OutputDir: dir, TrackIDs: []uint64{2}}))
+	var calls int
+	var last, total int64
+	mustNil(t, Mux(ctx, mkv.MuxOptions{OutputPath: filepath.Join(dir, "out.mkv"), Tracks: []mkv.TrackInput{{SourcePath: filepath.Join(dir, "2.aac")}}},
+		mkv.Options{Progress: func(p, n int64) {
+			if p < last {
+				t.Errorf("progress went back from %d to %d", last, p)
+			}
+			calls, last, total = calls+1, p, n
+		}}))
+	if calls == 0 || total == 0 || last != total {
+		t.Fatalf("%d progress calls ending at %d of %d, want some, ending at the whole", calls, last, total)
+	}
+}
