@@ -142,12 +142,14 @@ func (t *outTrack) emitSized(cw *countWriter, size, pts, blockPts, dur int64, sy
 // copied verbatim into MP4 sample tables.
 //
 // Supported codecs are H.264, HEVC, AV1 and VP9 (video) and AAC, Opus, AC-3, E-AC-3,
-// FLAC, MP3 and DTS (audio), plus SRT subtitles (carried as tx3g timed text).
+// FLAC, MP3 and DTS (audio), plus text subtitles: SRT and WebVTT as tx3g timed
+// text (WebVTT as wvtt under Options.NativeWebVTT), ASS/SSA flattened to plain
+// text only under Options.FlattenStyledSubs; bitmap subtitles are dropped.
 // By default a video or audio track in an unsupported codec (e.g. TrueHD)
 // aborts the remux with an error, so the output never silently omits content;
 // set Options.SkipUnsupported to drop such tracks instead (each reported via
-// Options.OnDrop). The output places moov after mdat (not "fast start"); play it
-// from a local file, or post-process for progressive HTTP streaming.
+// Options.OnDrop). The output places moov after mdat unless Options.FastStart
+// asks for it ahead, for progressive HTTP streaming.
 //
 // Composition reordering (B-frames) is preserved via a signed ctts box. Timing
 // uses a 1 ms movie timescale, which is exact for the default Matroska

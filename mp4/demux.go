@@ -22,12 +22,12 @@ import (
 // and gives the Cues index a useful granularity.
 const clusterWindowMs = 1000
 
-// RemuxFromMP4 reads the MP4 file at srcPath and writes an equivalent Matroska
-// file to dstPath. Supported sample entries are avc1/avc3 (H.264), hvc1/hev1
-// (HEVC), av01 (AV1), mp4a (AAC, MP3 or DTS, by esds object type), Opus, ac-3
-// (AC-3), ec-3 (E-AC-3) and fLaC (FLAC); tracks with any other sample entry,
-// and non-audio/video tracks, are dropped. It errors if no convertible track
-// remains.
+// RemuxFromMP4 reads the MP4/MOV file at srcPath and writes an equivalent Matroska file to dstPath. Carried sample
+// entries: avc1/avc3 (H.264), hvc1/hev1 (HEVC), av01 (AV1), their Dolby Vision forms, vp09 (VP9), mp4v (MPEG-4
+// Visual), mp4a (by its esds object type), Opus, ac-3, ec-3, fLaC, alac, mlpa (TrueHD), the PCM entries, and the
+// tx3g and wvtt subtitles. An audio or video track of any other entry, or an encrypted one, fails the remux by name
+// unless Options.SkipUnsupported drops it; a subtitle it cannot carry is dropped. Every dropped track is reported
+// through Options.OnDrop, and Options.Strict refuses them all.
 //
 // Composition offsets (ctts) are folded back into each block's presentation
 // timestamp, so B-frame ordering is preserved. The output is a normal seekable
