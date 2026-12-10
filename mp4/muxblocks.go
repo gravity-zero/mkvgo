@@ -33,7 +33,11 @@ func openMuxSources(ctx context.Context, o *Options, tracks []mkv.TrackInput) (m
 		}
 		o.FS = fs
 		// The track description RemuxToMP4 reads: colour and channels completed from the first frames.
-		src, err := assemble.Open(ctx, path, o.FS, nil, reader.WithInBandColourFallback(), reader.WithInBandChannels())
+		rate, err := assemble.FrameRateFor(tracks, path)
+		if err != nil {
+			return nil, nil, errf("mux: %w", err)
+		}
+		src, err := assemble.Open(ctx, path, o.FS, nil, rate, reader.WithInBandColourFallback(), reader.WithInBandChannels())
 		if err != nil {
 			return nil, nil, errf("mux: %s: %w", shown.Path(path), err)
 		}

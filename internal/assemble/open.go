@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/gravity-zero/mkvgo/internal/elementary"
@@ -39,8 +40,9 @@ type MP4Opener func(ctx context.Context, path string, fs *mkv.FS, head []byte) (
 
 // Open opens path as a Matroska/WebM file or, failing that, by its content as an MP4/MOV (through openMP4, which
 // may be nil), an elementary stream or a text subtitle file (SRT, ASS/SSA, WebVTT); a file that is none keeps the
-// Matroska reader's word on it. opts add to the Matroska reader's options.
-func Open(ctx context.Context, path string, fs *mkv.FS, openMP4 MP4Opener, opts ...reader.ReadOption) (*Opened, error) {
+// Matroska reader's word on it. frameRate times a raw video stream that states none (0: none given). opts add to the
+// Matroska reader's options.
+func Open(ctx context.Context, path string, fs *mkv.FS, openMP4 MP4Opener, frameRate float64, opts ...reader.ReadOption) (*Opened, error) {
 	c, err := reader.OpenWithFS(ctx, path, fs, append([]reader.ReadOption{reader.WithoutAttachmentData()}, opts...)...)
 	if err == nil {
 		return &Opened{Tracks: c.Tracks, Scale: c.Info.TimecodeScale, DurationMs: c.DurationMs}, nil
@@ -54,8 +56,12 @@ func Open(ctx context.Context, path string, fs *mkv.FS, openMP4 MP4Opener, opts 
 			return src, merr
 		}
 	}
-	if format := elementary.Sniff(head); format != "" {
-		return openElementarySource(ctx, path, fs, format)
+	switch format := elementary.SniffNamed(head, path); format {
+	case "":
+	case elementary.VobSub:
+		return openVobSubSource(ctx, path, fs)
+	default:
+		return openElementarySource(ctx, path, fs, format, frameRate)
 	}
 	sub, serr := readSubtitleSource(ctx, path, fs, head)
 	if serr != nil {
@@ -116,12 +122,12 @@ type elementaryFile struct {
 func (e *elementaryFile) Close() error { return e.f.Close() }
 
 // openElementary opens the elementary stream file at path, of the format its head showed.
-func openElementary(ctx context.Context, path string, fs *mkv.FS, format string) (*elementaryFile, error) {
+func openElementary(ctx context.Context, path string, fs *mkv.FS, format string, frameRate float64) (*elementaryFile, error) {
 	f, err := fs.DoOpenContext(ctx, path)
 	if err != nil {
 		return nil, err
 	}
-	st, err := elementary.Open(format, f)
+	st, err := elementary.Open(format, f, frameRate)
 	if err != nil {
 		f.Close()
 		return nil, err
@@ -129,32 +135,127 @@ func openElementary(ctx context.Context, path string, fs *mkv.FS, format string)
 	return &elementaryFile{Stream: st, f: f}, nil
 }
 
-// openElementarySource reads the elementary stream at path through once for its track and where its last frame
-// ends, which the output declares before its blocks are written; the mux reads it again for the frames.
-func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format string) (*Opened, error) {
-	e, err := openElementary(ctx, path, fs, format)
+// openElementarySource is the elementary stream at path as a source of its one track.
+func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format string, frameRate float64) (*Opened, error) {
+	e, err := openElementary(ctx, path, fs, format, frameRate)
 	if err != nil {
 		return nil, err
 	}
-	defer e.Close()
 	track := e.Track()
+	e.Close()
+	open := func() (Source, error) { return openElementary(ctx, path, fs, format, frameRate) }
+	return timedSource(ctx, []mkv.Track{track}, open)
+}
+
+// timedSource reads a source through once for where its last frame ends, which the output declares before its blocks
+// are written; the mux opens it again for the frames.
+func timedSource(ctx context.Context, tracks []mkv.Track, open func() (Source, error)) (*Opened, error) {
+	src, err := open()
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	frameMs := map[uint64]int64{}
+	for _, t := range tracks {
+		frameMs[t.ID] = (t.DefaultDurationNs + 500000) / 1000000
+	}
 	var end int64
 	for {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		blk, err := e.Next()
+		blk, err := src.Next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return nil, err
 		}
-		end = max(end, blk.Timecode+max(blk.Duration, (track.DefaultDurationNs+500000)/1000000))
+		end = max(end, blk.Timecode+max(blk.Duration, frameMs[blk.TrackNumber]))
 	}
-	open := func() (Source, error) { return openElementary(ctx, path, fs, format) }
-	return &Opened{Tracks: []mkv.Track{track}, DurationMs: end, Open: open}, nil
+	return &Opened{Tracks: tracks, DurationMs: end, Open: open}, nil
 }
+
+// vobSubFile is one stream of a .idx/.sub pair read as a source, its blocks numbered by the stream's track ID.
+type vobSubFile struct {
+	elementary.Stream
+	sub mkv.ReadSeekCloser
+	id  uint64
+}
+
+func (v *vobSubFile) Next() (mkv.Block, error) {
+	b, err := v.Stream.Next()
+	b.TrackNumber = v.id
+	return b, err
+}
+
+func (v *vobSubFile) Close() error { return v.sub.Close() }
+
+// openVobSubSource is the .idx at path, with the .sub of the same name beside it, as a source: one track per subtitle
+// stream of the .idx, numbered from 1 in the order the .idx lists them.
+func openVobSubSource(ctx context.Context, path string, fs *mkv.FS) (*Opened, error) {
+	idx, err := ReadText(ctx, fs, path)
+	if err != nil {
+		return nil, err
+	}
+	langs, err := elementary.VobSubLanguages(bytes.NewReader(idx))
+	if err != nil {
+		return nil, err
+	}
+	if len(langs) == 0 {
+		return nil, fmt.Errorf("the VobSub index %s lists no subtitle stream", shown.Path(path))
+	}
+	ext := filepath.Ext(path)
+	subExt := ".sub"
+	if ext == strings.ToUpper(ext) && ext != strings.ToLower(ext) {
+		subExt = ".SUB"
+	}
+	subPath := strings.TrimSuffix(path, ext) + subExt
+	openOne := func(i int) (*vobSubFile, error) {
+		f, err := fs.DoOpenContext(ctx, subPath)
+		if err != nil {
+			return nil, fmt.Errorf("the VobSub index %s needs its .sub beside it, under the same name: %w", shown.Path(path), err)
+		}
+		st, err := elementary.OpenVobSub(bytes.NewReader(idx), f, i)
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
+		return &vobSubFile{Stream: st, sub: f, id: uint64(i + 1)}, nil
+	}
+	tracks := make([]mkv.Track, len(langs))
+	for i := range langs {
+		v, err := openOne(i)
+		if err != nil {
+			return nil, err
+		}
+		tracks[i] = v.Track()
+		tracks[i].ID = uint64(i + 1)
+		v.Close()
+	}
+	open := func() (Source, error) {
+		inputs := make([]Input, 0, len(langs))
+		for i := range langs {
+			v, err := openOne(i)
+			if err != nil {
+				CloseAll(inputs)
+				return nil, err
+			}
+			inputs = append(inputs, Input{Source: v, Remap: map[uint64]uint64{v.id: v.id}})
+		}
+		m, err := Merge(inputs)
+		if err != nil {
+			return nil, err
+		}
+		return mergedSource{m}, nil
+	}
+	return timedSource(ctx, tracks, open)
+}
+
+// mergedSource is a merge as a Source.
+type mergedSource struct{ *Merged }
+
+func (m mergedSource) Close() error { m.Merged.Close(); return nil }
 
 // subtitleSniffBytes is how much of a file says whether it is text, before a mux reads it whole as a subtitle.
 const subtitleSniffBytes = 4096

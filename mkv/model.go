@@ -887,6 +887,9 @@ type TrackInput struct {
 	IsDefault bool
 	// IsForced replaces the track's forced flag; nil keeps the source's.
 	IsForced *bool
+	// FrameRate, in frames per second, times a raw video file (.h264, .hevc, .obu, .m4v) that states no frame rate
+	// of its own, which is refused without it; a stream that states one keeps its own. 0 is none.
+	FrameRate float64
 }
 
 // MergeInput is one source of ops.Merge and the tracks taken from it (all when empty).

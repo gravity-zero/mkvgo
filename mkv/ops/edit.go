@@ -103,7 +103,7 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 		return err
 	}
 
-	srcAdd, err := openMuxSource(ctx, input.SourcePath, fs)
+	srcAdd, err := openMuxSource(ctx, input.SourcePath, fs, input.FrameRate)
 	if err != nil {
 		return err
 	}

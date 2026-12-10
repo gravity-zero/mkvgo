@@ -41,6 +41,8 @@ type AddTrackPatch struct {
 	Name      string `json:"name"`
 	IsDefault *bool  `json:"is_default"`
 	IsForced  *bool  `json:"is_forced"`
+	// FrameRate times a raw video file that states no frame rate.
+	FrameRate float64 `json:"frame_rate"`
 }
 
 // AttachmentPatch adds files as attachments and removes attachments by ID.
@@ -110,7 +112,7 @@ func (tp TrackPatch) apply(t *matroska.Track) {
 
 // muxPatch writes source to outPath with the patch applied in one write: the tracks chosen, ordered and added, the
 // attachments changed, then the metadata edited. It is a mux of the file, where a patch of the metadata is an edit.
-func muxPatch(source, outPath string, patch EditPatch) error {
+func muxPatch(source, outPath string, patch EditPatch, mf muxFlags) error {
 	opts, err := mkvgo.MuxOptionsFrom(cliCtx, source)
 	if err != nil {
 		return err
@@ -130,7 +132,7 @@ func muxPatch(source, outPath string, patch EditPatch) error {
 		if add.File == "" {
 			FatalUsage("an added track needs its \"file\"")
 		}
-		in := matroska.TrackInput{SourcePath: add.File, TrackID: add.Track, Language: add.Language, Name: add.Name, IsForced: add.IsForced}
+		in := matroska.TrackInput{SourcePath: add.File, TrackID: add.Track, Language: add.Language, Name: add.Name, IsForced: add.IsForced, FrameRate: add.FrameRate}
 		in.IsDefault = add.IsDefault != nil && *add.IsDefault
 		opts.Tracks = append(opts.Tracks, in)
 		inputs = append(inputs, add.File)
@@ -171,7 +173,7 @@ func muxPatch(source, outPath string, patch EditPatch) error {
 		}
 	}
 	guardDistinct(outPath, inputs...)
-	return mkvgo.Mux(cliCtx, opts, mkvgo.Options{Matroska: writeOptions(), MP4: mp4Options()})
+	return mkvgo.Mux(cliCtx, opts, mf.options())
 }
 
 // patchedTracks is the file's tracks less the removed ones, the ordered ones first.
@@ -278,8 +280,10 @@ The track IDs are the file's own ("tracks"); a patch that removes, orders or add
 	}
 	var outPath, jsonStr string
 
+	var mf muxFlags
 	fl := newFlags("edit")
 	fl.String(&outPath, "-o")
+	mf.bind(fl)
 	source, ops := fl.ParseSource(args, CmdUsage["edit"])
 	if len(ops) > 0 {
 		jsonStr = ops[len(ops)-1]
@@ -304,7 +308,7 @@ The track IDs are the file's own ("tracks"); a patch that removes, orders or add
 
 	var err error
 	if patch.structural() {
-		err = muxPatch(source, outPath, patch)
+		err = muxPatch(source, outPath, patch, mf)
 	} else {
 		err = editMetadata(source, outPath, func(c *matroska.Container) {
 			applyPatch(c, patch)

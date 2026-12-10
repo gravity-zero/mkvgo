@@ -47,8 +47,18 @@ func CmdMux(args []string) {
 	var outPath string
 	var inputs []matroska.TrackInput
 
+	var mf muxFlags
+	var rate float64
 	fl := newFlags("mux")
 	fl.String(&outPath, "-o")
+	mf.bind(fl)
+	fl.Func(func(v string) {
+		r, err := strconv.ParseFloat(v, 64)
+		if err != nil || r <= 0 {
+			FatalUsage(fmt.Sprintf("invalid --frame-rate %q: give frames per second, such as 25 or 23.976", v))
+		}
+		rate = r
+	}, "--frame-rate", "-frame-rate")
 	described := map[string][]matroska.TrackInput{}
 	for _, spec := range fl.Parse(args) {
 		srcPath, id := muxSpec(spec)
@@ -69,10 +79,13 @@ func CmdMux(args []string) {
 	}
 	guardOutput(outPath, paths...)
 
-	err := mkvgo.Mux(cliCtx, matroska.MuxOptions{OutputPath: outPath, Tracks: inputs}, mkvgo.Options{Matroska: writeOptions(), MP4: mp4Options()})
+	for i := range inputs {
+		inputs[i].FrameRate = rate // a source that states its frame rate keeps its own
+	}
+	err := mkvgo.Mux(cliCtx, matroska.MuxOptions{OutputPath: outPath, Tracks: inputs}, mf.options())
 	ClearProgress()
 	if err != nil {
-		FatalErr(err)
+		FatalErr(FlagWords(err))
 	}
 	fmt.Printf("muxed %d tracks → %s\n", len(inputs), outPath)
 }
@@ -199,4 +212,18 @@ func CmdAddTrack(args []string) {
 		FatalErr(err)
 	}
 	fmt.Printf("added track %s:%d → %s\n", input.SourcePath, input.TrackID, outPath)
+}
+
+// muxFlags are the flags of a command that muxes: what an MP4 output does with a track it cannot carry.
+type muxFlags struct{ skip, flatten bool }
+
+func (m *muxFlags) bind(fl *cliFlags) {
+	fl.Bool(&m.skip, "--skip-unsupported", "-skip-unsupported")
+	fl.Bool(&m.flatten, "--flatten-subs", "-flatten-subs")
+}
+
+func (m *muxFlags) options() mkvgo.Options {
+	mo := mp4Options()
+	mo.SkipUnsupported, mo.FlattenStyledSubs = m.skip, m.flatten
+	return mkvgo.Options{Matroska: writeOptions(), MP4: mo}
 }

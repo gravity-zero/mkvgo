@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"math/bits"
+	"path/filepath"
+	"strings"
 
 	"github.com/gravity-zero/mkvgo/mkv"
 )
@@ -32,8 +34,9 @@ var ErrTruncated = errors.New("the file is cut short inside a frame")
 // longest ADTS frame and two bytes. IVF and WAV are told from their first 12 bytes.
 const SniffLen = 1<<13 + 2
 
-// Open reads r as the format Sniff named.
-func Open(format string, r io.ReadSeeker) (Stream, error) {
+// Open reads r as the format SniffNamed gave. frameRate times a raw video stream that states no frame rate of its
+// own (0: none given); the other formats carry their times.
+func Open(format string, r io.ReadSeeker, frameRate float64) (Stream, error) {
 	switch format {
 	case "adts":
 		return OpenADTS(r)
@@ -47,8 +50,51 @@ func Open(format string, r io.ReadSeeker) (Stream, error) {
 		return OpenCAF(r)
 	case "ogg":
 		return OpenOgg(r)
+	case "sup":
+		return OpenSUP(r)
+	case "obu":
+		return OpenOBU(r, frameRate)
+	case "m4v":
+		return OpenM4V(r, frameRate)
+	case "h264":
+		return OpenH264(r, frameRate)
+	case "hevc":
+		return OpenHEVC(r, frameRate)
 	}
 	return nil, fmt.Errorf("no reader for the format %q", format)
+}
+
+// VobSub is the format SniffNamed gives a .idx: its frames are in the .sub beside it, read by OpenVobSub.
+const VobSub = "vobsub"
+
+// SniffNamed names the format of the file called name that opens on head: Sniff's, else "sup", "obu", "m4v", "h264",
+// "hevc" or VobSub, or "" for none. A .sup and a .m4v open on too little to be told by content alone: they are taken
+// on their extension, confirmed by the head; the others are told by content, whatever the name.
+func SniffNamed(head []byte, name string) string {
+	if format := Sniff(head); format != "" {
+		return format
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".sup":
+		if sniffSUP(head) {
+			return "sup"
+		}
+	case ".m4v":
+		if sniffM4V(head) {
+			return "m4v"
+		}
+	}
+	switch {
+	case sniffVobSubIndex(head):
+		return VobSub
+	case sniffH264(head):
+		return "h264"
+	case sniffHEVC(head):
+		return "hevc"
+	case sniffOBU(head):
+		return "obu"
+	}
+	return ""
 }
 
 // Sniff names the elementary format head opens on: "adts", "ivf", "wav", "flac", "caf", "ogg", or "" for none. An ADTS header must

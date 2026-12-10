@@ -454,7 +454,8 @@ func (c *avcCodec) order(sl avcSlice, sps *avcSPS) int64 {
 }
 
 // OpenH264 reads an H.264 Annex-B stream (.h264) as Demux writes it: an avcC from its leading SPS/PPS, access units in
-// stream order timed by display rank at the VUI's fixed rate, else frameRate (0: none), else the VUI clock.
+// stream order timed by display rank at the VUI's fixed rate, else frameRate (0: none), else the VUI clock
+// though not marked fixed: a variable-rate stream comes back on that constant grid.
 func OpenH264(r io.Reader, frameRate float64) (Stream, error) {
 	s := &h26xStream{nals: h26xNALs{src: newSource(r)}}
 	if frameRate != 0 && !h26xRateOK(frameRate) {
@@ -487,7 +488,7 @@ func OpenH264(r io.Reader, frameRate float64) (Stream, error) {
 		s.setTicks(sps.scale, 2*uint64(sps.units))
 	case h26xRateOK(frameRate):
 		s.setRate(0, 0, frameRate)
-	case sps.timing:
+	case sps.timing: // not marked fixed, as most encoders leave it: the stream's own clock, which frameRate overrides
 		s.setTicks(sps.scale, 2*uint64(sps.units))
 	default:
 		return nil, ErrNoFrameRate

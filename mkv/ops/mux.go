@@ -227,8 +227,8 @@ func formatStatsDuration(ms int64) string {
 
 // openMuxSource opens path as a source of a mux: a Matroska/WebM file, an MP4/MOV (openMP4Source), an elementary
 // stream or a text subtitle file.
-func openMuxSource(ctx context.Context, path string, fs *mkv.FS) (*assemble.Opened, error) {
-	return assemble.Open(ctx, path, fs, openMP4Source)
+func openMuxSource(ctx context.Context, path string, fs *mkv.FS, frameRate float64) (*assemble.Opened, error) {
+	return assemble.Open(ctx, path, fs, openMP4Source, frameRate)
 }
 
 // openMP4Source reads the movie header of the MP4/MOV at path, its head in hand (nil, nil for no MP4/MOV), for the
@@ -298,7 +298,11 @@ func openMuxSources(ctx context.Context, inputs []mkv.TrackInput, fs *mkv.FS) (m
 		if opened[inp.SourcePath] != nil {
 			continue
 		}
-		src, err := openMuxSource(ctx, inp.SourcePath, fs)
+		rate, err := assemble.FrameRateFor(inputs, inp.SourcePath)
+		if err != nil {
+			return nil, err
+		}
+		src, err := openMuxSource(ctx, inp.SourcePath, fs, rate)
 		if err != nil {
 			return nil, fmt.Errorf("open %s: %w", shown.Path(inp.SourcePath), err)
 		}

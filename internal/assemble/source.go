@@ -2,8 +2,10 @@
 package assemble
 
 import (
+	"fmt"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/shown"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -107,3 +109,19 @@ func (b *blocks) Next() (mkv.Block, error) {
 }
 
 func (b *blocks) Close() error { return nil }
+
+// FrameRateFor is the frame rate the inputs give the source at path: the one a TrackInput naming it sets, refused
+// when two of them set different ones.
+func FrameRateFor(inputs []mkv.TrackInput, path string) (float64, error) {
+	var rate float64
+	for _, in := range inputs {
+		if in.SourcePath != path || in.FrameRate == 0 {
+			continue
+		}
+		if rate != 0 && rate != in.FrameRate {
+			return 0, fmt.Errorf("two tracks give %s different frame rates (%v and %v): give it one", shown.Path(path), rate, in.FrameRate)
+		}
+		rate = in.FrameRate
+	}
+	return rate, nil
+}

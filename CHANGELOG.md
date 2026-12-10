@@ -27,9 +27,15 @@ there are any; an older version moves to its series' file in
 - `matroska.Mux` and `AddTrack` take a text subtitle file (SRT, ASS/SSA,
   WebVTT) as a `TrackInput` source, told by its content; the track is the
   one `MergeSubtitle`/`MergeASS` add.
-- `matroska.Mux` and `AddTrack` read back the audio and VP8/VP9 files
-  `Demux` writes: ADTS (`.aac`), FLAC, Ogg Opus and Vorbis, WAV, ALAC in CAF,
-  IVF. A file cut short is refused.
+- `Mux` and `AddTrack` read back the files `Demux` writes: ADTS (`.aac`),
+  FLAC, Ogg Opus and Vorbis, WAV, ALAC in CAF, IVF, raw H.264 and HEVC
+  (Annex-B), AV1 (`.obu`), MPEG-4 Part 2 (`.m4v`), PGS (`.sup`); and a VobSub
+  `.idx` with its `.sub`. A file cut short is refused.
+- `TrackInput.FrameRate` times a raw video file that states no frame rate,
+  refused without it; `mkvgo mux --frame-rate`, `frame_rate` in `edit`'s
+  `add_tracks`.
+- `mkvgo mux` and `mkvgo edit` take `--skip-unsupported` and `--flatten-subs`
+  for an MP4 output.
 - `matroska.Mux` and `AddTrack` take the tracks of an MP4/MOV as `TrackInput`
   sources, numbered as `mp4.OpenMeta` lists them, as for `mp4.Mux`.
 - `mkvgo.Mux` and `mkvgo.MuxOptionsFrom` (root package, with

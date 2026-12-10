@@ -24,7 +24,7 @@ const (
 )
 
 // ErrNoFrameRate refuses a raw video stream that states no frame rate when none is given: its frames cannot be timed.
-var ErrNoFrameRate = errors.New("the stream states no frame rate: give the frame rate it plays at")
+var ErrNoFrameRate = errors.New("the stream states no frame rate: give the frame rate it plays at, in TrackInput.FrameRate")
 
 // minFrameRate and maxFrameRate bound a frame rate, given or stated, to one whose frame times a millisecond count holds.
 const (

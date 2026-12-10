@@ -534,7 +534,7 @@ mkvgo edit <file.mkv> -o <out.mkv> -
 
 The JSON is a patch of optional keys. Four edit the metadata - `title`, `tracks` (each `id` with any of `language`, `language_bcp47`, `name`, `is_default`, `is_forced`), `chapters` and `tags` - and only the fields you include change. An unknown key, text after the object or a track ID the file does not have is an error.
 
-Four more keys change what the file holds, and are written in one pass as a mux of the file (`mkvgo.MuxOptionsFrom` then `mkvgo.Mux` in the library): `remove` (track IDs to leave out), `order` (track IDs to put first, in that order; the others follow as the file has them), `add_tracks` (each a `file` and, when it holds several tracks, a `track`, with optional `language`, `name`, `is_default`, `is_forced`; appended after the file's own tracks) and `attachments` (`add`: files to attach, their MIME type sniffed; `remove`: attachment IDs). The track IDs are the source's, as `tracks` lists them, in `tracks`, `remove` and `order` alike. An added track comes from any source `mux` takes; the output's name picks the container, as for `mux`.
+Four more keys change what the file holds, and are written in one pass as a mux of the file (`mkvgo.MuxOptionsFrom` then `mkvgo.Mux` in the library): `remove` (track IDs to leave out), `order` (track IDs to put first, in that order; the others follow as the file has them), `add_tracks` (each a `file` and, when it holds several tracks, a `track`, with optional `language`, `name`, `is_default`, `is_forced`; appended after the file's own tracks) and `attachments` (`add`: files to attach, their MIME type sniffed; `remove`: attachment IDs). The track IDs are the source's, as `tracks` lists them, in `tracks`, `remove` and `order` alike. `--skip-unsupported` and `--flatten-subs` act as for `mux`, and an added raw video file that states no frame rate takes a `frame_rate`. An added track comes from any source `mux` takes; the output's name picks the container, as for `mux`.
 
 ```bash
 mkvgo edit video.mkv -o out.mkv '{"title":"New Title"}'
@@ -701,12 +701,15 @@ mkvgo add-track video.mkv -o out.mkv commentary.mkv:1 -lang eng -name "Commentar
 Combine tracks from one or more sources into a single file. The output's name picks the container: `.mp4`, `.m4v`, `.m4a`, `.m4b` and `.mov` write an MP4, `.webm` a WebM, any other name a Matroska.
 
 ```
-mkvgo mux -o <out.mkv|.webm|.mp4> <file[:trackID]> [<file[:trackID]> ...]
+mkvgo mux [--frame-rate <fps>] [--skip-unsupported] [--flatten-subs] -o <out.mkv|.webm|.mp4> <file[:trackID]> [<file[:trackID]> ...]
 ```
 
 | Flag | Description |
 |---|---|
 | `-o` | Output file path (required) |
+| `--frame-rate` | Frames per second of a raw video source that states no frame rate (refused without it); a source that states one keeps its own |
+| `--skip-unsupported` | MP4 output: drop a track an MP4 cannot carry, and say so, instead of refusing |
+| `--flatten-subs` | MP4 output: carry an ASS/SSA subtitle as plain text, its styling lost |
 
 A source is told by its content. To any output: a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT), or an elementary file `demux` writes. To an MP4 output the tracks of an MP4/MOV keep their samples as they are, the others are written as `to-mp4` writes them, an ASS/SSA file and a track `to-mp4` cannot carry are refused, and tags an MP4 cannot store are left out (`--strict` refuses them). The track IDs are those `mkvgo tracks` lists; a bare `file` takes its only track. Each track keeps the default flag its source gives it.
 
