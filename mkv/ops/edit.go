@@ -141,6 +141,12 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 		durationMs = srcAdd.DurationMs
 		meta = metaForNewDuration(c)
 	}
+	// An added elementary stream states no length: it is not read through for one, and the duration is stated
+	// again after its last block when it outlasts the source.
+	late := !srcAdd.EndKnown()
+	if late && c.Info.Duration == 0 {
+		durationMs = heldDuration(durationMs, true)
+	}
 	// A file with one more track is not the file it came from (derivedSegmentUID).
 	meta.Info.SegmentUID = derivedSegmentUID(&c.Info, srcPath, "add-track")
 
@@ -164,6 +170,11 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	}
 	if _, err := streamMergeToWriter(ctx, mw, c.Info.TimecodeScale, fs, sources, mkv.ProgressFrom(opts)); err != nil {
 		return err
+	}
+	if late && srcAdd.DurationMs > c.DurationMs {
+		if err := mw.RestateDuration(srcAdd.DurationMs); err != nil {
+			return err
+		}
 	}
 	return mw.Finalize()
 }

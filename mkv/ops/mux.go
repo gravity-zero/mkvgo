@@ -97,12 +97,20 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 	if err := start(); err != nil {
 		return err
 	}
-	if err := mw.WriteMetadata(c, c.Tracks, durationMs); err != nil {
+	// A source that states no length (an elementary stream) is not read through for it: the duration is stated
+	// again once its last block is written, over one written to hold its place.
+	late := lateEnds(opts.Tracks, opened) && c.Info.Duration == 0
+	if err := mw.WriteMetadata(c, c.Tracks, heldDuration(durationMs, late)); err != nil {
 		return err
 	}
 	stats, err := streamMergeToWriter(ctx, mw, timecodeScale, fs, sources, mkv.ProgressFrom(extra))
 	if err != nil {
 		return err
+	}
+	if late {
+		if err := mw.RestateDuration(longestEnd(opts.Tracks, opened)); err != nil {
+			return err
+		}
 	}
 	// One Tags element after the clusters: the caller's tags plus the
 	// convention per-track statistics accumulated during the stream. The
@@ -471,4 +479,32 @@ func applyEdit(c *mkv.Container, edit func(*mkv.Container)) error {
 		return fmt.Errorf("an edit keeps the tracks of the file (track %d is added, and no block of the file belongs to it): add a track with add-track or mux (AddTrack, Mux)", c.Tracks[added].ID)
 	}
 	return nil
+}
+
+// lateEnds is whether a source of inputs learns its end only as its blocks are read.
+func lateEnds(inputs []mkv.TrackInput, opened map[string]*assemble.Opened) bool {
+	for _, in := range inputs {
+		if !opened[in.SourcePath].EndKnown() {
+			return true
+		}
+	}
+	return false
+}
+
+// heldDuration is the duration to write ahead of the blocks: durationMs, or when a source's end is still to come
+// and nothing is known yet, one millisecond that keeps the element's place for RestateDuration.
+func heldDuration(durationMs int64, late bool) int64 {
+	if late && durationMs == 0 {
+		return 1
+	}
+	return durationMs
+}
+
+// longestEnd is where the longest source of inputs ends, once all are read.
+func longestEnd(inputs []mkv.TrackInput, opened map[string]*assemble.Opened) int64 {
+	var end int64
+	for _, in := range inputs {
+		end = max(end, opened[in.SourcePath].DurationMs)
+	}
+	return end
 }

@@ -29,6 +29,26 @@ type Opened struct {
 	SkippedHead int64
 	// Dropped are the tracks of an MP4 source its remux to Matroska leaves out, named when the caller asks for one.
 	Dropped []Dropped
+	// measure, set while DurationMs is not known (an elementary stream states no length), reads the source through for it.
+	measure func(context.Context) (int64, error)
+}
+
+// EndKnown is whether DurationMs is the source's: false for an elementary stream until MeasureEnd, or until the
+// blocks Open hands out are read to their end.
+func (s *Opened) EndKnown() bool { return s.measure == nil }
+
+// MeasureEnd reads a source whose end is not known through once for DurationMs, for an output that states its
+// length before its blocks; the mux then opens it again for the frames.
+func (s *Opened) MeasureEnd(ctx context.Context) error {
+	if s.measure == nil {
+		return nil
+	}
+	end, err := s.measure(ctx)
+	if err != nil {
+		return err
+	}
+	s.DurationMs, s.measure = end, nil
+	return nil
 }
 
 // Dropped is a track of a source a mux cannot take, by the source's own track ID.
@@ -152,11 +172,9 @@ func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format s
 	}
 	e.Close()
 	open := func() (Source, error) { return openElementary(ctx, path, fs, format, frameRate) }
-	src, err := timedSource(ctx, []mkv.Track{track}, open)
-	if err == nil {
-		src.SkippedHead = skipped
-	}
-	return src, err
+	src := lateSource(path, []mkv.Track{track}, open)
+	src.SkippedHead = skipped
+	return src, nil
 }
 
 // TellSkips reports, in the inputs' order, the head each raw video source passed over to reach its first keyframe.
@@ -172,36 +190,70 @@ func TellSkips(inputs []mkv.TrackInput, opened map[string]*Opened, onSkip func(m
 	}
 }
 
-// timedSource reads a source through once for where its last frame ends, which the output declares before its blocks
-// are written; the mux opens it again for the frames.
-func timedSource(ctx context.Context, tracks []mkv.Track, open func() (Source, error)) (*Opened, error) {
-	src, err := open()
-	if err != nil {
-		return nil, err
-	}
-	defer src.Close()
+// lateSource is a source that states no length: its end is measured on demand (MeasureEnd), or learnt as the blocks
+// Open hands out are read to their end.
+func lateSource(path string, tracks []mkv.Track, open func() (Source, error)) *Opened {
 	frameMs := map[uint64]int64{}
 	for _, t := range tracks {
 		frameMs[t.ID] = (t.DefaultDurationNs + 500000) / 1000000
 	}
-	var end int64
-	for {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+	s := &Opened{Tracks: tracks}
+	s.measure = func(ctx context.Context) (int64, error) {
+		src, err := open()
+		if err != nil {
+			return 0, err
 		}
-		blk, err := src.Next()
-		if err == io.EOF {
-			break
+		defer src.Close()
+		e := &ending{Source: src, frameMs: frameMs}
+		for {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			if _, err := e.Next(); err == io.EOF {
+				return e.end, nil
+			} else if err != nil {
+				return 0, err
+			}
 		}
-		if errors.Is(err, elementary.ErrTruncated) {
-			return nil, fmt.Errorf("%w: %w: use it once the file is complete", mkv.ErrSourceTruncated, err)
-		}
+	}
+	s.Open = func() (Source, error) {
+		src, err := open()
 		if err != nil {
 			return nil, err
 		}
-		end = max(end, blk.Timecode+max(blk.Duration, frameMs[blk.TrackNumber]))
+		return &ending{Source: src, frameMs: frameMs, of: s, path: path}, nil
 	}
-	return &Opened{Tracks: tracks, DurationMs: end, Open: open}, nil
+	return s
+}
+
+// ending follows a source to where its last frame ends, and gives that to the source it was opened from once read
+// through; with a path, it names the file in what the read fails on.
+type ending struct {
+	Source
+	frameMs map[uint64]int64
+	end     int64
+	of      *Opened
+	path    string
+}
+
+func (e *ending) Next() (mkv.Block, error) {
+	blk, err := e.Source.Next()
+	switch {
+	case err == nil:
+		e.end = max(e.end, blk.Timecode+max(blk.Duration, e.frameMs[blk.TrackNumber]))
+		return blk, nil
+	case err == io.EOF:
+		if e.of != nil && e.of.measure != nil {
+			e.of.DurationMs, e.of.measure = e.end, nil
+		}
+		return blk, err
+	case errors.Is(err, elementary.ErrTruncated):
+		err = fmt.Errorf("%w: %w: use it once the file is complete", mkv.ErrSourceTruncated, err)
+	}
+	if e.path != "" {
+		err = fmt.Errorf("read %s: %w", shown.Path(e.path), err)
+	}
+	return blk, err
 }
 
 // vobSubFile is one stream of a .idx/.sub pair read as a source, its blocks numbered by the stream's track ID.
@@ -277,7 +329,7 @@ func openVobSubSource(ctx context.Context, path string, fs *mkv.FS) (*Opened, er
 		}
 		return mergedSource{m}, nil
 	}
-	return timedSource(ctx, tracks, open)
+	return lateSource(path, tracks, open), nil
 }
 
 // mergedSource is a merge as a Source.
