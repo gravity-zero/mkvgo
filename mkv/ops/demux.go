@@ -174,6 +174,9 @@ func (d *demuxer) open(c *mkv.Container) error {
 	d.formats = make(map[uint64]*demuxFormat, len(d.wanted))
 	for id, t := range d.wanted {
 		d.formats[id] = demuxFormatOf(t, d.opts.Raw)
+		if f := textSubtitleFormat(t, c.DurationMs); f != nil && !d.opts.Raw {
+			d.formats[id] = f
+		}
 	}
 	var err error
 	d.writers, d.outputs, err = openOutputFiles(d.wanted, d.formats, d.opts.OutputDir, d.opts.SourcePath, d.opts.NoOverwrite, d.fs, d.sync)

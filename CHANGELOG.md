@@ -76,6 +76,8 @@ there are any; an older version moves to its series' file in
 
 ### Fixed
 
+- `Demux` writes a text subtitle track as an SRT, ASS/SSA or WebVTT file with
+  its cues' times; it wrote the texts one after the other, their times lost.
 - `Merge` stated the per-track statistics (`BPS`, `DURATION`...) twice when its
   first input already carried them; they are measured once, on the output.
 - `Mux` and `Merge` gave two tracks the same `TrackUID` when their sources
