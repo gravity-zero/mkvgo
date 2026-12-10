@@ -2287,7 +2287,7 @@ A source of `matroska.Mux` and `AddTrack` is told by its content: a Matroska/Web
 
 `MuxOptionsFrom` fills the options that mux the file again as it is: each track with its language, name and default flag, the title, the chapters, the attachments (not loaded, copied from the source at write time) and the tags, less the statistics and content hash a mux measures for itself. `OutputPath` is left empty. A tag that targets a track you drop stays in `opts.Tags`: remove it there. The source is a Matroska/WebM, as every `Mux` source.
 
-The root package gives the same pair whatever the container: `mkvgo.MuxOptionsFrom(ctx, "in.mp4")` reads a Matroska/WebM or an MP4/MOV, told by its content (`mp4.MuxOptionsFrom` for the latter), and `mkvgo.Mux(ctx, opts, mkvgo.Options{Matroska: ..., MP4: ...})` picks the engine from the output's name: `.mp4`, `.m4v`, `.m4a`, `.m4b` and `.mov` go to `mp4.Mux`, any other name to `matroska.Mux` (a `.webm` is written as WebM). A track answers to the same `TrackID` in both engines, and both take the same sources: a Matroska source goes to an MP4 output too.
+The root package gives the same pair whatever the container: `mkvgo.MuxOptionsFrom(ctx, "in.mp4")` reads a Matroska/WebM or an MP4/MOV, told by its content (`mp4.MuxOptionsFrom` for the latter), and `mkvgo.Mux(ctx, opts, mkvgo.Options{Matroska: ..., MP4: ...})` picks the engine from the output's name: `.mp4`, `.m4v`, `.m4a`, `.m4b` and `.mov` go to `mp4.Mux`, any other name to `matroska.Mux` (a `.webm` is written as WebM). `mkvgo.WritesMP4(path)` is that rule. A track answers to the same `TrackID` in both engines, and both take the same sources: a Matroska source goes to an MP4 output too.
 
 **Demux** -- extract tracks, each as the file its codec's tools read:
 

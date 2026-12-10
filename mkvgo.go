@@ -180,8 +180,8 @@ func optionsOf(opts []Options) Options {
 	return opts[0]
 }
 
-// writesMP4 reports whether an output path names an MP4/MOV file; any other name is written as Matroska/WebM.
-func writesMP4(path string) bool {
+// WritesMP4 reports whether Mux writes an output of this name as an MP4/MOV; any other name is a Matroska/WebM.
+func WritesMP4(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".mp4", ".m4v", ".m4a", ".m4b", ".mov":
 		return true
@@ -198,7 +198,7 @@ func Mux(ctx context.Context, opts matroska.MuxOptions, extra ...Options) error 
 		return err
 	}
 	o := optionsOf(extra)
-	if !writesMP4(opts.OutputPath) {
+	if !WritesMP4(opts.OutputPath) {
 		return matroska.Mux(ctx, opts, o.Matroska)
 	}
 	return mp4.Mux(ctx, opts, o.MP4)

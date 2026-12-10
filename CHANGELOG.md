@@ -41,6 +41,7 @@ there are any; an older version moves to its series' file in
 - `mkvgo.Mux` and `mkvgo.MuxOptionsFrom` (root package, with
   `mkvgo.Options`) pick the engine from the output's name and the source's
   content; `mp4.MuxOptionsFrom` is the MP4 counterpart of the Matroska one.
+- `mkvgo.WritesMP4` tells whether `mkvgo.Mux` writes a name as an MP4.
 - `mkvgo mux` mixes sources (Matroska, MP4, subtitle and elementary files)
   into a Matroska or WebM output and takes a bare `file` for its only track.
 - `mkvgo edit`'s JSON patch gains `remove`, `order`, `add_tracks` and
@@ -77,6 +78,8 @@ there are any; an older version moves to its series' file in
   the two came out declared with no frame.
 - `Mux` of a source cut short fails with `ErrSourceTruncated`, the file named
   and what to do; a Matroska source gave a bare "unexpected EOF".
+- `mkvgo edit` wrote a language to an MP4 as its bibliographic code (`fre`)
+  where `edit-track` writes the terminology one (`fra`); both write `fra`.
 - A subtitle file saved as UTF-16 is refused by its encoding, with what to
   do; `MergeSubtitle` called it empty.
 

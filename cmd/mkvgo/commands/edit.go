@@ -67,7 +67,8 @@ type TrackPatch struct {
 	IsForced      *bool   `json:"is_forced"`
 }
 
-func applyPatch(c *matroska.Container, patch EditPatch) {
+// applyPatch sets on c what the patch gives; toMP4 says the file written is an MP4, which spells a language its way.
+func applyPatch(c *matroska.Container, patch EditPatch, toMP4 bool) {
 	if patch.Title != nil {
 		c.Info.Title = *patch.Title
 	}
@@ -76,7 +77,7 @@ func applyPatch(c *matroska.Container, patch EditPatch) {
 		for i := range c.Tracks {
 			if c.Tracks[i].ID == tp.ID {
 				found = true
-				tp.apply(&c.Tracks[i])
+				tp.apply(&c.Tracks[i], toMP4)
 			}
 		}
 		if !found {
@@ -91,9 +92,11 @@ func applyPatch(c *matroska.Container, patch EditPatch) {
 	}
 }
 
-// apply sets on t what the patch gives.
-func (tp TrackPatch) apply(t *matroska.Track) {
-	if tp.Language != nil {
+// apply sets on t what the patch gives; a language going into an MP4 takes the code an MP4 holds (edit-track's).
+func (tp TrackPatch) apply(t *matroska.Track, toMP4 bool) {
+	if tp.Language != nil && toMP4 {
+		t.Language, t.LanguageBCP47 = mp4.LanguageFields(*tp.Language)
+	} else if tp.Language != nil {
 		t.Language, t.LanguageBCP47 = lang.Set(t.Language, t.LanguageBCP47, *tp.Language)
 	}
 	if tp.LanguageBCP47 != nil {
@@ -113,6 +116,7 @@ func (tp TrackPatch) apply(t *matroska.Track) {
 // muxPatch writes source to outPath with the patch applied in one write: the tracks chosen, ordered and added, the
 // attachments changed, then the metadata edited. It is a mux of the file, where a patch of the metadata is an edit.
 func muxPatch(source, outPath string, patch EditPatch, mf muxFlags) error {
+	toMP4 := mkvgo.WritesMP4(outPath)
 	opts, err := mkvgo.MuxOptionsFrom(cliCtx, source)
 	if err != nil {
 		return err
@@ -167,7 +171,7 @@ func muxPatch(source, outPath string, patch EditPatch, mf muxFlags) error {
 		opts.Edit = func(c *matroska.Container) {
 			for at, tp := range patched {
 				if at < len(c.Tracks) {
-					tp.apply(&c.Tracks[at])
+					tp.apply(&c.Tracks[at], toMP4)
 				}
 			}
 		}
@@ -311,7 +315,7 @@ The track IDs are the file's own ("tracks"); a patch that removes, orders or add
 		err = muxPatch(source, outPath, patch, mf)
 	} else {
 		err = editMetadata(source, outPath, func(c *matroska.Container) {
-			applyPatch(c, patch)
+			applyPatch(c, patch, isMP4Content(source))
 		})
 	}
 	ClearProgress()
@@ -434,7 +438,7 @@ MP4: appends a new moov and retires the old one (crash-ordered).`)
 
 	patch := decodePatch(raw)
 
-	edit := func(c *matroska.Container) { applyPatch(c, patch) }
+	edit := func(c *matroska.Container) { applyPatch(c, patch, isMP4Content(source)) }
 	var err error
 	if isMP4Content(source) {
 		err = mp4.EditInPlace(cliCtx, source, edit)
