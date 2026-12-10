@@ -41,6 +41,7 @@ func openMuxSources(ctx context.Context, o *Options, tracks []mkv.TrackInput) (m
 		if err != nil {
 			return nil, nil, errf("mux: %s: %w", shown.Path(path), err)
 		}
+		src.RefuseGaps = len(tracks) > 1
 		// The movie header states its length before the samples: an elementary stream is read through for it.
 		if err := src.MeasureEnd(ctx); err != nil {
 			return nil, nil, errf("mux: %s: %w", shown.Path(path), err)

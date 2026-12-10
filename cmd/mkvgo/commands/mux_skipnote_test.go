@@ -14,7 +14,7 @@ func TestSkipNoteTellsAHeadFromASpanPastIt(t *testing.T) {
 		t.Errorf("head: %q", head)
 	}
 	mid := skipNote(matroska.DamagedRange{StartOffset: 1000, EndOffset: 1300})
-	if strings.Contains(mid, "first") || !strings.Contains(mid, "before byte 1000") || !strings.Contains(mid, "300 bytes") || !strings.Contains(mid, "byte 1300") {
+	if strings.Contains(mid, "first") || !strings.Contains(mid, "before byte 1000") || !strings.Contains(mid, "300 bytes") || !strings.Contains(mid, "byte 1300") || !strings.Contains(mid, "advanced by the duration that is missing") {
 		t.Errorf("past the head: %q", mid)
 	}
 }

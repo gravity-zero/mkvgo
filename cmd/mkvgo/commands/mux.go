@@ -235,7 +235,7 @@ func tellSkippedHead(r matroska.DamagedRange) {
 // skipNote words a span of a raw video source left out: its head, or pictures past it that could not be timed.
 func skipNote(r matroska.DamagedRange) string {
 	if r.StartOffset > 0 {
-		return fmt.Sprintf("note: a raw video source lacks pictures before byte %d: its %d bytes from there to the next keyframe, at byte %d, are left out", r.StartOffset, r.EndOffset-r.StartOffset, r.EndOffset)
+		return fmt.Sprintf("note: a raw video source lacks pictures before byte %d: its %d bytes from there to the next keyframe, at byte %d, are left out, and the pictures after them are advanced by the duration that is missing", r.StartOffset, r.EndOffset-r.StartOffset, r.EndOffset)
 	}
 	return fmt.Sprintf("note: a raw video source does not open on a keyframe: its first %d bytes, ahead of the first keyframe, are left out", r.EndOffset-r.StartOffset)
 }

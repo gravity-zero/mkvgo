@@ -108,6 +108,7 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	if err != nil {
 		return err
 	}
+	srcAdd.RefuseGaps = true // it goes beside the tracks of the file
 	defer func() {
 		if err == nil {
 			assemble.TellSkips([]mkv.TrackInput{input}, map[string]*assemble.Opened{input.SourcePath: srcAdd}, mkv.OnSkipFrom(opts))

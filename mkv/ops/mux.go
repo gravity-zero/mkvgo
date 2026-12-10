@@ -33,6 +33,9 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 	if err != nil {
 		return err
 	}
+	for _, src := range opened {
+		src.RefuseGaps = len(opts.Tracks) > 1
+	}
 	defer func() {
 		if err == nil { // only once the output is written
 			assemble.TellSkips(opts.Tracks, opened, mkv.OnSkipFrom(extra))

@@ -81,9 +81,11 @@ there are any; an older version moves to its series' file in
 - An MP4 track that states no language is written to Matroska as `und`, by
   `RemuxFromMP4` and `Mux`; with no Language element a player read the
   track as English. The output of `from-mp4` gains 7 bytes per such track.
-- A raw H.264 or HEVC file that lost a keyframe is muxed without the
-  pictures up to its next one, the span reported through `OnSkip`; the mux
-  was refused midway.
+- A raw H.264 or HEVC file that lost a keyframe, muxed alone, comes out
+  without the pictures up to its next one, the span reported through
+  `OnSkip`; the pictures after it are advanced by the missing duration.
+  Muxed with another track it is refused with `ErrSourceTruncated`, the
+  file and the byte named. The mux was refused midway in both cases.
 - The SRT reader keeps a carriage return written inside a cue of a file
   whose lines end in LF, so a cue stored with CRLF line breaks comes back
   from `Demux` then `Mux` byte for byte; a CRLF file reads as before.

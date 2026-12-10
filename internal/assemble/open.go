@@ -29,6 +29,10 @@ type Opened struct {
 	SkippedHead int64
 	// Skipped are the spans a raw video source left out past its head, known once its blocks are read to their end.
 	Skipped []mkv.DamagedRange
+	// RefuseGaps makes reading the source fail where a raw video leaves out a span past its head: the pictures
+	// after it are timed as if nothing were missing, so they would play early beside another track. Set by a mux
+	// that writes other tracks with this one.
+	RefuseGaps bool
 	// Dropped are the tracks of an MP4 source its remux to Matroska leaves out, named when the caller asks for one.
 	Dropped []Dropped
 	// Cadence, by track ID, is the clock of a raw video stream, whose frames have no time but their rank at a rate.
@@ -232,7 +236,7 @@ func lateSource(path string, tracks []mkv.Track, open func() (Source, error)) *O
 			return 0, err
 		}
 		defer src.Close()
-		e := &ending{Source: src, frameMs: frameMs}
+		e := &ending{Source: src, frameMs: frameMs, owner: s, path: path}
 		for {
 			if ctx.Err() != nil {
 				return 0, ctx.Err()
@@ -249,7 +253,7 @@ func lateSource(path string, tracks []mkv.Track, open func() (Source, error)) *O
 		if err != nil {
 			return nil, err
 		}
-		return &ending{Source: src, frameMs: frameMs, of: s, path: path}, nil
+		return &ending{Source: src, frameMs: frameMs, of: s, owner: s, path: path}, nil
 	}
 	return s
 }
@@ -261,11 +265,28 @@ type ending struct {
 	frameMs map[uint64]int64
 	end     int64
 	of      *Opened
+	owner   *Opened // the source this reads, for what it refuses
 	path    string
+}
+
+// skipped are the spans the raw video under e left out so far.
+func (e *ending) skipped() []elementary.Span {
+	if f, ok := e.Source.(*elementaryFile); ok {
+		if d, ok := f.Stream.(elementary.DamageSkipper); ok {
+			return d.Skipped()
+		}
+	}
+	return nil
 }
 
 func (e *ending) Next() (mkv.Block, error) {
 	blk, err := e.Source.Next()
+	if (err == nil || err == io.EOF) && e.owner != nil && e.owner.RefuseGaps {
+		if sp := e.skipped(); len(sp) > 0 {
+			return mkv.Block{}, fmt.Errorf("read %s: %w: pictures are missing from byte %d, a keyframe among them, and the ones after them would play early beside the other tracks: mux this file alone to keep what it holds, or use the complete file",
+				shown.Path(e.path), mkv.ErrSourceTruncated, sp[0].Start)
+		}
+	}
 	switch {
 	case err == nil:
 		e.end = max(e.end, blk.Timecode+max(blk.Duration, e.frameMs[blk.TrackNumber]))
@@ -274,12 +295,10 @@ func (e *ending) Next() (mkv.Block, error) {
 		if e.of != nil && e.of.measure != nil {
 			e.of.DurationMs, e.of.measure = e.end, nil
 		}
-		if f, ok := e.Source.(*elementaryFile); ok && e.of != nil {
-			if d, ok := f.Stream.(elementary.DamageSkipper); ok {
-				e.of.Skipped = e.of.Skipped[:0]
-				for _, sp := range d.Skipped() {
-					e.of.Skipped = append(e.of.Skipped, mkv.DamagedRange{StartOffset: sp.Start, EndOffset: sp.End})
-				}
+		if e.of != nil {
+			e.of.Skipped = e.of.Skipped[:0]
+			for _, sp := range e.skipped() {
+				e.of.Skipped = append(e.of.Skipped, mkv.DamagedRange{StartOffset: sp.Start, EndOffset: sp.End})
 			}
 		}
 		return blk, err
