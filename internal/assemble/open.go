@@ -70,6 +70,9 @@ type Dropped struct {
 // supplies it, so that this package needs no MP4 reader of its own.
 type MP4Opener func(ctx context.Context, path string, fs *mkv.FS, head []byte) (*Opened, error)
 
+// ErrUnknownFormat is a source that is none of the formats a mux reads.
+var ErrUnknownFormat = errors.New("the file is in no format a mux reads: it takes a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT, PGS .sup, VobSub .idx with its .sub) or an elementary stream (ADTS AAC, AC-3, E-AC-3, FLAC, Ogg Opus or Vorbis, WAV, CAF, IVF, H.264, HEVC, AV1 .obu, MPEG-4 .m4v)")
+
 // Open opens path as a Matroska/WebM file or, failing that, by its content as an MP4/MOV (through openMP4, which
 // may be nil), an elementary stream or a text subtitle file (SRT, ASS/SSA, WebVTT); a file that is none keeps the
 // Matroska reader's word on it. frameRate times a raw video stream that states none (0: none given). opts add to the
@@ -100,6 +103,9 @@ func Open(ctx context.Context, path string, fs *mkv.FS, openMP4 MP4Opener, frame
 		return nil, serr
 	}
 	if sub == nil {
+		if !bytes.HasPrefix(head, []byte{0x1A, 0x45, 0xDF, 0xA3}) { // no Matroska file either: the reader's word on its header says nothing
+			return nil, ErrUnknownFormat
+		}
 		return nil, err
 	}
 	return &Opened{Tracks: []mkv.Track{sub.Track}, DurationMs: sub.EndMs(), Subtitle: sub}, nil

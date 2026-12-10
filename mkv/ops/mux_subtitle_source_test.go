@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 	"github.com/gravity-zero/mkvgo/mkv/subtitle"
@@ -161,9 +162,9 @@ func TestMuxTrackZeroIsTheOnlyTrack(t *testing.T) {
 	}
 }
 
-// TestMuxKeepsTheReadersWordOnAnUnknownSource: a source of no kind a mux reads is refused with the Matroska
-// reader's word; an MP4, which it now reads, is taken.
-func TestMuxKeepsTheReadersWordOnAnUnknownSource(t *testing.T) {
+// TestMuxRefusesAnUnknownSourceByName: a source of no kind a mux reads is refused as such, with the formats it
+// reads; an MP4, which it reads, is taken.
+func TestMuxRefusesAnUnknownSourceByName(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	out := filepath.Join(dir, "out.mkv")
@@ -172,8 +173,8 @@ func TestMuxKeepsTheReadersWordOnAnUnknownSource(t *testing.T) {
 	}
 	junk := filepath.Join(dir, "junk.bin")
 	mustNil(t, os.WriteFile(junk, append([]byte{'P', 'K', 3, 4}, make([]byte, 64)...), 0o644))
-	if err := mux(junk); err == nil || !strings.Contains(err.Error(), "EBML header") {
-		t.Fatalf("a binary file of no known kind: got %v, want the Matroska reader's refusal", err)
+	if err := mux(junk); !errors.Is(err, assemble.ErrUnknownFormat) || !strings.Contains(err.Error(), "junk.bin") {
+		t.Fatalf("a binary file of no known kind: got %v, want it named as of no format a mux reads", err)
 	}
 	if err := mux("../../internal/testdata/bframes_aac.mp4"); err != nil {
 		t.Fatalf("an MP4 source: %v", err)
