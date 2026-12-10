@@ -76,6 +76,8 @@ func Open(format string, r io.ReadSeeker, frameRate float64) (Stream, error) {
 		return OpenCAF(r)
 	case "ogg":
 		return OpenOgg(r)
+	case "ac3", "eac3":
+		return OpenAC3(r)
 	case "sup":
 		return OpenSUP(r)
 	case "obu":
@@ -94,7 +96,7 @@ func Open(format string, r io.ReadSeeker, frameRate float64) (Stream, error) {
 const VobSub = "vobsub"
 
 // SniffNamed names the format of the file called name that opens on head: Sniff's, else "sup", "obu", "m4v", "h264",
-// "hevc" or VobSub, or "" for none. A .sup and a .m4v open on too little to be told by content alone: they are taken
+// "hevc", "ac3", "eac3" or VobSub, or "" for none. A .sup and a .m4v open on too little to be told by content alone: they are taken
 // on their extension, confirmed by the head; the others are told by content, whatever the name.
 func SniffNamed(head []byte, name string) string {
 	if format := Sniff(head); format != "" {
@@ -119,6 +121,9 @@ func SniffNamed(head []byte, name string) string {
 		return "hevc"
 	case sniffOBU(head):
 		return "obu"
+	}
+	if format := sniffAC3(head); format != "" {
+		return format
 	}
 	// A raw H.264 or HEVC file cut inside a group of pictures opens on no parameter set: its name tells it.
 	if bytes.Contains(head, h26xStartCode) {
