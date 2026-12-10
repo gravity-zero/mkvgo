@@ -540,18 +540,63 @@ func TestH264Caps(t *testing.T) {
 	}
 }
 
-// TestH264ReorderDeeperThanDeclared: a picture displayed before one already timed is refused, not mistimed.
+// TestH264ReorderDeeperThanDeclared: a picture displayed before one already timed is left out with what follows it,
+// not mistimed, and the span is told.
 func TestH264ReorderDeeperThanDeclared(t *testing.T) {
 	o := h26xAVCDefaults()
 	o.reorder = 0
 	g, _ := h26xAVCGOP(1)
-	s, err := OpenH264(bytes.NewReader(h26xAnnexB(append([][]byte{h26xAVCSPS(o), h26xAVCPPS()}, g...)...)), 0)
+	raw := h26xAnnexB(append([][]byte{h26xAVCSPS(o), h26xAVCPPS()}, g...)...)
+	s, err := OpenH264(bytes.NewReader(raw), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	frames, err := h26xReadAll(t, s)
-	if err == nil || !strings.Contains(err.Error(), "reorders deeper than the 0 pictures it declares") || len(frames) != 2 {
-		t.Errorf("%v after %d frames", err, len(frames))
+	spans := s.(DamageSkipper).Skipped()
+	if err != nil || len(frames) != 2 || len(spans) != 1 || spans[0].End != int64(len(raw)) || spans[0].Start <= 0 {
+		t.Errorf("%v after %d frames, spans %+v; want 2 frames and the rest told as left out", err, len(frames), spans)
+	}
+}
+
+// TestH264ResumesAtTheKeyframeAfterMissingPictures: a stream that lost a keyframe - its pictures display before ones
+// already timed - is read on from the next keyframe, the span between told, where it was refused midway.
+func TestH264ResumesAtTheKeyframeAfterMissingPictures(t *testing.T) {
+	sps, pps := h26xAVCSPS(h26xAVCDefaults()), h26xAVCPPS()
+	a, _ := h26xAVCGOP(1)
+	b, _ := h26xAVCGOP(20)
+	c, _ := h26xAVCGOP(40)
+	head := h26xAnnexB(append(append([][]byte{sps, pps}, a...), b[1:]...)...) // the second group without its keyframe
+	raw := append(append([]byte(nil), head...), h26xAnnexB(append([][]byte{sps, pps}, c...)...)...)
+	s, err := OpenH264(bytes.NewReader(raw), 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := h26xReadAll(t, s)
+	if err != nil {
+		t.Fatalf("%v after %d frames, want the stream read on from its next keyframe", err, len(got))
+	}
+	whole, err := OpenH264(bytes.NewReader(h26xAnnexB(append([][]byte{sps, pps}, c...)...)), 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := h26xReadAll(t, whole)
+	if err != nil || len(got) < len(a)+len(last) || len(got) >= len(a)+len(b)-1+len(last) {
+		t.Fatalf("%v, %d frames; want the first group, less than all of the damaged one, and the last group", err, len(got))
+	}
+	base := got[len(got)-len(last)].tc
+	seen := map[int64]bool{}
+	for i, f := range got {
+		if seen[f.tc] {
+			t.Fatalf("two frames at %d ms", f.tc)
+		}
+		seen[f.tc] = true
+		if j := i - (len(got) - len(last)); j >= 0 && (f.tc-base != last[j].tc || f.key != last[j].key || !bytes.Equal(f.data, last[j].data)) {
+			t.Fatalf("frame %d of the last group differs from the group read alone", j)
+		}
+	}
+	spans := s.(DamageSkipper).Skipped()
+	if len(spans) != 1 || spans[0].Start <= 0 || spans[0].End != int64(len(head))+4 { // past the start code
+		t.Fatalf("spans %+v, want one that ends at byte %d, the next keyframe's access unit", spans, len(head)+4)
 	}
 }
 

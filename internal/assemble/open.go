@@ -27,6 +27,8 @@ type Opened struct {
 	Open func() (Source, error)
 	// SkippedHead is how many bytes a raw video source passed over to reach its first keyframe, 0 for none.
 	SkippedHead int64
+	// Skipped are the spans a raw video source left out past its head, known once its blocks are read to their end.
+	Skipped []mkv.DamagedRange
 	// Dropped are the tracks of an MP4 source its remux to Matroska leaves out, named when the caller asks for one.
 	Dropped []Dropped
 	// Cadence, by track ID, is the clock of a raw video stream, whose frames have no time but their rank at a rate.
@@ -197,16 +199,22 @@ func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format s
 	return src, nil
 }
 
-// TellSkips reports, in the inputs' order, the head each raw video source passed over to reach its first keyframe.
+// TellSkips reports, in the inputs' order, what each raw video source left out: the head it passed over to reach its
+// first keyframe, then the spans it could not time.
 func TellSkips(inputs []mkv.TrackInput, opened map[string]*Opened, onSkip func(mkv.DamagedRange)) {
 	told := map[string]bool{}
 	for _, in := range inputs {
 		src := opened[in.SourcePath]
-		if onSkip == nil || src == nil || src.SkippedHead == 0 || told[in.SourcePath] {
+		if onSkip == nil || src == nil || told[in.SourcePath] {
 			continue
 		}
 		told[in.SourcePath] = true
-		onSkip(mkv.DamagedRange{StartOffset: 0, EndOffset: src.SkippedHead})
+		if src.SkippedHead > 0 {
+			onSkip(mkv.DamagedRange{StartOffset: 0, EndOffset: src.SkippedHead})
+		}
+		for _, r := range src.Skipped {
+			onSkip(r)
+		}
 	}
 }
 
@@ -265,6 +273,14 @@ func (e *ending) Next() (mkv.Block, error) {
 	case err == io.EOF:
 		if e.of != nil && e.of.measure != nil {
 			e.of.DurationMs, e.of.measure = e.end, nil
+		}
+		if f, ok := e.Source.(*elementaryFile); ok && e.of != nil {
+			if d, ok := f.Stream.(elementary.DamageSkipper); ok {
+				e.of.Skipped = e.of.Skipped[:0]
+				for _, sp := range d.Skipped() {
+					e.of.Skipped = append(e.of.Skipped, mkv.DamagedRange{StartOffset: sp.Start, EndOffset: sp.End})
+				}
+			}
 		}
 		return blk, err
 	case errors.Is(err, elementary.ErrTruncated):

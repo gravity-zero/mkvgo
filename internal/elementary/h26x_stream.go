@@ -53,6 +53,9 @@ type h26xStream struct {
 	lastPOC     int64
 	ranked      bool // a picture of the current period was ranked
 	skippedHead int64
+	skipping    bool // pictures are left out up to the next one that opens a display period
+	skipFrom    int64
+	skips       []Span
 	err         error
 }
 
@@ -68,6 +71,20 @@ type h26xLead struct {
 type HeadSkipper interface{ SkippedHead() int64 }
 
 func (s *h26xStream) SkippedHead() int64 { return s.skippedHead }
+
+// Span is a run of a stream's bytes, End excluded.
+type Span struct{ Start, End int64 }
+
+// DamageSkipper is a Stream that reads on past pictures it cannot time - what a stream that lost a keyframe holds up
+// to its next one: Skipped are the spans left out so far, complete once the stream is read to its end.
+type DamageSkipper interface{ Skipped() []Span }
+
+func (s *h26xStream) Skipped() []Span {
+	if !s.skipping {
+		return s.skips
+	}
+	return append(s.skips[:len(s.skips):len(s.skips)], Span{s.skipFrom, s.nals.src.off})
+}
 
 // h26xLeadAtKey is the lead of the stream's first keyframe and the offset it starts at when the stream does not open
 // on it (else 0). Passed over: a picture a decoder cannot start from that comes ahead of any parameter set (a stream
@@ -367,10 +384,19 @@ func (s *h26xStream) readAU() error {
 
 // queueAU puts a complete access unit among the pictures awaiting their display rank.
 func (s *h26xStream) queueAU(au *h26xAU) error {
-	if au.newPeriod {
+	switch {
+	case au.newPeriod:
+		if s.skipping {
+			s.skips, s.skipping = append(s.skips, Span{s.skipFrom, au.off}), false
+		}
 		s.flushWindow()
-	} else if s.ranked && au.poc <= s.lastPOC {
-		return fmt.Errorf("%s stream: the picture at byte %d displays before one already timed: the stream reorders deeper than the %d pictures it declares; the frames before it are complete", s.codec.name(), au.off, s.depth)
+	case s.skipping:
+		return nil
+	case s.ranked && au.poc <= s.lastPOC:
+		// It displays before a picture already timed: pictures are missing ahead of it, a keyframe among them,
+		// or the stream reorders deeper than it declares. Nothing up to the next display period can be timed.
+		s.skipping, s.skipFrom = true, au.off
+		return nil
 	}
 	if len(s.queue) >= h26xMaxPending || s.pendBytes+len(au.data) > h26xMaxPendingBytes {
 		return fmt.Errorf("%s stream: more than %d pictures or %d bytes wait for their display order at byte %d; the stream is not one this reader can time", s.codec.name(), h26xMaxPending, h26xMaxPendingBytes, au.off)

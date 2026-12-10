@@ -78,6 +78,9 @@ there are any; an older version moves to its series' file in
 
 - `Demux` writes a text subtitle track as an SRT, ASS/SSA or WebVTT file with
   its cues' times; it wrote the texts one after the other, their times lost.
+- A raw H.264 or HEVC file that lost a keyframe is muxed without the
+  pictures up to its next one, the span reported through `OnSkip`; the mux
+  was refused midway.
 - The SRT reader keeps a carriage return written inside a cue of a file
   whose lines end in LF, so a cue stored with CRLF line breaks comes back
   from `Demux` then `Mux` byte for byte; a CRLF file reads as before.
