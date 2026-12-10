@@ -36,7 +36,7 @@ func CmdSetChapters(args []string) {
 	guardDistinct(outPath, source, chapPath)
 	if isMP4Content(source) {
 		guardMP4Output(outPath)
-		err = mp4.SetChapters(cliCtx, source, outPath, chapters, mp4Options())
+		err = mp4.SetChapters(cliCtx, source, outPath, chapters, mp4Options(source))
 	} else {
 		err = matroska.SetChapters(cliCtx, source, outPath, chapters,
 			writeOptions())

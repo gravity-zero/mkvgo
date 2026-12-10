@@ -46,7 +46,7 @@ func CmdToMP4(args []string) {
 		if skip || flatten || wvtt || mp3delay || hashes {
 			Fatal("the source is already an MP4: to-mp4 rewrites it sample for sample (fast start, free space dropped), so --skip-unsupported, --flatten-subs, --webvtt-native, --mp3-container-delay and --hash do not apply")
 		}
-		err := mp4.Rewrite(cliCtx, src, dst, mp4Options())
+		err := mp4.Rewrite(cliCtx, src, dst, mp4Options(src))
 		ClearProgress()
 		if err != nil {
 			FatalErr(err)
@@ -65,7 +65,7 @@ func CmdToMP4(args []string) {
 		MP3ContainerDelay: mp3delay,
 		ContentHashes:     hashes,
 		DolbyVision:       dv,
-		OnDrop:            dropLine,
+		OnDrop:            dropLineOf(src),
 		OnTruncated: func(t mp4.Truncation) {
 			ClearProgress()
 			fmt.Fprintln(os.Stderr, cutShortWarning(src, t, "the output holds what arrived"))
@@ -105,7 +105,7 @@ func CmdFromMP4(args []string) {
 		Strict:            Strict,
 		MP3ContainerDelay: mp3delay,
 		DolbyVision:       dv,
-		OnDrop:            dropLine,
+		OnDrop:            dropLineOf(src),
 		OnTruncated: func(t mp4.Truncation) {
 			ClearProgress()
 			fmt.Fprintln(os.Stderr, cutShortWarning(src, t, "the output holds what arrived"))

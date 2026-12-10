@@ -413,7 +413,7 @@ func elSuffix(el matroska.DolbyVisionEL) string {
 }
 
 // ownTrackID names the track ID the file itself gives t when it is not the ID the commands take (an MP4 that numbers
-// its tracks otherwise): the one a "dropped track N" line and a remux refusal use.
+// its tracks otherwise): the one a remux refusal uses, and a "dropped track N (file track M)" line gives beside N.
 func ownTrackID(t matroska.Track) string {
 	if t.FileTrackID == 0 || t.FileTrackID == t.ID {
 		return ""

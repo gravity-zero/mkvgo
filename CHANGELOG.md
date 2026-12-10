@@ -63,6 +63,8 @@ there are any; an older version moves to its series' file in
   content; `mp4.MuxOptionsFrom` is the MP4 counterpart of the Matroska one.
 - `mkvgo tracks` and `info` show the file's own track ID beside a track
   whose ID differs from it (`[file track N]`).
+- A `dropped track` line of an MP4 names the track by the ID `tracks`
+  lists, with `(file track M)` when the file's own track ID differs.
 - `mkvgo.WritesMP4` tells whether `mkvgo.Mux` writes a name as an MP4.
 - `mkvgo mux` mixes sources (Matroska, MP4, subtitle and elementary files)
   into a Matroska or WebM output and takes a bare `file` for its only track.

@@ -37,7 +37,7 @@ func CmdDolbyVision(args []string) {
 	guardDistinct(dst, src)
 	var err error
 	if isMP4Content(src) {
-		err = mp4.RemuxFromMP4(cliCtx, src, dst, mp4.Options{FS: sourceFS(src), Progress: NewProgressBar(), Strict: Strict, OnDrop: dropLine, DolbyVision: conv})
+		err = mp4.RemuxFromMP4(cliCtx, src, dst, mp4.Options{FS: sourceFS(src), Progress: NewProgressBar(), Strict: Strict, OnDrop: dropLineOf(src), DolbyVision: conv})
 	} else {
 		err = matroska.ConvertDolbyVision(cliCtx, src, dst, conv, writeOptions())
 	}

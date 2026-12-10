@@ -252,10 +252,57 @@ var flagPhrases = strings.NewReplacer(
 
 func (f flagWords) Error() string { return flagPhrases.Replace(f.error.Error()) }
 
-// dropLine prints a track an operation leaves out, on stderr, the reason naming the command line's flags.
-func dropLine(d mp4.DroppedTrack) {
-	ClearProgress()
-	fmt.Fprintf(os.Stderr, "dropped track %d (%s): %s\n", d.ID, d.Codec, flagPhrases.Replace(d.Reason))
+// dropLineOf prints each track an operation on srcs leaves out, on stderr, the reason naming the command line's flags.
+func dropLineOf(srcs ...string) func(mp4.DroppedTrack) {
+	var listed map[uint64]uint64
+	looked := false
+	return func(d mp4.DroppedTrack) {
+		if !looked {
+			listed, looked = listedTrackIDs(srcs), true
+		}
+		ClearProgress()
+		fmt.Fprintln(os.Stderr, dropText(d, listed))
+	}
+}
+
+// dropText names a track left out: by the ID `tracks` lists it under, the file's own track_ID beside it when the
+// two differ, and by the ID the operation gives alone when the list does not hold it.
+func dropText(d mp4.DroppedTrack, listed map[uint64]uint64) string {
+	name := fmt.Sprintf("%d", d.ID)
+	if id, ok := listed[d.ID]; ok && id != d.ID {
+		name = fmt.Sprintf("%d (file track %d)", id, d.ID)
+	}
+	return fmt.Sprintf("dropped track %s (%s): %s", name, d.Codec, flagPhrases.Replace(d.Reason))
+}
+
+// listedTrackIDs maps the track_ID of each track of the MP4 sources to the ID `tracks` lists it under. It is empty
+// when a source is not an MP4, whose dropped tracks are named by the listed ID already, and leaves out a track_ID
+// two sources list differently.
+func listedTrackIDs(srcs []string) map[uint64]uint64 {
+	listed, clash, seen := map[uint64]uint64{}, map[uint64]bool{}, map[string]bool{}
+	for _, src := range srcs {
+		if seen[src] {
+			continue
+		}
+		seen[src] = true
+		if !isMP4Content(src) {
+			return nil
+		}
+		meta, _, err := mp4.OpenMeta(cliCtx, src, mp4.Options{FS: sourceFS(src)})
+		if err != nil {
+			return nil
+		}
+		for _, t := range meta.Tracks {
+			if id, ok := listed[t.FileTrackID]; ok && id != t.ID {
+				clash[t.FileTrackID] = true
+			}
+			listed[t.FileTrackID] = t.ID
+		}
+	}
+	for id := range clash {
+		delete(listed, id)
+	}
+	return listed
 }
 
 // carriageOf is what to-mp4 and to-hls/serve would do with each track of a Matroska source (nil for an MP4, which

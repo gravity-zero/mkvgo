@@ -55,7 +55,7 @@ func CmdSplit(args []string) {
 	var err error
 	if isMP4Content(source) {
 		guardMP4Output(pattern)
-		outputs, err = mp4.Split(cliCtx, so, mp4Options())
+		outputs, err = mp4.Split(cliCtx, so, mp4Options(source))
 	} else {
 		outputs, err = matroska.Split(cliCtx, so, writeOptions())
 	}
@@ -86,7 +86,7 @@ func CmdJoin(args []string) {
 
 	var err error
 	if allMP4(outPath, sources...) {
-		err = mp4.Join(cliCtx, sources, outPath, mp4Options())
+		err = mp4.Join(cliCtx, sources, outPath, mp4Options(sources...))
 	} else {
 		err = matroska.Join(cliCtx, sources, outPath, writeOptions())
 	}

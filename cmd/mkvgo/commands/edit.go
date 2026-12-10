@@ -177,7 +177,7 @@ func muxPatch(source, outPath string, patch EditPatch, mf muxFlags) error {
 		}
 	}
 	guardDistinct(outPath, inputs...)
-	return mkvgo.Mux(cliCtx, opts, mf.options())
+	return mkvgo.Mux(cliCtx, opts, mf.options(inputPaths(opts.Tracks)...))
 }
 
 // patchedTracks is the file's tracks less the removed ones, the ordered ones first.
@@ -229,8 +229,8 @@ func decodePatch(raw []byte) EditPatch {
 }
 
 // mp4Options is the CLI's mp4.Options: a progress bar, every track left out reported on stderr, --strict.
-func mp4Options() mp4.Options {
-	return mp4.Options{Progress: NewProgressBar(), OnDrop: dropLine, Strict: Strict}
+func mp4Options(srcs ...string) mp4.Options {
+	return mp4.Options{Progress: NewProgressBar(), OnDrop: dropLineOf(srcs...), Strict: Strict}
 }
 
 // guardOutput refuses an output that exists (unless -f) or that is one of the inputs, which -f never allows.
@@ -251,7 +251,7 @@ func editMetadata(source, outPath string, edit func(*matroska.Container)) error 
 	guardDistinct(outPath, source)
 	if isMP4Content(source) {
 		guardMP4Output(outPath)
-		return mp4.EditMetadata(cliCtx, source, outPath, edit, mp4Options())
+		return mp4.EditMetadata(cliCtx, source, outPath, edit, mp4Options(source))
 	}
 	return matroska.EditMetadata(cliCtx, source, outPath, edit, writeOptions())
 }
