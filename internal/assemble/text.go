@@ -45,8 +45,9 @@ func (s *Subtitle) Numbered(id uint64) []mkv.Block {
 
 // cue is a block of a text subtitle: on screen from startMs to endMs, depending on no other.
 func cue(startMs, endMs int64, data []byte) mkv.Block {
-	// The end rides as the BlockDuration: without it a reader falls back to a guessed duration.
-	return mkv.Block{TrackNumber: 1, Timecode: startMs, Duration: max(endMs-startMs, 0), Keyframe: true, Data: data}
+	// The end rides as the BlockDuration: without it a reader falls back to a guessed duration. BlockTimecode is
+	// the cue's own time, as a reader reports for an unlaced block: an MP4 writer keys its clock on it.
+	return mkv.Block{TrackNumber: 1, Timecode: startMs, BlockTimecode: startMs, Duration: max(endMs-startMs, 0), Keyframe: true, Data: data}
 }
 
 // inTimeOrder sorts cues a file lists in any order: one out of order would land in a cluster it is timed before.
@@ -143,7 +144,11 @@ func FromWebVTT(text []byte) (*Subtitle, error) {
 	}
 	track := vtt.Track()
 	track.ID, track.Language = 1, cmp.Or(track.Language, "und")
-	return &Subtitle{Track: track, Blocks: vtt.Blocks(1)}, nil
+	blocks := vtt.Blocks(1)
+	for i := range blocks {
+		blocks[i].BlockTimecode = blocks[i].Timecode // as cue sets it
+	}
+	return &Subtitle{Track: track, Blocks: blocks}, nil
 }
 
 // ParseText is the track of a subtitle file's content, its format told by the content: WebVTT by its signature, an ASS/SSA script by its

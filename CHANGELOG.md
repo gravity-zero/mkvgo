@@ -18,6 +18,9 @@ there are any; an older version moves to its series' file in
   every track default.
 - `matroska.Mux` to a `.webm` path writes a WebM and refuses codecs WebM
   does not carry, and attachments; it wrote a Matroska.
+- `mp4.Mux` leaves out the tags an MP4 cannot store (track-targeted, no MP4
+  counterpart), as `RemuxToMP4` does; it refused them. `Options.Strict`
+  still refuses.
 
 ### Added
 
@@ -36,6 +39,9 @@ there are any; an older version moves to its series' file in
   into a Matroska or WebM output and takes a bare `file` for its only track.
 - `mkvgo edit`'s JSON patch gains `remove`, `order`, `add_tracks` and
   `attachments`: several changes to the tracks and attachments in one write.
+- `mp4.Mux` (and `mkvgo.Mux`, `mkvgo mux` to an MP4) takes Matroska/WebM
+  sources and elementary streams, alone or beside MP4/MOV sources, whose
+  tracks stay byte for byte; a cover image when no source is an MP4.
 - `mp4.OpenBlocks` streams the blocks `RemuxFromMP4` would write, one at a
   time (`Container`, `Next`, `Close`).
 - `TrackInput.TrackID` 0 takes the only track of a source that holds one; a

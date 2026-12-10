@@ -1,22 +1,17 @@
 package ops
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/gravity-zero/mkvgo/internal/assemble"
-	"github.com/gravity-zero/mkvgo/internal/elementary"
 	"github.com/gravity-zero/mkvgo/internal/lang"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/internal/shown"
-	"github.com/gravity-zero/mkvgo/internal/sniff"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 	"github.com/gravity-zero/mkvgo/mkv/writer"
@@ -230,98 +225,20 @@ func formatStatsDuration(ms int64) string {
 		ms/3_600_000, ms/60_000%60, ms/1000%60, ms%1000*1_000_000)
 }
 
-// muxSource is one source file of a mux, opened once: the tracks it declares and how its blocks are read.
-type muxSource struct {
-	tracks     []mkv.Track
-	scale      int64 // 0 for a source with no timebase of its own (a subtitle file)
-	durationMs int64
-	subtitle   *assemble.Subtitle // a text subtitle file, held whole; nil for a Matroska file
-	// open, when set, opens the blocks of a source that is no Matroska file.
-	open func() (assemble.Source, error)
-	// dropped are the tracks of an MP4 source its remux to Matroska leaves out, named when the caller asks for one.
-	dropped []mp4.DroppedTrack
+// openMuxSource opens path as a source of a mux: a Matroska/WebM file, an MP4/MOV (openMP4Source), an elementary
+// stream or a text subtitle file.
+func openMuxSource(ctx context.Context, path string, fs *mkv.FS) (*assemble.Opened, error) {
+	return assemble.Open(ctx, path, fs, openMP4Source)
 }
 
-// openMuxSource opens path as a Matroska/WebM file or, failing that, by its content as an MP4/MOV, an elementary
-// stream or a text subtitle file (SRT, ASS/SSA, WebVTT); a file that is none keeps the Matroska reader's word on it.
-func openMuxSource(ctx context.Context, path string, fs *mkv.FS) (*muxSource, error) {
-	c, err := reader.OpenWithFS(ctx, path, fs, reader.WithoutAttachmentData())
-	if err == nil {
-		return &muxSource{tracks: c.Tracks, scale: c.Info.TimecodeScale, durationMs: c.DurationMs}, nil
+// openMP4Source reads the movie header of the MP4/MOV at path, its head in hand (nil, nil for no MP4/MOV), for the
+// tracks and the duration its remux to Matroska declares; the mux opens it again for the blocks. A track the remux
+// cannot carry is left out and remembered. The tracks answer to the IDs the file's metadata gives them
+// (mp4.OpenMeta, `mkvgo tracks`), which count such a track.
+func openMP4Source(ctx context.Context, path string, fs *mkv.FS, head []byte) (*assemble.Opened, error) {
+	if !mp4.OpensLikeISOBMFF(head) {
+		return nil, nil
 	}
-	head, fs, herr := sniff.Head(ctx, path, fs, elementary.SniffLen)
-	if herr != nil || len(head) == 0 {
-		return nil, err
-	}
-	if mp4.OpensLikeISOBMFF(head) {
-		return openMP4Source(ctx, path, fs)
-	}
-	if format := elementary.Sniff(head); format != "" {
-		return openElementarySource(ctx, path, fs, format)
-	}
-	sub, serr := readSubtitleSource(ctx, path, fs, head)
-	if serr != nil {
-		return nil, serr
-	}
-	if sub == nil {
-		return nil, err
-	}
-	return &muxSource{tracks: []mkv.Track{sub.Track}, durationMs: sub.EndMs(), subtitle: sub}, nil
-}
-
-// elementaryFile is an elementary stream file read as a source.
-type elementaryFile struct {
-	elementary.Stream
-	f mkv.ReadSeekCloser
-}
-
-func (e *elementaryFile) Close() error { return e.f.Close() }
-
-// openElementary opens the elementary stream file at path, of the format its head showed.
-func openElementary(ctx context.Context, path string, fs *mkv.FS, format string) (*elementaryFile, error) {
-	f, err := fs.DoOpenContext(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	st, err := elementary.Open(format, f)
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return &elementaryFile{Stream: st, f: f}, nil
-}
-
-// openElementarySource reads the elementary stream at path through once for its track and where its last frame
-// ends, which the output declares before its blocks are written; the mux reads it again for the frames.
-func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format string) (*muxSource, error) {
-	e, err := openElementary(ctx, path, fs, format)
-	if err != nil {
-		return nil, err
-	}
-	defer e.Close()
-	track := e.Track()
-	var end int64
-	for {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		blk, err := e.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		end = max(end, blk.Timecode+max(blk.Duration, (track.DefaultDurationNs+500000)/1000000))
-	}
-	open := func() (assemble.Source, error) { return openElementary(ctx, path, fs, format) }
-	return &muxSource{tracks: []mkv.Track{track}, durationMs: end, open: open}, nil
-}
-
-// openMP4Source reads the movie header of the MP4/MOV at path for the tracks and the duration its remux to Matroska
-// declares; the mux opens it again for the blocks. A track the remux cannot carry is left out and remembered. The
-// tracks answer to the IDs the file's metadata gives them (mp4.OpenMeta, `mkvgo tracks`), which count such a track.
-func openMP4Source(ctx context.Context, path string, fs *mkv.FS) (*muxSource, error) {
 	meta, _, err := mp4.OpenMetaWithFS(ctx, path, fs)
 	if err != nil {
 		return nil, err
@@ -330,27 +247,29 @@ func openMP4Source(ctx context.Context, path string, fs *mkv.FS) (*muxSource, er
 	for _, t := range meta.Tracks {
 		listed[t.FileTrackID] = t.ID
 	}
-	src := &muxSource{scale: mkv.DefaultTimecodeScale}
+	src := &assemble.Opened{Scale: mkv.DefaultTimecodeScale}
 	bs, err := mp4.OpenBlocks(ctx, path, mp4.Options{FS: fs, SkipUnsupported: true,
-		OnDrop: func(d mp4.DroppedTrack) { src.dropped = append(src.dropped, d) }})
+		OnDrop: func(d mp4.DroppedTrack) {
+			src.Dropped = append(src.Dropped, assemble.Dropped{ID: d.ID, Codec: d.Codec, Reason: d.Reason})
+		}})
 	if err != nil {
 		return nil, err
 	}
 	c := bs.Container()
-	src.tracks, src.durationMs = slices.Clone(c.Tracks), c.DurationMs
+	src.Tracks, src.DurationMs = slices.Clone(c.Tracks), c.DurationMs
 	if err := bs.Close(); err != nil {
 		return nil, err
 	}
-	numbers := make(map[uint64]uint64, len(src.tracks)) // a block's track number -> the listed ID
-	for i := range src.tracks {
-		t := &src.tracks[i]
+	numbers := make(map[uint64]uint64, len(src.Tracks)) // a block's track number -> the listed ID
+	for i := range src.Tracks {
+		t := &src.Tracks[i]
 		id, ok := listed[t.FileTrackID]
 		if !ok {
 			return nil, fmt.Errorf("%s: track %d of the file is not among the tracks its metadata lists", shown.Path(path), t.FileTrackID)
 		}
 		numbers[t.ID], t.ID = id, id
 	}
-	src.open = func() (assemble.Source, error) {
+	src.Open = func() (assemble.Source, error) {
 		bs, err := mp4.OpenBlocks(ctx, path, mp4.Options{FS: fs, SkipUnsupported: true})
 		if err != nil {
 			return nil, err
@@ -372,28 +291,9 @@ func (r *renumbered) Next() (mkv.Block, error) {
 	return b, err
 }
 
-// subtitleSniffBytes is how much of a file says whether it is text, before a mux reads it whole as a subtitle.
-const subtitleSniffBytes = 4096
-
-// readSubtitleSource reads path as a text subtitle file: nil when its head is not text or its content no subtitle.
-func readSubtitleSource(ctx context.Context, path string, fs *mkv.FS, head []byte) (*assemble.Subtitle, error) {
-	if bytes.IndexByte(head[:min(len(head), subtitleSniffBytes)], 0) >= 0 {
-		return nil, nil
-	}
-	text, err := assemble.ReadText(ctx, fs, path)
-	if err != nil {
-		return nil, err
-	}
-	sub, err := assemble.ParseText(text, path)
-	if errors.Is(err, assemble.ErrNotSubtitle) {
-		return nil, nil
-	}
-	return sub, err
-}
-
 // openMuxSources opens each source file the inputs name, once.
-func openMuxSources(ctx context.Context, inputs []mkv.TrackInput, fs *mkv.FS) (map[string]*muxSource, error) {
-	opened := make(map[string]*muxSource)
+func openMuxSources(ctx context.Context, inputs []mkv.TrackInput, fs *mkv.FS) (map[string]*assemble.Opened, error) {
+	opened := make(map[string]*assemble.Opened)
 	for _, inp := range inputs {
 		if opened[inp.SourcePath] != nil {
 			continue
@@ -407,53 +307,24 @@ func openMuxSources(ctx context.Context, inputs []mkv.TrackInput, fs *mkv.FS) (m
 	return opened, nil
 }
 
-// mergeSource is the source at path as an input of the merge, remap naming the output number of each track taken.
-func (s *muxSource) mergeSource(path string, remap map[uint64]uint64) mergeSource {
-	ms := mergeSource{path: path, scale: s.scale, remap: remap}
-	ms.open = s.open
-	if sub := s.subtitle; sub != nil {
+// mergeSourceOf is the source s at path as an input of the merge, remap naming the output number of each track taken.
+func mergeSourceOf(s *assemble.Opened, path string, remap map[uint64]uint64) mergeSource {
+	ms := mergeSource{path: path, scale: s.Scale, remap: remap}
+	ms.open = s.Open
+	if sub := s.Subtitle; sub != nil {
 		ms.open = func() (assemble.Source, error) { return assemble.Blocks(sub.Blocks), nil }
 	}
 	return ms
 }
 
-// track is the source's track id; 0 is the only track of a source that holds one.
-func (s *muxSource) track(id uint64, path string) (*mkv.Track, error) {
-	if id == 0 && len(s.tracks) == 1 {
-		return &s.tracks[0], nil
-	}
-	for i := range s.tracks {
-		if s.tracks[i].ID == id && id != 0 {
-			return &s.tracks[i], nil
-		}
-	}
-	if id == 0 {
-		return nil, fmt.Errorf("%s holds %d tracks: name the one to take by its track ID", shown.Path(path), len(s.tracks))
-	}
-	if len(s.dropped) > 0 {
-		return nil, fmt.Errorf("track %d of %s is not one a mux can take (it takes %d, numbered as `mkvgo tracks` lists them); left out: %s",
-			id, shown.Path(path), len(s.tracks), droppedList(s.dropped))
-	}
-	return nil, fmt.Errorf("track %d not found in %s", id, shown.Path(path))
-}
-
-// droppedList names each track an MP4 source leaves out, by its own track ID, with its codec and why.
-func droppedList(dropped []mp4.DroppedTrack) string {
-	parts := make([]string, len(dropped))
-	for i, d := range dropped {
-		parts[i] = fmt.Sprintf("MP4 track %d (%s): %s", d.ID, d.Codec, d.Reason)
-	}
-	return strings.Join(parts, "; ")
-}
-
 // buildMuxTracks is the output's tracks, one per input in the inputs' order, and the output number of each.
-func buildMuxTracks(inputs []mkv.TrackInput, opened map[string]*muxSource) ([]mkv.Track, map[trackKey]uint64, error) {
+func buildMuxTracks(inputs []mkv.TrackInput, opened map[string]*assemble.Opened) ([]mkv.Track, map[trackKey]uint64, error) {
 	var tracks []mkv.Track
 	trackMap := make(map[trackKey]uint64)
 	nextID := uint64(1)
 
 	for _, inp := range inputs {
-		srcTrack, err := opened[inp.SourcePath].track(inp.TrackID, inp.SourcePath)
+		srcTrack, err := opened[inp.SourcePath].Track(inp.TrackID, inp.SourcePath)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -485,7 +356,7 @@ type trackKey struct {
 // mergeSource with a track remap) and returns them along with the output
 // TimecodeScale and duration -- read from source metadata, so no blocks are
 // loaded. streamMergeToWriter then merges them with bounded memory.
-func buildMuxSources(inputs []mkv.TrackInput, trackMap map[trackKey]uint64, opened map[string]*muxSource) ([]mergeSource, int64, int64) {
+func buildMuxSources(inputs []mkv.TrackInput, trackMap map[trackKey]uint64, opened map[string]*assemble.Opened) ([]mergeSource, int64, int64) {
 	order := make([]string, 0, len(inputs))
 	remaps := make(map[string]map[uint64]uint64)
 	for _, inp := range inputs {
@@ -495,7 +366,7 @@ func buildMuxSources(inputs []mkv.TrackInput, trackMap map[trackKey]uint64, open
 			remaps[inp.SourcePath] = rm
 			order = append(order, inp.SourcePath)
 		}
-		src, _ := opened[inp.SourcePath].track(inp.TrackID, inp.SourcePath)
+		src, _ := opened[inp.SourcePath].Track(inp.TrackID, inp.SourcePath)
 		rm[src.ID] = trackMap[trackKey{inp.SourcePath, src.ID}]
 	}
 
@@ -504,10 +375,10 @@ func buildMuxSources(inputs []mkv.TrackInput, trackMap map[trackKey]uint64, open
 	for _, path := range order {
 		src := opened[path]
 		if timecodeScale == 0 {
-			timecodeScale = src.scale
+			timecodeScale = src.Scale
 		}
-		durationMs = max(durationMs, src.durationMs)
-		sources = append(sources, src.mergeSource(path, remaps[path]))
+		durationMs = max(durationMs, src.DurationMs)
+		sources = append(sources, mergeSourceOf(src, path, remaps[path]))
 	}
 	if timecodeScale == 0 {
 		timecodeScale = 1000000

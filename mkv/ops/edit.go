@@ -107,7 +107,7 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	if err != nil {
 		return err
 	}
-	addedTrack, err := srcAdd.track(input.TrackID, input.SourcePath)
+	addedTrack, err := srcAdd.Track(input.TrackID, input.SourcePath)
 	if err != nil {
 		return err
 	}
@@ -131,8 +131,8 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	// keeping it preserves its sub-millisecond precision).
 	meta := *c
 	durationMs := c.DurationMs
-	if srcAdd.durationMs > durationMs {
-		durationMs = srcAdd.durationMs
+	if srcAdd.DurationMs > durationMs {
+		durationMs = srcAdd.DurationMs
 		meta = metaForNewDuration(c)
 	}
 	// A file with one more track is not the file it came from (derivedSegmentUID).
@@ -154,7 +154,7 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	}
 	sources := []mergeSource{
 		{path: srcPath, scale: c.Info.TimecodeScale, remap: remap},
-		srcAdd.mergeSource(input.SourcePath, map[uint64]uint64{addedTrack.ID: newID}),
+		mergeSourceOf(srcAdd, input.SourcePath, map[uint64]uint64{addedTrack.ID: newID}),
 	}
 	if _, err := streamMergeToWriter(ctx, mw, c.Info.TimecodeScale, fs, sources, mkv.ProgressFrom(opts)); err != nil {
 		return err

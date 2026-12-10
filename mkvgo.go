@@ -191,7 +191,8 @@ func writesMP4(path string) bool {
 
 // Mux writes opts.OutputPath from tracks of one or more sources, the engine picked by the output's name: mp4.Mux
 // for .mp4, .m4v, .m4a, .m4b and .mov, matroska.Mux for any other (a .webm is written as WebM). The library
-// counterpart of `mkvgo mux`. A TrackInput means the same to both engines; what a source can be differs: see each.
+// counterpart of `mkvgo mux`. Both engines take the same sources (Matroska/WebM, MP4/MOV, elementary streams, text
+// subtitle files) and a TrackInput means the same to both; what the output can carry differs: see each.
 func Mux(ctx context.Context, opts matroska.MuxOptions, extra ...Options) error {
 	if err := oneopt.Check(extra); err != nil {
 		return err
@@ -200,29 +201,7 @@ func Mux(ctx context.Context, opts matroska.MuxOptions, extra ...Options) error 
 	if !writesMP4(opts.OutputPath) {
 		return matroska.Mux(ctx, opts, o.Matroska)
 	}
-	seen := map[string]bool{}
-	for _, in := range opts.Tracks {
-		if seen[in.SourcePath] {
-			continue
-		}
-		seen[in.SourcePath] = true
-		if matroskaAt(in.SourcePath, o.MP4.FS) {
-			return fmt.Errorf("mkvgo: %s is a Matroska file, and an MP4 output takes tracks of MP4/MOV sources and subtitle files: convert it first with to-mp4 (mp4.RemuxToMP4), or name the output .mkv", shown.Path(in.SourcePath))
-		}
-	}
 	return mp4.Mux(ctx, opts, o.MP4)
-}
-
-// matroskaAt reports whether path opens on an EBML header; a source that cannot be read is left to the engine.
-func matroskaAt(path string, fs *mkv.FS) bool {
-	f, err := fs.DoOpen(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	head := make([]byte, 4)
-	_, err = io.ReadFull(f, head)
-	return err == nil && head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3
 }
 
 // MuxOptionsFrom fills the options that mux srcPath again as it is, whatever its container, for the caller to edit

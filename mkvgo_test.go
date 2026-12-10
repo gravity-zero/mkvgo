@@ -310,19 +310,32 @@ func TestMuxRoutesByTheOutputsName(t *testing.T) {
 	}
 }
 
-// TestMuxSaysWhatAnMP4OutputTakes: a Matroska source to an MP4 output is refused with the way out, nothing written.
-func TestMuxSaysWhatAnMP4OutputTakes(t *testing.T) {
+// TestMuxWritesAMatroskaSourceToAnMP4: the options of a Matroska file mux to an MP4 output, every track carried,
+// with nothing left beside the output.
+func TestMuxWritesAMatroskaSourceToAnMP4(t *testing.T) {
 	ctx := context.Background()
-	opts, err := MuxOptionsFrom(ctx, filepath.Join("internal", "testdata", "sample.mkv"))
+	src := filepath.Join("internal", "testdata", "sample.mkv")
+	opts, err := MuxOptionsFrom(ctx, src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts.OutputPath = filepath.Join(t.TempDir(), "out.mp4")
-	err = Mux(ctx, opts)
-	if err == nil || !strings.Contains(err.Error(), "to-mp4") {
-		t.Fatalf("got %v, want a refusal that points to to-mp4", err)
+	dir := t.TempDir()
+	opts.OutputPath = filepath.Join(dir, "out.mp4")
+	if err := Mux(ctx, opts); err != nil {
+		t.Fatal(err)
 	}
-	if _, statErr := os.Stat(opts.OutputPath); !os.IsNotExist(statErr) {
-		t.Fatal("a refused mux left an output")
+	c, _, err := mp4.OpenMeta(ctx, opts.OutputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Tracks) != len(opts.Tracks) {
+		t.Fatalf("the MP4 holds %d tracks, want the %d of %s", len(c.Tracks), len(opts.Tracks), src)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("%d files beside the output, want the output alone: %v", len(entries), entries)
 	}
 }

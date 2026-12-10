@@ -708,7 +708,7 @@ mkvgo mux -o <out.mkv|.webm|.mp4> <file[:trackID]> [<file[:trackID]> ...]
 |---|---|
 | `-o` | Output file path (required) |
 
-A source is told by its content. To a Matroska or WebM output: a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT), or an audio or VP8/VP9 file `demux` writes. To an MP4 output: MP4/MOV sources and subtitle files (SRT, WebVTT). The track IDs are those `mkvgo tracks` lists; a bare `file` takes its only track. Each track keeps the default flag its source gives it.
+A source is told by its content. To any output: a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT), or an elementary file `demux` writes. To an MP4 output the tracks of an MP4/MOV keep their samples as they are, the others are written as `to-mp4` writes them, an ASS/SSA file and a track `to-mp4` cannot carry are refused, and tags an MP4 cannot store are left out (`--strict` refuses them). The track IDs are those `mkvgo tracks` lists; a bare `file` takes its only track. Each track keeps the default flag its source gives it.
 
 ```bash
 mkvgo mux -o output.mkv video.mp4:1 audio_eng.mkv:1 audio_jpn.aac subs.ass

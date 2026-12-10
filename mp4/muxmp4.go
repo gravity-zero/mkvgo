@@ -40,7 +40,13 @@ type muxSource struct {
 	mdats   [][2]int64
 }
 
-// Mux builds an MP4 from tracks of MP4/MOV sources, samples copied untouched; opts set the metadata, as matroska.Mux.
+// Mux builds an MP4 from tracks of the sources matroska.Mux takes, opts setting the metadata as there: MP4/MOV
+// (their tracks numbered as OpenMeta lists them), Matroska/WebM, elementary streams and text subtitle files. The
+// tracks of MP4/MOV sources keep their samples, sample entries and edit lists untouched; the others are written the
+// way RemuxToMP4 writes them, a track it cannot carry refused by name or, under Options.SkipUnsupported, dropped
+// and reported through OnDrop (its ID the track's place in opts.Tracks). A mix of both goes through a temporary file
+// next to the output. Tags an MP4 cannot store are left out as RemuxToMP4 leaves them, refused under
+// Options.Strict. Attachments: one cover image (JPEG/PNG) when no source is an MP4/MOV, none otherwise.
 func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) error {
 	if err := oneopt.Check(extra); err != nil {
 		return err
@@ -48,17 +54,40 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) error {
 	if err := refuseLayers(extra, "Mux"); err != nil {
 		return err
 	}
-	if len(opts.Attachments) > 0 {
-		return errf("mux: an MP4 carries no attachments; mux to MKV to keep them")
-	}
 	if len(opts.Tracks) == 0 {
 		return errf("mux: no tracks given")
 	}
 	o := optionsFrom(extra)
+	tags, err := storableTags(opts.Tags, o.Strict)
+	if err != nil {
+		return err
+	}
+	opened, native, err := openMuxSources(ctx, &o, opts.Tracks)
+	if err != nil {
+		return err
+	}
+	blocks := false
+	for _, src := range opened {
+		blocks = blocks || src.Subtitle == nil
+	}
+	switch {
+	case !blocks:
+		return muxNative(ctx, opts, opened, tags, o)
+	case len(native) == 0:
+		return muxBlocks(ctx, opts, opened, tags, o)
+	}
+	return muxMixed(ctx, opts, opened, tags, o)
+}
+
+// muxNative muxes tracks of MP4/MOV sources and subtitle files, samples copied untouched.
+func muxNative(ctx context.Context, opts mkv.MuxOptions, opened map[string]*assemble.Opened, tags []mkv.Tag, o Options) error {
+	if len(opts.Attachments) > 0 {
+		return errf("mux: an MP4 carries no attachments; mux to MKV to keep them")
+	}
 	var inputs []muxInput
 	var media bool
 	for _, ti := range opts.Tracks {
-		in, err := trackInput(ctx, &o, ti, opts.OutputPath)
+		in, err := nativeInput(o, ti, opened[ti.SourcePath], opts.OutputPath)
 		if err != nil {
 			return errf("mux: %w", err)
 		}
@@ -68,9 +97,35 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) error {
 	if !media {
 		return errf("mux: an MP4 of subtitle files alone has no track to time it by; give a track of an MP4/MOV source too, or mux to MKV")
 	}
+	return muxInputs(ctx, opts, inputs, tags, o)
+}
+
+// nativeInput is ti as an input of the sample-copying mux: a track of an MP4/MOV source (src nil), or the subtitle
+// file src built into a timed-text track.
+func nativeInput(o Options, ti mkv.TrackInput, src *assemble.Opened, dstPath string) (muxInput, error) {
+	in := muxInput{path: ti.SourcePath, id: ti.TrackID, apply: trackInputOverride(ti)}
+	if src == nil {
+		return in, nil
+	}
+	if ti.TrackID > 1 {
+		return muxInput{}, fmt.Errorf("%s is a subtitle file, which holds one track: leave its track ID out", shown.Path(ti.SourcePath))
+	}
+	// The file reaches the mux as memory, out of sight of its own output check.
+	if err := distinctOutput(o.FS, dstPath, ti.SourcePath); err != nil {
+		return muxInput{}, err
+	}
+	trak, data, err := buildTextTrak(src.Subtitle, "", "", o)
+	if err != nil {
+		return muxInput{}, fmt.Errorf("%s: %w", shown.Path(ti.SourcePath), err)
+	}
+	return muxInput{trak: trak, mem: data, apply: in.apply}, nil
+}
+
+// muxInputs writes the inputs in order through muxMP4, the title, tags and chapters of opts set and its Edit run.
+func muxInputs(ctx context.Context, opts mkv.MuxOptions, inputs []muxInput, tags []mkv.Tag, o Options) error {
 	var regrouped bool
 	err := muxMP4(ctx, inputs, opts.OutputPath, func(c *mkv.Container) {
-		c.Info.Title, c.Tags, c.Chapters = opts.Title, opts.Tags, opts.Chapters
+		c.Info.Title, c.Tags, c.Chapters = opts.Title, tags, opts.Chapters
 		if opts.Edit != nil {
 			n := len(c.Tracks)
 			c.Tags, c.Chapters = slices.Clone(c.Tags), slices.Clone(c.Chapters)
@@ -82,7 +137,7 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) error {
 	switch {
 	case err == nil || opts.Edit == nil:
 	case regrouped:
-		return errf("mux: an edit keeps the output's %d tracks: choose, order and add tracks through Tracks (TrackInput), not in Edit", len(opts.Tracks))
+		return errf("mux: an edit keeps the output's %d tracks: choose, order and add tracks through Tracks (TrackInput), not in Edit", len(inputs))
 	case errors.As(err, &u):
 		return fmt.Errorf("%w; a mux to MKV (matroska.Mux) keeps it", err)
 	}

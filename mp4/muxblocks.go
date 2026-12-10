@@ -1,0 +1,420 @@
+package mp4
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/gravity-zero/mkvgo/internal/assemble"
+	"github.com/gravity-zero/mkvgo/internal/shown"
+	"github.com/gravity-zero/mkvgo/internal/sniff"
+	"github.com/gravity-zero/mkvgo/mkv"
+	"github.com/gravity-zero/mkvgo/mkv/reader"
+)
+
+// openMuxSources opens each source a mux names once. An MP4/MOV, or a file whose head cannot be read (the
+// sample-copying mux then says what is wrong with it), is listed in native; any other is opened as matroska.Mux
+// opens it. o.FS is replaced where the sniff kept a reader.
+func openMuxSources(ctx context.Context, o *Options, tracks []mkv.TrackInput) (map[string]*assemble.Opened, map[string]bool, error) {
+	opened, native := map[string]*assemble.Opened{}, map[string]bool{}
+	for _, ti := range tracks {
+		path := ti.SourcePath
+		if opened[path] != nil || native[path] {
+			continue
+		}
+		head, fs, err := sniff.Head(ctx, path, o.FS, textSniffBytes)
+		if err != nil || len(head) == 0 || OpensLikeISOBMFF(head) {
+			native[path] = true
+			continue
+		}
+		o.FS = fs
+		// The track description RemuxToMP4 reads: colour and channels completed from the first frames.
+		src, err := assemble.Open(ctx, path, o.FS, nil, reader.WithInBandColourFallback(), reader.WithInBandChannels())
+		if err != nil {
+			return nil, nil, errf("mux: %s: %w", shown.Path(path), err)
+		}
+		opened[path] = src
+	}
+	return opened, native, nil
+}
+
+// blockInput is one source of the block path and the output track of each of its tracks taken.
+type blockInput struct {
+	path  string
+	src   *assemble.Opened
+	remap map[uint64]uint64
+}
+
+// blockMux is the part of a mux the MP4 writer of RemuxToMP4 writes from blocks: tracks numbered by their place in
+// MuxOptions.Tracks (1-based), planned, and the sources their blocks are merged from.
+type blockMux struct {
+	c      *mkv.Container
+	tracks []*outTrack
+	brands []string
+	inputs []blockInput
+}
+
+// sourceTrack is the track ti names in its opened source.
+func sourceTrack(ti mkv.TrackInput, src *assemble.Opened) (*mkv.Track, error) {
+	if src.Subtitle != nil && ti.TrackID > 1 {
+		return nil, fmt.Errorf("%s is a subtitle file, which holds one track: leave its track ID out", shown.Path(ti.SourcePath))
+	}
+	return src.Track(ti.TrackID, ti.SourcePath)
+}
+
+// planBlockMux plans the tracks of opts at the places picks (0-based) for the block path. With meta, the title, tags
+// and chapters of opts are set, the TrackInput overrides applied and Edit run, under the rules the sample-copying
+// mux applies to them; without, the tracks go as their sources describe them, left for that mux to finish.
+func planBlockMux(opts mkv.MuxOptions, picks []int, opened map[string]*assemble.Opened, tags []mkv.Tag, o Options, meta bool) (*blockMux, error) {
+	m := &blockMux{}
+	index := map[string]int{}
+	for _, i := range picks {
+		ti := opts.Tracks[i]
+		src := opened[ti.SourcePath]
+		st, err := sourceTrack(ti, src)
+		if err != nil {
+			return nil, errf("mux: %w", err)
+		}
+		k, ok := index[ti.SourcePath]
+		if !ok {
+			k = len(m.inputs)
+			index[ti.SourcePath] = k
+			m.inputs = append(m.inputs, blockInput{path: ti.SourcePath, src: src, remap: map[uint64]uint64{}})
+		}
+		m.inputs[k].remap[st.ID] = uint64(i + 1)
+	}
+	build := func(meta bool) *mkv.Container {
+		c := &mkv.Container{Info: mkv.SegmentInfo{TimecodeScale: mkv.DefaultTimecodeScale}}
+		for _, i := range picks {
+			ti := opts.Tracks[i]
+			src := opened[ti.SourcePath]
+			st, _ := sourceTrack(ti, src)
+			t := *st
+			t.ID = uint64(i + 1)
+			if meta {
+				trackInputOverride(ti)(&t)
+			}
+			c.Tracks = append(c.Tracks, t)
+			c.DurationMs = max(c.DurationMs, src.DurationMs)
+		}
+		if meta {
+			c.Info.Title, c.Tags, c.Chapters = opts.Title, cloneTags(tags), cloneChapters(opts.Chapters)
+		}
+		return c
+	}
+	m.c = build(meta)
+	if meta {
+		before := build(false)
+		if opts.Edit != nil {
+			opts.Edit(m.c)
+			if len(m.c.Tracks) != len(before.Tracks) {
+				return nil, errf("mux: an edit keeps the output's %d tracks: choose, order and add tracks through Tracks (TrackInput), not in Edit", len(before.Tracks))
+			}
+		}
+		if err := checkEditable(before, m.c); err != nil {
+			var u unstorable
+			if opts.Edit != nil && errors.As(err, &u) {
+				return nil, fmt.Errorf("%w; a mux to MKV (matroska.Mux) keeps it", errf("%w", err))
+			}
+			return nil, errf("%w", err)
+		}
+	}
+	po := o
+	po.SkipUnsupported, po.Strict = true, false
+	var drops []DroppedTrack
+	po.OnDrop = func(d DroppedTrack) { drops = append(drops, d) }
+	tracks, brands, err := planTracks(m.c, po)
+	for _, d := range drops {
+		if !o.SkipUnsupported {
+			return nil, errf("mux: track %d of the output (%s, from %s) cannot go into an MP4: %s; leave it out of Tracks, set Options.SkipUnsupported to drop it, or mux to MKV",
+				d.ID, d.Codec, shown.Path(opts.Tracks[d.ID-1].SourcePath), d.Reason)
+		}
+		if err := o.drop(d); err != nil {
+			return nil, err
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.tracks, m.brands = tracks, brands
+	return m, nil
+}
+
+// paths are the block path's source files.
+func (m *blockMux) paths() []string {
+	out := make([]string, len(m.inputs))
+	for i, in := range m.inputs {
+		out[i] = in.path
+	}
+	return out
+}
+
+// opener opens the sources' blocks merged in the order of time, numbered for the output, in one pass.
+func (m *blockMux) opener(fs *mkv.FS) blockOpener {
+	return func(_, _ int) (blockSource, func(), error) {
+		ins := make([]assemble.Input, 0, len(m.inputs))
+		for _, in := range m.inputs {
+			src, err := in.src.Source(fs, in.path)
+			if err != nil {
+				assemble.CloseAll(ins)
+				return nil, nil, errf("%s: %w", shown.Path(in.path), err)
+			}
+			ins = append(ins, assemble.Input{Source: src, Remap: in.remap})
+		}
+		merged, err := assemble.Merge(ins)
+		if err != nil {
+			assemble.CloseAll(ins)
+			return nil, nil, err
+		}
+		return merged, merged.Close, nil
+	}
+}
+
+// muxBlocks writes a mux no source of which is an MP4/MOV: the merged blocks of its sources through the MP4 writer
+// of RemuxToMP4, a fast start whose media goes through a temporary file next to the output.
+func muxBlocks(ctx context.Context, opts mkv.MuxOptions, opened map[string]*assemble.Opened, tags []mkv.Tag, o Options) (err error) {
+	picks := make([]int, len(opts.Tracks))
+	for i := range picks {
+		picks[i] = i
+	}
+	m, err := planBlockMux(opts, picks, opened, tags, o, true)
+	if err != nil {
+		return err
+	}
+	cover, err := muxCover(o.FS, opts.Attachments)
+	if err != nil {
+		return err
+	}
+	fs, dstPath := o.FS, opts.OutputPath
+	if err := distinctOutput(fs, dstPath, append(m.paths(), attachmentPaths(opts.Attachments)...)...); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	dst, err := fs.DoCreate(dstPath)
+	if err != nil {
+		return err
+	}
+	// A mux that fails leaves no truncated file under the output's name (runs after the close below).
+	defer func() {
+		if err != nil {
+			_ = fs.DoRemove(dstPath)
+		}
+	}()
+	defer func() {
+		if cerr := dst.Close(); cerr != nil && err == nil {
+			err = errf("close output: %w", cerr)
+		}
+	}()
+	meta := movieMeta{title: cmp.Or(m.c.Info.Title, tagValue(m.c, "TITLE")), tags: globalTags(m.c), chapters: m.c.Chapters, cover: cover}
+	return writeFastStartViaTemp(ctx, dst, dstPath, m.opener(fs), m.tracks, buildFtyp(m.brands), meta, o)
+}
+
+// muxCover is the cover image of a mux's attachments: none, or one JPEG/PNG picture, the one RemuxToMP4 carries.
+func muxCover(fs *mkv.FS, atts []mkv.Attachment) (*coverArt, error) {
+	if len(atts) == 0 {
+		return nil, nil
+	}
+	if len(atts) > 1 || pickCoverAttachment(atts) == nil {
+		names := make([]string, len(atts))
+		for i, a := range atts {
+			names[i] = fmt.Sprintf("%q (%s)", a.Name, a.MIMEType)
+		}
+		return nil, errf("mux: an MP4 carries one attachment, a cover image (JPEG or PNG, up to %d MiB), and %s given: keep the cover alone in Attachments, or mux to MKV to keep them all",
+			maxCoverArtBytes>>20, strings.Join(names, ", "))
+	}
+	return loadCoverArt(fs, atts)
+}
+
+// attachmentPaths are the files attachments still read their payload from.
+func attachmentPaths(atts []mkv.Attachment) []string {
+	var out []string
+	for _, a := range atts {
+		if a.DataPath != "" && len(a.Data) == 0 {
+			out = append(out, a.DataPath)
+		}
+	}
+	return out
+}
+
+// muxMixed writes a mux of MP4/MOV sources and others: the tracks of the others are written from their blocks into
+// a temporary MP4 next to the output, which then joins the MP4/MOV sources in the sample-copying mux, where the
+// metadata is set. The temporary file is removed whatever happens.
+func muxMixed(ctx context.Context, opts mkv.MuxOptions, opened map[string]*assemble.Opened, tags []mkv.Tag, o Options) (err error) {
+	if len(opts.Attachments) > 0 {
+		return errf("mux: an MP4 mixing MP4/MOV sources with others carries no attachments: leave Attachments empty, or mux to MKV to keep them")
+	}
+	inputs := make([]muxInput, len(opts.Tracks))
+	var picks []int
+	for i, ti := range opts.Tracks {
+		src := opened[ti.SourcePath]
+		if src != nil && src.Subtitle == nil {
+			picks = append(picks, i)
+			continue
+		}
+		if inputs[i], err = nativeInput(o, ti, src, opts.OutputPath); err != nil {
+			return errf("mux: %w", err)
+		}
+		if src == nil {
+			if err := checkNativeTrack(o, ti); err != nil {
+				return errf("mux: track %d of the output: %w", i+1, err)
+			}
+		}
+	}
+	m, err := planBlockMux(opts, picks, opened, nil, o, false)
+	if err != nil {
+		return err
+	}
+	fs := o.FS
+	var all []string
+	for _, ti := range opts.Tracks {
+		all = append(all, ti.SourcePath)
+	}
+	tmpPath := opts.OutputPath + ".tracks.tmp"
+	if err := distinctOutput(fs, opts.OutputPath, all...); err != nil {
+		return err
+	}
+	if err := distinctOutput(fs, tmpPath, all...); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	defer func() { _ = fs.DoRemove(tmpPath) }()
+	if err := writeTracksTemp(ctx, fs, tmpPath, m); err != nil {
+		return err
+	}
+	ids, err := tempTrackIDs(ctx, fs, tmpPath)
+	if err != nil {
+		return err
+	}
+	for _, t := range m.tracks {
+		i := int(t.mkv.ID) - 1
+		if id, ok := ids[t.mp4ID]; ok {
+			inputs[i] = muxInput{path: tmpPath, id: id, apply: trackInputOverride(opts.Tracks[i])}
+		}
+	}
+	// A track dropped (SkipUnsupported) or left without a sample is not in the output, as in RemuxToMP4.
+	kept := inputs[:0]
+	for _, in := range inputs {
+		if in.path != "" || in.trak != nil {
+			kept = append(kept, in)
+		}
+	}
+	return muxInputs(ctx, opts, kept, tags, o)
+}
+
+// checkNativeTrack refuses, before the temporary file is written, a track of an MP4/MOV source the sample-copying
+// mux would refuse by its ID, or a source it cannot open.
+func checkNativeTrack(o Options, ti mkv.TrackInput) error {
+	f, err := o.FS.DoOpen(ti.SourcePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	s, err := openMuxSource(f, o)
+	if err != nil {
+		return fmt.Errorf("%s: %w", shown.Path(ti.SourcePath), err)
+	}
+	if ti.TrackID == 0 || ti.TrackID > uint64(len(s.mv.tracks)) {
+		return fmt.Errorf("%s: track %d not found (the file has %d)", shown.Path(ti.SourcePath), ti.TrackID, len(s.mv.tracks))
+	}
+	return nil
+}
+
+// writeTracksTemp writes the block path's tracks to an MP4 at tmpPath, moov last, with no metadata of its own.
+func writeTracksTemp(ctx context.Context, fs *mkv.FS, tmpPath string, m *blockMux) (err error) {
+	tmp, err := fs.DoCreate(tmpPath)
+	if err != nil {
+		return errf("create temp: %w", err)
+	}
+	defer func() {
+		if cerr := tmp.Close(); cerr != nil && err == nil {
+			err = errf("close temp: %w", cerr)
+		}
+	}()
+	return writeMoovLast(ctx, tmp, m.opener(fs), m.tracks, buildFtyp(m.brands), movieMeta{})
+}
+
+// tempTrackIDs maps each track_ID of the temporary MP4 to the ID OpenMeta lists it under, the one muxMP4 takes.
+func tempTrackIDs(ctx context.Context, fs *mkv.FS, path string) (map[uint32]uint64, error) {
+	c, _, err := OpenMeta(ctx, path, Options{FS: fs})
+	if err != nil {
+		return nil, errf("read back the temporary file: %w", err)
+	}
+	ids := make(map[uint32]uint64, len(c.Tracks))
+	for _, t := range c.Tracks {
+		ids[uint32(t.FileTrackID)] = t.ID
+	}
+	return ids, nil
+}
+
+// storableTags is tags less what an MP4 cannot store, which RemuxToMP4 leaves out too: a tag targeting a track, a
+// name with no MP4 counterpart, a name given twice, a binary value. A value's language is not kept. Under strict the
+// first tag to leave out is refused instead.
+func storableTags(tags []mkv.Tag, strict bool) ([]mkv.Tag, error) {
+	seen := map[string]bool{}
+	var out []mkv.Tag
+	for _, tg := range tags {
+		var kept []mkv.SimpleTag
+		for _, st := range tg.SimpleTags {
+			_, known := mp4MetaAtoms[st.Name]
+			why := ""
+			switch {
+			case tg.TargetID != 0:
+				why = fmt.Sprintf("targets track %d, and an MP4 stores file-level tags only", tg.TargetID)
+			case !known && st.Name != "TITLE":
+				why = "has no MP4 counterpart (an MP4 stores TITLE, " + strings.Join(slices.Sorted(maps.Keys(mp4MetaAtoms)), ", ") + ")"
+			case seen[st.Name]:
+				why = "is given twice, and an MP4 stores one value per tag"
+			case st.Value == "" && len(st.Binary) > 0:
+				why = "holds a binary value, which an MP4 tag cannot"
+			case len(st.SubTags) > 0:
+				why = "holds nested tags, which an MP4 tag cannot"
+			}
+			if why != "" {
+				if strict {
+					return nil, errf("mux: tag %q %s (left out, which Options.Strict refuses): remove it from Tags, or mux to MKV to keep it", st.Name, why)
+				}
+				continue
+			}
+			seen[st.Name] = true
+			kept = append(kept, mkv.SimpleTag{Name: st.Name, Value: st.Value})
+		}
+		if len(kept) > 0 {
+			out = append(out, mkv.Tag{TargetType: tg.TargetType, SimpleTags: kept})
+		}
+	}
+	return out, nil
+}
+
+// cloneTags copies tags down to their simple tags, so an edit of one copy leaves the other as it was.
+func cloneTags(tags []mkv.Tag) []mkv.Tag {
+	if tags == nil {
+		return nil
+	}
+	out := make([]mkv.Tag, len(tags))
+	for i, tg := range tags {
+		out[i] = tg
+		out[i].SimpleTags = slices.Clone(tg.SimpleTags)
+	}
+	return out
+}
+
+// cloneChapters copies chapters down to their sub-chapters.
+func cloneChapters(chs []mkv.Chapter) []mkv.Chapter {
+	if chs == nil {
+		return nil
+	}
+	out := make([]mkv.Chapter, len(chs))
+	for i, ch := range chs {
+		out[i] = ch
+		out[i].SubChapters = cloneChapters(ch.SubChapters)
+	}
+	return out
+}
