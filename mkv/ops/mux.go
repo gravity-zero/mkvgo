@@ -333,8 +333,12 @@ func buildMuxTracks(inputs []mkv.TrackInput, opened map[string]*assemble.Opened)
 			return nil, nil, err
 		}
 
+		if n, taken := trackMap[trackKey{inp.SourcePath, srcTrack.ID}]; taken {
+			return nil, nil, fmt.Errorf("track %d of %s is taken twice, as tracks %d and %d of the output: take it once", srcTrack.ID, shown.Path(inp.SourcePath), n, nextID)
+		}
 		t := *srcTrack
 		t.ID = nextID
+		t.UID = distinctUID(tracks, t)
 		setLanguage(&t, inp.Language)
 		if inp.Name != "" {
 			t.Name = inp.Name
@@ -349,6 +353,26 @@ func buildMuxTracks(inputs []mkv.TrackInput, opened map[string]*assemble.Opened)
 		nextID++
 	}
 	return tracks, trackMap, nil
+}
+
+// distinctUID is t's UID, or a free one when a track of tracks already has it: two sources may carry the same.
+func distinctUID(tracks []mkv.Track, t mkv.Track) uint64 {
+	uidOf := func(x mkv.Track) uint64 {
+		if x.UID == 0 {
+			return x.ID // the writer's default
+		}
+		return x.UID
+	}
+	var top uint64
+	clash := false
+	for _, x := range tracks {
+		top = max(top, uidOf(x))
+		clash = clash || uidOf(x) == uidOf(t)
+	}
+	if !clash {
+		return t.UID
+	}
+	return max(top, t.ID) + 1
 }
 
 type trackKey struct {

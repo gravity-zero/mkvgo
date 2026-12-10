@@ -71,6 +71,10 @@ there are any; an older version moves to its series' file in
 
 - `Merge` stated the per-track statistics (`BPS`, `DURATION`...) twice when its
   first input already carried them; they are measured once, on the output.
+- `Mux` and `Merge` gave two tracks the same `TrackUID` when their sources
+  carried the same one; the later track takes a free UID, as `AddTrack` does.
+- `Mux` refuses the same track of the same source named twice; the first of
+  the two came out declared with no frame.
 - A subtitle file saved as UTF-16 is refused by its encoding, with what to
   do; `MergeSubtitle` called it empty.
 

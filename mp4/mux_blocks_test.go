@@ -395,3 +395,16 @@ func TestMuxLeavesNoTemporaryFile(t *testing.T) {
 		}
 	}
 }
+
+// TestMuxRefusesASourceTrackTakenTwice: the same track of a Matroska source named twice is refused, nothing written.
+func TestMuxRefusesASourceTrackTakenTwice(t *testing.T) {
+	src := filepath.Join("..", "internal", "testdata", "sample.mkv")
+	out := filepath.Join(t.TempDir(), "out.mp4")
+	err := Mux(context.Background(), mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: src, TrackID: 1}, {SourcePath: src, TrackID: 1}}})
+	if err == nil || !strings.Contains(err.Error(), "twice") {
+		t.Fatalf("got %v, want a refusal that says the track is taken twice", err)
+	}
+	if _, serr := os.Stat(out); !os.IsNotExist(serr) {
+		t.Fatal("the refused mux left an output")
+	}
+}

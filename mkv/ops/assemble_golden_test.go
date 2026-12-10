@@ -15,11 +15,11 @@ import (
 var assembleGolden = map[string]string{
 	"mux-one-source":          "8bdf725d28531e4974ae0d28aea9748e9cc11f1cbfaf2b482e3497c94322dc86",
 	"mux-options-from":        "8bdf725d28531e4974ae0d28aea9748e9cc11f1cbfaf2b482e3497c94322dc86",
-	"mux-two-sources":         "f14003aab9a863351513686c9516af5c6ae2e81ee8fed8399595e719f09bf96f",
+	"mux-two-sources":         "7b8c3e23d352d4c74d7f6e56f18a73242321ee98fea2b147ac029f0509a165b2",
 	"mux-same-file-reordered": "7a79d5d3c503e11150c8df6a323d434e2a2bebc2cf73f833efdd6c2ef6547a9d",
 	"add-track":               "66c9c585b9fc1d11009976befcaa3fb131cf885356f64db5373b0262cfac62d8",
 	"reinterleave":            "4b735201523b242118ee0157471f6b142e90cc0cda74e58089bc7d0428f5d662",
-	"merge":                   "63fa3c3be8222033901530db319abb31c8389cd2c5b3c4df34a6f946eda03f4e",
+	"merge":                   "17eaad9e135ab00fe6d01bbdd08aa6b22055048b4b3ba8e35a959ccc122c3281",
 	"merge-subtitle":          "0654a00b50ede6d87c3e3f43178856e493e0749cc1b778d5dc807c799752d51f",
 	"merge-ass":               "0b2344b98e947e5e1a457c1be1231951a6a77518b458e6a47dea616b3160776c",
 	"real-sample":             "28eed8a571e88c410f69e555cc5259e17a57f86b5323459ada36e269d63aba05",
