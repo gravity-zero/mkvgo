@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,5 +45,32 @@ func TestMuxKeepsTrackUIDsDistinct(t *testing.T) {
 	mustNil(t, err)
 	if len(c.Tracks) != 2 || c.Tracks[0].UID == c.Tracks[1].UID {
 		t.Fatalf("tracks with UIDs %d and %d, want two different ones", c.Tracks[0].UID, c.Tracks[1].UID)
+	}
+}
+
+// TestMuxNamesASourceCutShort: a Matroska source and an elementary one that stop inside their media are refused as
+// truncated sources, by name, with what to do, and nothing is written.
+func TestMuxNamesASourceCutShort(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	whole := filepath.Join("..", "..", "internal", "testdata", "gop2s_aac.mkv")
+	data, err := os.ReadFile(whole)
+	mustNil(t, err)
+	cutMKV := filepath.Join(dir, "cut.mkv")
+	mustNil(t, os.WriteFile(cutMKV, data[:len(data)*7/10], 0o644))
+	mustNil(t, Demux(ctx, mkv.DemuxOptions{SourcePath: whole, OutputDir: dir, TrackIDs: []uint64{2}}))
+	aac, err := os.ReadFile(filepath.Join(dir, "2.aac"))
+	mustNil(t, err)
+	cutAAC := filepath.Join(dir, "cut.aac")
+	mustNil(t, os.WriteFile(cutAAC, aac[:len(aac)-3], 0o644))
+	for _, in := range []mkv.TrackInput{{SourcePath: cutMKV, TrackID: 1}, {SourcePath: cutAAC}} {
+		out := filepath.Join(dir, "out.mkv")
+		err := Mux(ctx, mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{in}})
+		if !errors.Is(err, mkv.ErrSourceTruncated) || !strings.Contains(err.Error(), filepath.Base(in.SourcePath)) || !strings.Contains(err.Error(), "once the file is complete") {
+			t.Fatalf("%s: got %v, want ErrSourceTruncated naming the file and what to do", filepath.Base(in.SourcePath), err)
+		}
+		if _, serr := os.Stat(out); !os.IsNotExist(serr) {
+			t.Fatalf("%s: the refused mux left an output", filepath.Base(in.SourcePath))
+		}
 	}
 }

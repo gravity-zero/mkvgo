@@ -75,6 +75,8 @@ there are any; an older version moves to its series' file in
   carried the same one; the later track takes a free UID, as `AddTrack` does.
 - `Mux` refuses the same track of the same source named twice; the first of
   the two came out declared with no frame.
+- `Mux` of a source cut short fails with `ErrSourceTruncated`, the file named
+  and what to do; a Matroska source gave a bare "unexpected EOF".
 - A subtitle file saved as UTF-16 is refused by its encoding, with what to
   do; `MergeSubtitle` called it empty.
 

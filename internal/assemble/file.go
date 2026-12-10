@@ -1,14 +1,20 @@
 package assemble
 
 import (
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/gravity-zero/mkvgo/internal/shown"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 )
 
 // File is a Matroska/WebM file read as a source: its blocks in the order the file stores them.
 type File struct {
-	br *reader.BlockReader
-	f  mkv.ReadSeekCloser
+	br   *reader.BlockReader
+	f    mkv.ReadSeekCloser
+	path string
 }
 
 // OpenFile opens path through fs for its blocks, timed on scale; only, when not 0, is the one track delivered.
@@ -25,11 +31,17 @@ func OpenFile(fs *mkv.FS, path string, scale int64, only uint64) (*File, error) 
 	if only != 0 {
 		br.KeepTracks(only)
 	}
-	return &File{br: br, f: f}, nil
+	return &File{br: br, f: f, path: path}, nil
 }
 
 // Next returns the file's next block.
-func (s *File) Next() (mkv.Block, error) { return s.br.Next() }
+func (s *File) Next() (mkv.Block, error) {
+	b, err := s.br.Next()
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		err = fmt.Errorf("%s: %w: it stops inside its media (%w): use it once the file is complete", shown.Path(s.path), mkv.ErrSourceTruncated, err)
+	}
+	return b, err
+}
 
 // Close closes the file.
 func (s *File) Close() error { return s.f.Close() }

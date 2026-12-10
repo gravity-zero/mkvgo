@@ -168,6 +168,9 @@ func timedSource(ctx context.Context, tracks []mkv.Track, open func() (Source, e
 		if err == io.EOF {
 			break
 		}
+		if errors.Is(err, elementary.ErrTruncated) {
+			return nil, fmt.Errorf("%w: %w: use it once the file is complete", mkv.ErrSourceTruncated, err)
+		}
 		if err != nil {
 			return nil, err
 		}
