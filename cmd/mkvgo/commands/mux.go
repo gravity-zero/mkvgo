@@ -87,7 +87,7 @@ func CmdMux(args []string) {
 	if err != nil {
 		FatalErr(FlagWords(err))
 	}
-	fmt.Printf("muxed %d tracks → %s\n", len(inputs), outPath)
+	fmt.Print(muxedLine(len(inputs), outPath))
 }
 
 // muxSpec splits a mux input into its file and track ID: file:trackID, or a bare file for its only track (ID 0).
@@ -238,4 +238,13 @@ func (m *muxFlags) options() mkvgo.Options {
 	wo.FlattenStyledSubs = m.flatten
 	wo.OnSkip = tellSkippedHead
 	return mkvgo.Options{Matroska: wo, MP4: mo}
+}
+
+// muxedLine is what a mux of n tracks prints once written.
+func muxedLine(n int, outPath string) string {
+	word := "tracks"
+	if n == 1 {
+		word = "track"
+	}
+	return fmt.Sprintf("muxed %d %s → %s\n", n, word, outPath)
 }

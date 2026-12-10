@@ -44,3 +44,10 @@ func TestCmdMuxTimesARawVideoByFrameRate(t *testing.T) {
 		t.Fatalf("MP4 tracks %+v, want the H.264 track", m.Tracks)
 	}
 }
+
+// TestMuxedLineCountsItsTracks: one track is "1 track".
+func TestMuxedLineCountsItsTracks(t *testing.T) {
+	if one, two := muxedLine(1, "o.mkv"), muxedLine(2, "o.mkv"); one != "muxed 1 track → o.mkv\n" || two != "muxed 2 tracks → o.mkv\n" {
+		t.Errorf("got %q and %q", one, two)
+	}
+}
