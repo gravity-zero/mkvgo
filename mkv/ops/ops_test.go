@@ -1927,7 +1927,7 @@ func TestTrimNulls(t *testing.T) {
 
 func TestBuildTrackSet_AllTracks(t *testing.T) {
 	c := &mkv.Container{Tracks: []mkv.Track{{ID: 1}, {ID: 2}}}
-	m := buildTrackSet(c, nil)
+	m := buildTrackSet(c, nil, (&demuxer{}).id)
 	if len(m) != 2 {
 		t.Fatalf("expected 2, got %d", len(m))
 	}
@@ -1935,7 +1935,7 @@ func TestBuildTrackSet_AllTracks(t *testing.T) {
 
 func TestBuildTrackSet_Filtered(t *testing.T) {
 	c := &mkv.Container{Tracks: []mkv.Track{{ID: 1}, {ID: 2}, {ID: 3}}}
-	m := buildTrackSet(c, []uint64{1, 3})
+	m := buildTrackSet(c, []uint64{1, 3}, (&demuxer{}).id)
 	if len(m) != 2 {
 		t.Fatalf("expected 2, got %d", len(m))
 	}
@@ -1946,7 +1946,7 @@ func TestBuildTrackSet_Filtered(t *testing.T) {
 
 func TestBuildTrackSet_NoneMatch(t *testing.T) {
 	c := &mkv.Container{Tracks: []mkv.Track{{ID: 1}}}
-	m := buildTrackSet(c, []uint64{999})
+	m := buildTrackSet(c, []uint64{999}, (&demuxer{}).id)
 	if len(m) != 0 {
 		t.Fatalf("expected 0, got %d", len(m))
 	}

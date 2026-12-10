@@ -65,3 +65,13 @@ func TestFrameRateFlagTakesAFraction(t *testing.T) {
 		}
 	}
 }
+
+// TestTracksShowsTheFilesOwnTrackID: a track whose ID is not the track ID the file gives it shows both.
+func TestTracksShowsTheFilesOwnTrackID(t *testing.T) {
+	if got := ownTrackID(matroska.Track{ID: 2, FileTrackID: 7}); got != "  [file track 7]" {
+		t.Errorf("got %q", got)
+	}
+	if got := ownTrackID(matroska.Track{ID: 2, FileTrackID: 2}) + ownTrackID(matroska.Track{ID: 2}); got != "" {
+		t.Errorf("a track whose IDs agree shows %q", got)
+	}
+}

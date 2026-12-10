@@ -512,7 +512,7 @@ func TestCovOpenOutputFiles_CreateError(t *testing.T) {
 	}
 	// Non-existent sub-dir → os.Create fails → DoCreate error cleanup path.
 	nonExistDir := filepath.Join(t.TempDir(), "nosuchsubdir")
-	_, _, err := openOutputFiles(tracks, rawFormats(tracks), nonExistDir, "", false, nil, false) // nil FS → os
+	_, _, err := openOutputFiles(tracks, rawFormats(tracks), (&demuxer{}).id, nonExistDir, "", false, nil, false) // nil FS → os
 	if err == nil {
 		t.Fatal("expected error for non-existent directory")
 	}
@@ -1233,7 +1233,7 @@ func TestCovOpenOutputFiles_CleanupClosers(t *testing.T) {
 		1: {ID: 1, Codec: "h264"},
 		2: {ID: 2, Codec: "aac"},
 	}
-	_, _, err = openOutputFiles(tracks, rawFormats(tracks), t.TempDir(), "", false, fs, false)
+	_, _, err = openOutputFiles(tracks, rawFormats(tracks), (&demuxer{}).id, t.TempDir(), "", false, fs, false)
 	if err == nil {
 		t.Fatal("expected error from second Create")
 	}

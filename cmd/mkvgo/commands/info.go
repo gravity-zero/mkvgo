@@ -78,6 +78,7 @@ func CmdTracks(path string) {
 	cr := carriageOf(c)
 	for i, t := range c.Tracks {
 		fmt.Printf("#%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, t.Codec, t.Language, t.Name)
+		fmt.Print(ownTrackID(t))
 		if t.Width != nil && t.Height != nil {
 			fmt.Printf("  %dx%d", *t.Width, *t.Height)
 		}
@@ -216,6 +217,7 @@ func CmdProbe(path string) {
 	cr := carriageOf(c)
 	for i, t := range c.Tracks {
 		fmt.Printf("  #%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, t.Codec, t.Language, t.Name)
+		fmt.Print(ownTrackID(t))
 		if t.Width != nil && t.Height != nil {
 			fmt.Printf("  %dx%d", *t.Width, *t.Height)
 		}
@@ -408,4 +410,13 @@ func elSuffix(el matroska.DolbyVisionEL) string {
 		return ""
 	}
 	return " " + string(el)
+}
+
+// ownTrackID names the track ID the file itself gives t when it is not the ID the commands take (an MP4 that numbers
+// its tracks otherwise): the one a "dropped track N" line and a remux refusal use.
+func ownTrackID(t matroska.Track) string {
+	if t.FileTrackID == 0 || t.FileTrackID == t.ID {
+		return ""
+	}
+	return fmt.Sprintf("  [file track %d]", t.FileTrackID)
 }

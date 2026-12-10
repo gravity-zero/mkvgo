@@ -86,17 +86,27 @@ func Demux(ctx context.Context, opts mkv.DemuxOptions, extra ...mkv.Options) (er
 // demuxMP4 is Demux on an MP4: the tracks and blocks RemuxFromMP4 would write, through the same formats, under the
 // remux's own rule for a track it cannot carry: refused by name, or dropped under DemuxOptions.SkipUnsupported and
 // reported through OnDrop. TrackIDs naming other tracks leaves such a track out of the question; naming it fails
-// the demux by name. The IDs, in TrackIDs as in the file names, are the MP4's own, the ones tracks lists.
+// the demux by name. The IDs, in TrackIDs as in the file names, are the tracks' Track.ID, the ones mp4.OpenMeta
+// and tracks list and Mux takes; a track the remux reports as dropped is named by the file's own track_ID.
 func demuxMP4(ctx context.Context, opts mkv.DemuxOptions, fs *mkv.FS, extra []mkv.Options) (err error) {
 	d := &demuxer{opts: opts, fs: fs, sync: mkv.SyncOutputFrom(extra), dropped: map[uint64]mp4.DroppedTrack{}}
 	defer d.settle(&err)
 	o := mp4.Options{FS: fs, Progress: mkv.ProgressFrom(extra), SkipUnsupported: opts.SkipUnsupported || len(opts.TrackIDs) > 0,
 		Strict: opts.Strict && len(opts.TrackIDs) == 0, // a track TrackIDs leaves out is not dropped: it was not asked for
 		OnDrop: func(t mp4.DroppedTrack) { d.dropped[t.ID] = t }}
+	meta, _, err := mp4.OpenMetaWithFS(ctx, opts.SourcePath, fs)
+	if err != nil {
+		return err
+	}
+	fileID := map[uint64]uint64{}
+	d.shown = map[uint64]uint64{}
+	for _, t := range meta.Tracks {
+		fileID[t.ID], d.shown[t.FileTrackID] = t.FileTrackID, t.ID
+	}
 	start := func(c *mkv.Container) error {
 		for _, id := range opts.TrackIDs {
-			if t, ok := d.dropped[id]; ok {
-				return fmt.Errorf("track %d (%s) cannot be demuxed: %s", t.ID, t.Codec, t.Reason)
+			if t, ok := d.dropped[fileID[id]]; ok && fileID[id] != 0 {
+				return fmt.Errorf("track %d (%s)%s cannot be demuxed: %s", id, t.Codec, ownID(id, t.ID), t.Reason)
 			}
 		}
 		if opts.OnDrop != nil && len(opts.TrackIDs) == 0 {
@@ -130,9 +140,13 @@ func (o optionWords) Error() string {
 
 func (o optionWords) Unwrap() error { return o.error }
 
-// demuxID is the identifier a demux names t by, in TrackIDs as in the file name: the one the source file gives the
-// track (a Matroska TrackNumber, an MP4 track_ID), which a track the MP4 remux drops does not shift.
-func demuxID(t mkv.Track) uint64 {
+// id is the identifier a demux names t by, in TrackIDs as in the file name: its Track.ID as the source's metadata
+// lists it (a Matroska TrackNumber, an MP4 track's position, which mp4.OpenMeta, `mkvgo tracks` and Mux use), and
+// which a track the MP4 remux drops does not shift.
+func (d *demuxer) id(t mkv.Track) uint64 {
+	if id, ok := d.shown[t.FileTrackID]; ok {
+		return id
+	}
 	if t.FileTrackID != 0 {
 		return t.FileTrackID
 	}
@@ -159,12 +173,13 @@ type demuxer struct {
 	writers map[uint64]*bufio.Writer
 	outputs []*output
 	files   map[uint64]*output
-	dropped map[uint64]mp4.DroppedTrack // MP4 tracks the remux cannot carry, left out
+	dropped map[uint64]mp4.DroppedTrack // MP4 tracks the remux cannot carry, left out, by the file's own track_ID
+	shown   map[uint64]uint64           // an MP4's track_IDs -> the Track.ID its metadata lists each under
 }
 
 // open picks the tracks, creates their files and writes each format's head.
 func (d *demuxer) open(c *mkv.Container) error {
-	d.wanted = buildTrackSet(c, d.opts.TrackIDs)
+	d.wanted = buildTrackSet(c, d.opts.TrackIDs, d.id)
 	if len(d.wanted) == 0 {
 		return fmt.Errorf("no matching tracks found")
 	}
@@ -179,7 +194,7 @@ func (d *demuxer) open(c *mkv.Container) error {
 		}
 	}
 	var err error
-	d.writers, d.outputs, err = openOutputFiles(d.wanted, d.formats, d.opts.OutputDir, d.opts.SourcePath, d.opts.NoOverwrite, d.fs, d.sync)
+	d.writers, d.outputs, err = openOutputFiles(d.wanted, d.formats, d.id, d.opts.OutputDir, d.opts.SourcePath, d.opts.NoOverwrite, d.fs, d.sync)
 	if err != nil {
 		return err
 	}
@@ -206,15 +221,15 @@ func (d *demuxer) frame(blk mkv.Block) error {
 	w := d.writers[blk.TrackNumber]
 	data, err := track.DecodePayload(blk.Data)
 	if err != nil {
-		return fmt.Errorf("track %d: %w", demuxID(track), err)
+		return fmt.Errorf("track %d: %w", d.id(track), err)
 	}
 	if err := d.formats[blk.TrackNumber].frame(w, blk, data); err != nil {
 		var fe *frameError
 		if errors.As(err, &fe) {
 			return fmt.Errorf("track %d, block at %.3f s: %w; demux with --raw (DemuxOptions.Raw) to keep the stored payloads",
-				demuxID(track), float64(blk.Timecode)/1000, err)
+				d.id(track), float64(blk.Timecode)/1000, err)
 		}
-		return fmt.Errorf("write track %d: %w", demuxID(track), err)
+		return fmt.Errorf("write track %d: %w", d.id(track), err)
 	}
 	return nil
 }
@@ -252,7 +267,7 @@ func (d *demuxer) settle(err *error) {
 	}
 }
 
-func buildTrackSet(c *mkv.Container, trackIDs []uint64) map[uint64]mkv.Track {
+func buildTrackSet(c *mkv.Container, trackIDs []uint64, idOf func(mkv.Track) uint64) map[uint64]mkv.Track {
 	m := make(map[uint64]mkv.Track)
 	if len(trackIDs) == 0 {
 		for _, t := range c.Tracks {
@@ -262,7 +277,7 @@ func buildTrackSet(c *mkv.Container, trackIDs []uint64) map[uint64]mkv.Track {
 	}
 	idx := make(map[uint64]mkv.Track, len(c.Tracks))
 	for _, t := range c.Tracks {
-		idx[demuxID(t)] = t
+		idx[idOf(t)] = t
 	}
 	for _, id := range trackIDs {
 		if t, ok := idx[id]; ok {
@@ -278,12 +293,12 @@ const demuxWriteBuf = 1 << 20
 
 // openOutputFiles creates one output per track, in track order. On a failure
 // it closes and removes the files it had already created.
-func openOutputFiles(tracks map[uint64]mkv.Track, formats map[uint64]*demuxFormat, dir, source string, noOverwrite bool, fs *mkv.FS, sync bool) (map[uint64]*bufio.Writer, []*output, error) {
+func openOutputFiles(tracks map[uint64]mkv.Track, formats map[uint64]*demuxFormat, idOf func(mkv.Track) uint64, dir, source string, noOverwrite bool, fs *mkv.FS, sync bool) (map[uint64]*bufio.Writer, []*output, error) {
 	writers := make(map[uint64]*bufio.Writer, len(tracks))
 	outputs := make([]*output, 0, len(tracks))
 	if noOverwrite {
 		for _, id := range sortedTracks(tracks) {
-			path, err := safePath(dir, fmt.Sprintf("%d.%s", demuxID(tracks[id]), formats[id].ext))
+			path, err := safePath(dir, fmt.Sprintf("%d.%s", idOf(tracks[id]), formats[id].ext))
 			if err != nil {
 				return nil, nil, err
 			}
@@ -299,7 +314,7 @@ func openOutputFiles(tracks map[uint64]mkv.Track, formats map[uint64]*demuxForma
 		return nil, nil, err
 	}
 	for _, id := range sortedTracks(tracks) {
-		name := fmt.Sprintf("%d.%s", demuxID(tracks[id]), formats[id].ext)
+		name := fmt.Sprintf("%d.%s", idOf(tracks[id]), formats[id].ext)
 		path, err := safePath(dir, name)
 		if err != nil {
 			return abandon(err)
@@ -324,4 +339,12 @@ func demuxCodecName(t mkv.Track) string {
 		}
 	}
 	return t.Codec
+}
+
+// ownID names the file's own track_ID beside a track's ID when the two differ, "" when they are the same.
+func ownID(id, fileID uint64) string {
+	if id == fileID {
+		return ""
+	}
+	return fmt.Sprintf(", the file's track_ID %d,", fileID)
 }
