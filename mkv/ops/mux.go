@@ -129,8 +129,12 @@ func checkWebMMux(c *mkv.Container) error {
 func editMux(c *mkv.Container, tags []mkv.Tag, edit func(*mkv.Container)) ([]mkv.Tag, error) {
 	c.Chapters, c.Attachments, c.Tags = slices.Clone(c.Chapters), slices.Clone(c.Attachments), slices.Clone(tags)
 	n, scale := len(c.Tracks), c.Info.TimecodeScale
-	if err := applyEdit(c, edit); err != nil || len(c.Tracks) != n {
-		return nil, fmt.Errorf("a mux edit keeps the output's %d tracks as numbered: choose, order and add tracks through Tracks (TrackInput), not in Edit", n)
+	const how = "choose, order and add tracks through Tracks (TrackInput), not in Edit"
+	if err := applyEdit(c, edit); err != nil {
+		return nil, fmt.Errorf("%w; in a mux, %s", err, how)
+	}
+	if len(c.Tracks) != n {
+		return nil, fmt.Errorf("a mux edit keeps the output's %d tracks as numbered: %s", n, how)
 	}
 	if c.Info.TimecodeScale <= 0 {
 		c.Info.TimecodeScale = scale
