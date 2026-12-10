@@ -2,6 +2,7 @@ package subtitle
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -33,9 +34,11 @@ func ParseSRTReader(r io.Reader) ([]SRTEntry, error) {
 	var entries []SRTEntry
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), 64*1024)
+	scanner.Split(scanLinesKeepCR)
 
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		raw := scanner.Text()
+		line := strings.TrimSpace(raw)
 		if line == "" || isDigitsOnly(line) {
 			continue
 		}
@@ -43,13 +46,22 @@ func ParseSRTReader(r io.Reader) ([]SRTEntry, error) {
 		if !ok {
 			continue
 		}
+		// A file whose lines end in CRLF: the CR is the line end. In one whose lines end in LF, a CR inside a
+		// cue is the cue's own - a Matroska cue stored with CRLF line breaks, demuxed - and stays.
+		crlf := strings.HasSuffix(raw, "\r")
 		var textLines []string
 		for scanner.Scan() {
 			tl := scanner.Text()
 			if strings.TrimSpace(tl) == "" {
 				break
 			}
+			if crlf {
+				tl = strings.TrimSuffix(tl, "\r")
+			}
 			textLines = append(textLines, tl)
+		}
+		if n := len(textLines); n > 0 {
+			textLines[n-1] = strings.TrimSuffix(textLines[n-1], "\r") // the cue's last line ends the cue
 		}
 		if len(textLines) > 0 {
 			entries = append(entries, SRTEntry{
@@ -59,6 +71,20 @@ func ParseSRTReader(r io.Reader) ([]SRTEntry, error) {
 		}
 	}
 	return entries, scanner.Err()
+}
+
+// scanLinesKeepCR is bufio.ScanLines without the removal of a CR before the LF.
+func scanLinesKeepCR(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if atEOF && len(data) == 0 {
+		return 0, nil, nil
+	}
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		return i + 1, data[:i], nil
+	}
+	if atEOF {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
 }
 
 // FormatSRTTime formats milliseconds as a SubRip time, HH:MM:SS,mmm.
