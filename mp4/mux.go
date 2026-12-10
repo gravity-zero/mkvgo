@@ -36,10 +36,11 @@ const (
 type outTrack struct {
 	mkv         mkv.Track
 	spec        codecSpec
-	mp4ID       uint32 // 1-based MP4 track_ID
-	sampleEntry []byte // pre-built stsd sample entry (validated up front)
-	frameDurMs  int64  // duration hint for the final sample (0 = unknown)
-	reachMs     int64  // the latest block time the walk carried (ms), for a source cut short
+	mp4ID       uint32   // 1-based MP4 track_ID
+	sampleEntry []byte   // pre-built stsd sample entry (validated up front)
+	frameDurMs  int64    // duration hint for the final sample (0 = unknown)
+	cadence     *cadence // a raw video source's exact frame rate, nil for a track timed by its blocks
+	reachMs     int64    // the latest block time the walk carried (ms), for a source cut short
 	// frameSamples is the samples one frame covers at the track's rate, from
 	// its header (frameSamplesFromHeader) or its first payload (learnFrame); 0 unknown.
 	frameSamples int64

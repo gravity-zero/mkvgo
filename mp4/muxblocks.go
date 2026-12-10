@@ -151,6 +151,15 @@ func planBlockMux(opts mkv.MuxOptions, picks []int, opened map[string]*assemble.
 	if err != nil {
 		return nil, err
 	}
+	for _, t := range tracks {
+		// A raw video stream's frames are timed by their rank at its rate: the track states that rate itself.
+		ti := opts.Tracks[t.mkv.ID-1]
+		if st, err := sourceTrack(ti, opened[ti.SourcePath]); err == nil {
+			if c, ok := opened[ti.SourcePath].Cadence[st.ID]; ok {
+				t.cadence = newCadence(c)
+			}
+		}
+	}
 	m.tracks, m.brands = tracks, brands
 	return m, nil
 }

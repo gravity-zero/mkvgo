@@ -29,6 +29,8 @@ type Opened struct {
 	SkippedHead int64
 	// Dropped are the tracks of an MP4 source its remux to Matroska leaves out, named when the caller asks for one.
 	Dropped []Dropped
+	// Cadence, by track ID, is the clock of a raw video stream, whose frames have no time but their rank at a rate.
+	Cadence map[uint64]Cadence
 	// measure, set while DurationMs is not known (an elementary stream states no length), reads the source through for it.
 	measure func(context.Context) (int64, error)
 }
@@ -49,6 +51,13 @@ func (s *Opened) MeasureEnd(ctx context.Context) error {
 	}
 	s.DurationMs, s.measure = end, nil
 	return nil
+}
+
+// Cadence is a frame rate that alone times a track: Num/Den frames per second when the stream states it so, else
+// Rate. A frame's time in milliseconds is its rank at that rate, rounded.
+type Cadence struct {
+	Num, Den uint64
+	Rate     float64
 }
 
 // Dropped is a track of a source a mux cannot take, by the source's own track ID.
@@ -170,10 +179,15 @@ func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format s
 	if hs, ok := e.Stream.(elementary.HeadSkipper); ok {
 		skipped = hs.SkippedHead()
 	}
+	clock := e.Stream
 	e.Close()
 	open := func() (Source, error) { return openElementary(ctx, path, fs, format, frameRate) }
 	src := lateSource(path, []mkv.Track{track}, open)
 	src.SkippedHead = skipped
+	if c, ok := clock.(elementary.Clocked); ok {
+		num, den, rate := c.FrameClock()
+		src.Cadence = map[uint64]Cadence{track.ID: {Num: num, Den: den, Rate: rate}}
+	}
 	return src, nil
 }
 

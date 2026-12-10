@@ -248,6 +248,11 @@ func h26xRateOK(rate float64) bool { return rate >= 0.001 && rate <= 1e6 }
 
 func (s *h26xStream) Track() mkv.Track { return s.track }
 
+// FrameClock is the clock the frames are timed by, see Clocked.
+func (s *h26xStream) FrameClock() (num, den uint64, rate float64) {
+	return uint64(s.tdDen), uint64(s.tdNum), s.rate
+}
+
 func (s *h26xStream) Next() (mkv.Block, error) {
 	for {
 		if len(s.queue) > 0 && s.queue[0].idx >= 0 {

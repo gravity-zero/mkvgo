@@ -155,6 +155,11 @@ func OpenOBU(r io.Reader, frameRate float64) (Stream, error) {
 
 func (s *obuStream) Track() mkv.Track { return s.track }
 
+// FrameClock is the clock the temporal units are timed by, see Clocked.
+func (s *obuStream) FrameClock() (num, den uint64, rate float64) {
+	return s.clock.num, s.clock.den, s.clock.rate
+}
+
 func (s *obuStream) Next() (mkv.Block, error) {
 	if s.err != nil {
 		return mkv.Block{}, s.err

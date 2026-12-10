@@ -397,6 +397,11 @@ func buildTrak(t *outTrack, mdatBase int64, co64 bool) ([]byte, uint32) {
 		}
 		tim = reconstructTiming(t.samples.samples, t.frameDurMs, mts, grid)
 	}
+	if t.cadence != nil && t.spec.video {
+		if exact, ok := t.cadence.timing(t.samples.samples); ok {
+			tim, mts = exact, t.cadence.timescale
+		}
+	}
 	durMedia := uint32(tim.total)
 	durMovie := durMedia
 	if mts != movieTimescale {

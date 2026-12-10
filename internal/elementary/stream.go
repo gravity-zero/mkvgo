@@ -34,6 +34,12 @@ var ErrTruncated = errors.New("the file is cut short inside a frame")
 // longest ADTS frame and two bytes. IVF and WAV are told from their first 12 bytes.
 const SniffLen = 1<<13 + 2
 
+// Clocked is a Stream whose frames have no time of their own: the n-th in display order is at n frames of one
+// rate, num/den frames per second when the stream states it so, else rate.
+type Clocked interface {
+	FrameClock() (num, den uint64, rate float64)
+}
+
 // Open reads r as the format SniffNamed gave. frameRate times a raw video stream that states no frame rate of its
 // own (0: none given); the other formats carry their times.
 func Open(format string, r io.ReadSeeker, frameRate float64) (Stream, error) {
