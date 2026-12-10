@@ -215,7 +215,8 @@ func CmdAddTrack(args []string) {
 	fmt.Printf("added track %s:%d → %s\n", input.SourcePath, input.TrackID, outPath)
 }
 
-// muxFlags are the flags of a command that muxes: what an MP4 output does with a track it cannot carry.
+// muxFlags are the flags of a command that muxes: what an MP4 output does with a track it cannot carry, and
+// whether an ASS/SSA track goes as plain text into an MP4 or a WebM.
 type muxFlags struct{ skip, flatten bool }
 
 func (m *muxFlags) bind(fl *cliFlags) {
@@ -226,5 +227,7 @@ func (m *muxFlags) bind(fl *cliFlags) {
 func (m *muxFlags) options() mkvgo.Options {
 	mo := mp4Options()
 	mo.SkipUnsupported, mo.FlattenStyledSubs = m.skip, m.flatten
-	return mkvgo.Options{Matroska: writeOptions(), MP4: mo}
+	wo := writeOptions()
+	wo.FlattenStyledSubs = m.flatten
+	return mkvgo.Options{Matroska: wo, MP4: mo}
 }

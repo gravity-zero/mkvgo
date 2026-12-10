@@ -699,6 +699,8 @@ type mergeSource struct {
 	only uint64
 	// open, when set, hands out the blocks of a source that is no Matroska file, in place of a reader on path.
 	open func() (assemble.Source, error)
+	// rewrites, by output track number, convert the blocks of a track whose codec the output changes.
+	rewrites map[uint64]cueRewrite
 }
 
 // input opens the source's blocks, numbered for the output.
@@ -712,6 +714,16 @@ func (s mergeSource) input(fs *mkv.FS) (assemble.Input, error) {
 		return assemble.Input{}, err
 	}
 	return assemble.Input{Source: f, Remap: s.remap}, nil
+}
+
+// rewriteOf is the rewrite a source gives the output track number n, nil when none does.
+func rewriteOf(sources []mergeSource, n uint64) cueRewrite {
+	for _, s := range sources {
+		if rw := s.rewrites[n]; rw != nil {
+			return rw
+		}
+	}
+	return nil
 }
 
 // storedOutOfOrder reports whether a source delivers several tracks through one reader: the case where a block
@@ -837,6 +849,11 @@ func streamMergeToWriter(ctx context.Context, mw *writer.MKVWriter, outScale int
 		}
 		if err != nil {
 			return nil, err
+		}
+		if rw := rewriteOf(sources, blk.TrackNumber); rw != nil {
+			if err := rw(&blk); err != nil {
+				return nil, err
+			}
 		}
 		ts := stats[blk.TrackNumber]
 		if ts == nil {

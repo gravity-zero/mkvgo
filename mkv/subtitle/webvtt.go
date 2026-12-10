@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/gravity-zero/mkvgo/internal/asstext"
 	"github.com/gravity-zero/mkvgo/internal/shown"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
@@ -149,39 +150,8 @@ func FlattenASSBlock(data []byte) string {
 	return flattenASSText(parts[8])
 }
 
-// flattenASSText strips ASS override blocks and converts the ASS line escapes.
-func flattenASSText(s string) string {
-	s = stripASSOverride(s)
-	s = strings.ReplaceAll(s, `\N`, "\n")
-	s = strings.ReplaceAll(s, `\n`, "\n")
-	s = strings.ReplaceAll(s, `\h`, " ")
-	return strings.TrimSpace(s)
-}
-
-// stripASSOverride removes ASS override blocks delimited by { and }.
-func stripASSOverride(s string) string {
-	if !strings.ContainsRune(s, '{') {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	depth := 0
-	for _, r := range s {
-		switch r {
-		case '{':
-			depth++
-		case '}':
-			if depth > 0 {
-				depth--
-			}
-		default:
-			if depth == 0 {
-				b.WriteRune(r)
-			}
-		}
-	}
-	return b.String()
-}
+// flattenASSText is an ASS dialogue text as plain text, trimmed.
+func flattenASSText(s string) string { return strings.TrimSpace(asstext.Text(s)) }
 
 // ShiftCues returns cues with every timestamp shifted by offsetMs (positive or
 // negative) - a virtual subtitle resync: no source is rewritten, the shift is

@@ -61,8 +61,15 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 	}
 	webm := strings.HasSuffix(strings.ToLower(opts.OutputPath), ".webm")
 	if webm {
+		rewrites, err := webmSubtitles(c, mkv.FlattenStyledSubsFrom(extra))
+		if err != nil {
+			return err
+		}
 		if err := checkWebMMux(c); err != nil {
 			return err
+		}
+		for i := range sources {
+			sources[i].rewrites = rewrites
 		}
 	}
 

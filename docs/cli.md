@@ -709,9 +709,9 @@ mkvgo mux [--frame-rate <fps>] [--skip-unsupported] [--flatten-subs] -o <out.mkv
 | `-o` | Output file path (required) |
 | `--frame-rate` | Frames per second of a raw video source that states no frame rate (refused without it); a source that states one keeps its own |
 | `--skip-unsupported` | MP4 output: drop a track an MP4 cannot carry, and say so, instead of refusing |
-| `--flatten-subs` | MP4 output: carry an ASS/SSA subtitle as plain text, its styling lost |
+| `--flatten-subs` | MP4 or WebM output: carry an ASS/SSA subtitle as plain text, its styling, positioning and karaoke lost (refused without it) |
 
-A source is told by its content. To any output: a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT), or an elementary file `demux` writes. To an MP4 output the tracks of an MP4/MOV keep their samples as they are, the others are written as `to-mp4` writes them, an ASS/SSA file and a track `to-mp4` cannot carry are refused, and tags an MP4 cannot store are left out (`--strict` refuses them). The track IDs are those `mkvgo tracks` lists; a bare `file` takes its only track. Each track keeps the default flag its source gives it.
+A source is told by its content. To any output: a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT), or an elementary file `demux` writes. To an MP4 output the tracks of an MP4/MOV keep their samples as they are, the others are written as `to-mp4` writes them, an ASS/SSA file and a track `to-mp4` cannot carry are refused, and tags an MP4 cannot store are left out (`--strict` refuses them). To a WebM output an SRT subtitle is converted to WebVTT, an ASS/SSA one too under `--flatten-subs`, a WebVTT one goes as it is, and a bitmap subtitle (PGS, VobSub) is refused. The track IDs are those `mkvgo tracks` lists; a bare `file` takes its only track. Each track keeps the default flag its source gives it.
 
 ```bash
 mkvgo mux -o output.mkv video.mp4:1 audio_eng.mkv:1 audio_jpn.aac subs.ass

@@ -253,20 +253,6 @@ func TestWebVTTFlattenToTx3g(t *testing.T) {
 	}
 }
 
-func TestFlattenASS(t *testing.T) {
-	cases := map[string]string{
-		`5,0,Default,Bob,0,0,0,,{\i1}Hi{\i0}\Nthere\hnow`: "Hi\nthere now",
-		`0,0,Default,,0,0,0,,plain`:                       "plain",
-		`0,0,Default,,0,0,0,,{\an8}top`:                   "top",
-		`malformed without enough fields`:                 "malformed without enough fields",
-	}
-	for in, want := range cases {
-		if got := string(flattenASS([]byte(in))); got != want {
-			t.Errorf("flattenASS(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestWVTTCueEncodeDecode(t *testing.T) {
 	s := encodeWVTTCue([]byte("Hello"))
 	if txt, ok := decodeWVTT(s); !ok || string(txt) != "Hello" {

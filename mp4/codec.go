@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/gravity-zero/mkvgo/internal/asstext"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 )
@@ -108,7 +109,7 @@ func subtitleCarriage(codec string, flatten, nativeWebVTT bool) (codecSpec, bool
 			return codecSpec{}, false
 		}
 		s := codecTable["srt"]
-		s.cueSample = func(p []byte) []byte { return encodeCue(flattenASS(p)) }
+		s.cueSample = func(p []byte) []byte { return encodeCue(asstext.Block(p)) }
 		return s, true
 	default:
 		return codecSpec{}, false

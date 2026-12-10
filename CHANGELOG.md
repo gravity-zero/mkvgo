@@ -24,6 +24,9 @@ there are any; an older version moves to its series' file in
 
 ### Added
 
+- `matroska.Mux` to a `.webm` converts an SRT track to WebVTT, and an ASS/SSA
+  track to plain WebVTT under the new `Options.FlattenStyledSubs`
+  (`mkvgo mux`/`edit --flatten-subs`); both were refused.
 - `matroska.Mux` and `AddTrack` take a text subtitle file (SRT, ASS/SSA,
   WebVTT) as a `TrackInput` source, told by its content; the track is the
   one `MergeSubtitle`/`MergeASS` add.
