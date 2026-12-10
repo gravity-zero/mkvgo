@@ -80,6 +80,8 @@ there are any; an older version moves to its series' file in
   and what to do; a Matroska source gave a bare "unexpected EOF".
 - `mkvgo edit` wrote a language to an MP4 as its bibliographic code (`fre`)
   where `edit-track` writes the terminology one (`fra`); both write `fra`.
+- `add-attachment`, `remove-attachment`, `reinterleave` and `to-webm` given
+  an MP4 say what to run instead.
 - A subtitle file saved as UTF-16 is refused by its encoding, with what to
   do; `MergeSubtitle` called it empty.
 

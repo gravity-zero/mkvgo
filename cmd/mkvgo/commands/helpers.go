@@ -742,3 +742,10 @@ func needValue(args []string, i *int) string {
 	}
 	return args[*i]
 }
+
+// refuseMP4 exits when source is an MP4/MOV, for a command that takes a Matroska/WebM, with what to run instead.
+func refuseMP4(cmd, source, instead string) {
+	if isMP4Content(source) {
+		Fatal(fmt.Sprintf("%s is an MP4/MOV and %s takes a Matroska/WebM: %s", source, cmd, instead))
+	}
+}

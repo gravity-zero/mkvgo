@@ -164,6 +164,7 @@ func CmdReinterleave(args []string) {
 	if outPath == "" {
 		FatalUsage("usage: " + CmdUsage["reinterleave"])
 	}
+	refuseMP4("reinterleave", source, "`mkvgo to-mp4` rewrites an MP4 with its media interleaved")
 	GuardOverwrite(outPath)
 	guardDistinct(outPath, source)
 	err := matroska.Reinterleave(cliCtx, source, outPath, writeOptions())

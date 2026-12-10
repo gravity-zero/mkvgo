@@ -22,6 +22,7 @@ func CmdAddAttachment(args []string) {
 		FatalUsage("usage: " + usage)
 	}
 	source, attPath = rest[0], rest[1]
+	refuseMP4("add-attachment", source, "an MP4 holds no attachment but a cover image; `mkvgo edit` with a Matroska output attaches files to its tracks ('{\"attachments\":{\"add\":[...]}}')")
 	guardOutput(outPath, source, attPath)
 
 	att, err := matroska.AttachmentFromFile(cliCtx, attPath)
@@ -55,6 +56,7 @@ func CmdRemoveAttachment(args []string) {
 		FatalUsage("usage: " + usage)
 	}
 	source, target := rest[0], rest[1]
+	refuseMP4("remove-attachment", source, "an MP4 holds no attachment but a cover image, which `mkvgo attachments` lists")
 	guardOutput(outPath, source)
 
 	// RemoveAttachment resolves the target BEFORE writing anything, so a bad

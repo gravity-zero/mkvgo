@@ -19,6 +19,7 @@ func CmdToWebM(args []string) {
 		FatalUsage("usage: mkvgo to-webm <input.mkv> <output.webm>")
 	}
 	src, dst := args[0], args[1]
+	refuseMP4("to-webm", src, "`mkvgo mux -o out.webm <file>:<trackID> ...` writes a WebM from the tracks of an MP4")
 	guardOutput(dst, src)
 
 	// Warn about the non-WebM elements this remux will drop, so the loss is
