@@ -56,6 +56,8 @@ func demuxFormatOf(t mkv.Track, raw bool) *demuxFormat {
 		f = oggOpusFormat(t)
 	case "vorbis":
 		f = oggVorbisFormat(t)
+	case "V_THEORA":
+		f = oggTheoraFormat(t)
 	case "pgs":
 		f = supFormat()
 	case "av1":
@@ -520,7 +522,7 @@ func supFormat() *demuxFormat {
 	}}
 }
 
-// --- Ogg: Opus, Vorbis -----------------------------------------------------------------------------------------
+// --- Ogg: Opus, Vorbis, Theora -----------------------------------------------------------------------------------------
 
 // oggStream writes one logical Ogg bitstream, a packet a page (or more, for a packet longer than one).
 type oggStream struct {
@@ -608,6 +610,51 @@ func oggCRC(b []byte) uint32 {
 		c = c<<8 ^ oggCRCTable[byte(c>>24)^x]
 	}
 	return c
+}
+
+// oggTheoraFormat writes an Ogg Theora file (.ogv): the three headers the CodecPrivate holds (Xiph-laced), then a
+// frame a page. A page's granule names its frame as Theora counts it: the keyframe it decodes from in the high
+// bits, the frames since in the low ones, the frame found from the block's time so a gap in the track stays one.
+func oggTheoraFormat(t mkv.Track) *demuxFormat {
+	headers, ok := xiphHeaders(t.CodecPrivate)
+	if !ok || len(headers) != 3 || len(headers[0]) < 42 || string(headers[0][:7]) != "\x80theora" {
+		return nil
+	}
+	id := headers[0]
+	frn, frd := int64(binary.BigEndian.Uint32(id[22:])), int64(binary.BigEndian.Uint32(id[26:]))
+	shift := uint(id[40]&3)<<3 | uint(id[41]>>5)
+	if frn <= 0 || frd <= 0 {
+		return nil
+	}
+	base := int64(0) // the count of the first frame: 1 from bitstream 3.2.1 on
+	if uint32(id[7])<<16|uint32(id[8])<<8|uint32(id[9]) >= 0x030201 {
+		base = 1
+	}
+	s := &oggStream{serial: uint32(t.ID)}
+	frame, key := int64(-1), int64(-1)
+	return &demuxFormat{ext: "ogv",
+		head: func(w io.Writer) error {
+			if err := s.page(w, headers[0], 0, 2); err != nil {
+				return err
+			}
+			if err := s.page(w, headers[1], 0, 0); err != nil {
+				return err
+			}
+			return s.page(w, headers[2], 0, 0)
+		},
+		frame: func(w io.Writer, blk mkv.Block, data []byte) error {
+			frame = max(frame+1, (max(blk.Timecode, 0)*frn+500*frd)/(1000*frd))
+			count := frame + base
+			if key < 0 || len(data) > 0 && data[0]&0xC0 == 0 { // an intra frame, or the first whatever it is
+				key = count
+			}
+			if count-key >= 1<<shift {
+				return cannotHold("the Theora frame at %d ms comes %d frames after its keyframe, more than the %d the stream's granule position counts", blk.Timecode, count-key, int64(1)<<shift-1)
+			}
+			return s.packet(w, data, key<<shift|(count-key))
+		},
+		end: s.end,
+	}
 }
 
 // oggOpusFormat writes an Ogg Opus file: the OpusHead the CodecPrivate holds, an OpusTags, then a packet a page,

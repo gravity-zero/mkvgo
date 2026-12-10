@@ -33,7 +33,16 @@ there are any; an older version moves to its series' file in
 - `Mux` and `AddTrack` read back the files `Demux` writes: ADTS (`.aac`),
   FLAC, Ogg Opus and Vorbis, WAV, ALAC in CAF, IVF, raw H.264 and HEVC
   (Annex-B), AV1 (`.obu`), MPEG-4 Part 2 (`.m4v`), PGS (`.sup`); and a VobSub
-  `.idx` with its `.sub`. A file cut short is refused.
+  `.idx` with its `.sub`. A file cut short is refused. H.264 coded as
+  fields is read a block a field, half a frame apart.
+- `Demux` writes a Theora track as an Ogg file (`.ogv`) a decoder reads,
+  and `Mux` and `AddTrack` read it back; it wrote the frames end to end
+  in a `.theora` file nothing could read.
+- `Mux` and `AddTrack` read MPEG audio (`.mp3`, `.mp2`), DTS (`.dts`, the
+  DTS-HD extensions with their core frame) and TrueHD/MLP elementary
+  streams, and MPEG-1 and MPEG-2 video (a block a frame, the two
+  pictures of a frame coded as fields together, a repeated field
+  counted in the times): the files `Demux` writes for those tracks.
 - A raw H.264 or HEVC source that does not open on a keyframe is muxed from
   its first one, the bytes left out reported through `Options.OnSkip`
   (`matroska` and, new, `mp4`); the CLI prints a note.

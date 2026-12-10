@@ -11,6 +11,11 @@ import (
 // fuzzOpened reads every frame open returns, checking the contract on hostile input: no panic, allocation bounded by
 // the caps rather than by lengths the input states, timecodes that never go back, no empty frame.
 func fuzzOpened(t *testing.T, b []byte, open func([]byte) (Stream, error)) {
+	fuzzOpenedFrames(t, b, true, open)
+}
+
+// fuzzOpenedFrames is fuzzOpened for a format whose frames are not all keyframes when allKeys is false.
+func fuzzOpenedFrames(t *testing.T, b []byte, allKeys bool, open func([]byte) (Stream, error)) {
 	costguard.Fuzz(t, len(b), func() {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
@@ -28,7 +33,7 @@ func fuzzOpened(t *testing.T, b []byte, open func([]byte) (Stream, error)) {
 			if err != nil {
 				break
 			}
-			if len(blk.Data) == 0 || blk.Timecode < last || blk.TrackNumber != 1 || !blk.Keyframe || blk.BlockTimecode != blk.Timecode {
+			if len(blk.Data) == 0 || blk.Timecode < last || blk.TrackNumber != 1 || allKeys && !blk.Keyframe || blk.BlockTimecode != blk.Timecode {
 				t.Fatalf("frame tc %d after %d, %d bytes", blk.Timecode, last, len(blk.Data))
 			}
 			last = blk.Timecode
@@ -58,8 +63,11 @@ func FuzzOpenOgg(f *testing.F) {
 	f.Add(oggFile(onePerPage([][]byte{ident, vorbisComment, setup, {0, 1}, {2, 2}, {0, 3}}, []int64{0, 0, 0, 0, 576, 1100})...))
 	f.Add(oggFile(onePerPage([][]byte{ident, vorbisComment, []byte("\x05vorbis"), {0, 1}}, []int64{0, 0, 0, 4410})...))
 	f.Add(oggFile(oggTestPage{packets: [][]byte{opusHead}, flags: 2}, oggTestPage{packets: [][]byte{opusTags, {0xFC}}, granule: -1, open: true}))
+	theora := append([]byte("\x80theora\x03\x02\x01"), make([]byte, 32)...)
+	theora[16], theora[19], theora[25], theora[29], theora[41] = 64, 48, 25, 1, 6<<5 // 64x48, 25 fps, a 6-bit keyframe shift
+	f.Add(oggFile(onePerPage([][]byte{theora, []byte("\x81theora"), []byte("\x82theora"), {0x00, 1}, {0x40, 2}, {0x40}}, []int64{0, 0, 0, 1 << 6, 1<<6 | 1, 1<<6 | 2})...))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		fuzzOpened(t, b, func(b []byte) (Stream, error) { return OpenOgg(bytes.NewReader(b)) })
+		fuzzOpenedFrames(t, b, false, func(b []byte) (Stream, error) { return OpenOgg(bytes.NewReader(b)) })
 	})
 }
 

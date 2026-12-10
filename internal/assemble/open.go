@@ -77,7 +77,7 @@ type Dropped struct {
 type MP4Opener func(ctx context.Context, path string, fs *mkv.FS, head []byte) (*Opened, error)
 
 // ErrUnknownFormat is a source that is none of the formats a mux reads.
-var ErrUnknownFormat = errors.New("the file is in no format a mux reads: it takes a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT, PGS .sup, VobSub .idx with its .sub) or an elementary stream (ADTS AAC, AC-3, E-AC-3, FLAC, Ogg Opus or Vorbis, WAV, CAF, IVF, H.264, HEVC, AV1 .obu, MPEG-4 .m4v)")
+var ErrUnknownFormat = errors.New("the file is in no format a mux reads: it takes a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT, PGS .sup, VobSub .idx with its .sub) or an elementary stream (ADTS AAC, AC-3, E-AC-3, MP3, MP2, DTS, TrueHD, MLP, FLAC, Ogg Opus, Vorbis or Theora, WAV, CAF, IVF, H.264, HEVC, AV1 .obu, MPEG-4 .m4v, MPEG-1/2 video)")
 
 // Open opens path as a Matroska/WebM file or, failing that, by its content as an MP4/MOV (through openMP4, which
 // may be nil), an elementary stream or a text subtitle file (SRT, ASS/SSA, WebVTT); a file that is none keeps the

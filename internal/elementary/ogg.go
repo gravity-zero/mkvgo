@@ -7,7 +7,8 @@ import (
 	"io"
 )
 
-// oggMaxPacket caps a packet reassembled across pages: Opus and Vorbis audio packets are kilobytes, a Vorbis setup header tens of them.
+// oggMaxPacket caps a packet reassembled across pages: audio packets are kilobytes, a setup header tens of them, a Theora frame
+// of a large picture hundreds.
 const oggMaxPacket = 4 << 20
 
 // oggPage is the packets completed on one page, with the page's granule position (-1 when none completes on it).
@@ -149,7 +150,7 @@ func (o *oggReader) headerPacket(what string) ([]byte, error) {
 	return pkt, nil
 }
 
-// OpenOgg reads an Ogg file holding one Opus or Vorbis stream, from its first packet.
+// OpenOgg reads an Ogg file holding one Opus, Vorbis or Theora stream, from its first packet.
 func OpenOgg(r io.Reader) (Stream, error) {
 	o := newOggReader(r)
 	first, err := o.headerPacket("first header")
@@ -161,10 +162,12 @@ func OpenOgg(r io.Reader) (Stream, error) {
 		return openOggOpus(o, first)
 	case "vorbis":
 		return openOggVorbis(o, first)
+	case "theora":
+		return openOggTheora(o, first)
 	case "unknown":
-		return nil, errors.New("the Ogg file holds a codec mkvgo does not know: only Opus and Vorbis are read from Ogg")
+		return nil, errors.New("the Ogg file holds a codec mkvgo does not know: only Opus, Vorbis and Theora are read from Ogg")
 	default:
-		return nil, fmt.Errorf("the Ogg file holds %s: only Opus and Vorbis are read from Ogg", oggCodecName[c])
+		return nil, fmt.Errorf("the Ogg file holds %s: only Opus, Vorbis and Theora are read from Ogg", oggCodecName[c])
 	}
 }
 
