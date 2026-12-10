@@ -299,6 +299,7 @@ func wavFormat(t mkv.Track) *demuxFormat {
 	big := t.Codec == "A_PCM/INT/BIG"
 	width := int(bits / 8)
 	var dataSizePos, total int64
+	var carry []byte // a big-endian sample a block ended inside, completed by the next
 	return &demuxFormat{ext: "wav",
 		head: func(w io.Writer) error {
 			tag := uint16(1)
@@ -336,16 +337,23 @@ func wavFormat(t mkv.Track) *demuxFormat {
 		},
 		frame: func(w io.Writer, _ mkv.Block, data []byte) error {
 			if big && width > 1 {
-				swapped := make([]byte, len(data))
-				for i := 0; i+width <= len(data); i += width {
+				in := append(carry, data...)
+				whole := len(in) - len(in)%width
+				swapped := make([]byte, whole)
+				for i := 0; i < whole; i += width {
 					for j := 0; j < width; j++ {
-						swapped[i+j] = data[i+width-1-j]
+						swapped[i+j] = in[i+width-1-j]
 					}
 				}
-				data = swapped
+				carry, data = append([]byte(nil), in[whole:]...), swapped
 			}
 			total += int64(len(data))
 			_, err := w.Write(data)
+			return err
+		},
+		end: func(w io.Writer) error { // a partial sample left at the end goes out as stored, as on the little-endian path
+			total += int64(len(carry))
+			_, err := w.Write(carry)
 			return err
 		},
 		finish: func(f io.WriteSeeker) error {
@@ -403,7 +411,7 @@ func adtsFormat(t mkv.Track) *demuxFormat {
 }
 
 // ascChannelConfig reads an AudioSpecificConfig's channelConfiguration; ok false for one in a program config
-// element (0), which ADTS cannot carry, or a config too short to hold it.
+// element (0) or above 7, which ADTS's 3-bit field cannot carry, or a config too short to hold it.
 func ascChannelConfig(asc []byte) (uint32, bool) {
 	var pos uint
 	bits := func(n uint) uint32 {
@@ -424,7 +432,7 @@ func ascChannelConfig(asc []byte) (uint32, bool) {
 		bits(24)
 	}
 	cc := bits(4)
-	return cc, cc > 0 && int((pos+7)>>3) <= len(asc)
+	return cc, cc > 0 && cc <= 7 && int((pos+7)>>3) <= len(asc)
 }
 
 // --- H.264 / HEVC: Annex-B -------------------------------------------------------------------------------------
@@ -481,9 +489,13 @@ func flacFormat(t mkv.Track) *demuxFormat {
 // --- PGS: .sup -------------------------------------------------------------------------------------------------
 
 // supFormat splits each block into its PGS segments and prefixes each with the .sup header: "PG", the presentation
-// and decoding timestamps (90 kHz; the decoding one 0, as players read it).
+// and decoding timestamps (90 kHz; the decoding one 0, as players read it). A block before 0 or past the 32 bits the
+// header gives the time (13 h 15 min 21 s) is refused rather than written at a wrapped time.
 func supFormat() *demuxFormat {
 	return &demuxFormat{ext: "sup", frame: func(w io.Writer, blk mkv.Block, data []byte) error {
+		if blk.Timecode < 0 || blk.Timecode > math.MaxUint32/90 {
+			return cannotHold("a .sup states a PGS time on 32 bits at 90 kHz, from 0 to %d ms, and this block is at %d ms", math.MaxUint32/90, blk.Timecode)
+		}
 		pts := uint32(blk.Timecode * 90)
 		for len(data) > 0 {
 			if len(data) < 3 {

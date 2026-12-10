@@ -422,7 +422,8 @@ func setLanguage(t *mkv.Track, language string) {
 
 // applyEdit runs an edit callback over c, then drops the BCP-47 tag of every track whose language the callback
 // changed but whose tag it left: the tag takes precedence, and would keep the old language in effect. A callback
-// that leaves a track of the file out, removed or renumbered, is refused: an edit copies the blocks as they are.
+// that leaves a track of the file out (removed or renumbered) or adds one is refused: an edit copies the blocks as
+// they are.
 func applyEdit(c *mkv.Container, edit func(*mkv.Container)) error {
 	before := make(map[uint64][2]string, len(c.Tracks))
 	ids := make([]uint64, 0, len(c.Tracks))
@@ -432,17 +433,26 @@ func applyEdit(c *mkv.Container, edit func(*mkv.Container)) error {
 	}
 	edit(c)
 	kept := make(map[uint64]bool, len(c.Tracks))
+	added := -1 // the first track not of the file, or a second entry of one
 	for i := range c.Tracks {
 		t := &c.Tracks[i]
-		kept[t.ID] = true
-		if b, ok := before[t.ID]; ok {
-			t.LanguageBCP47 = lang.Edited(b[0], b[1], t.Language, t.LanguageBCP47)
+		b, ok := before[t.ID]
+		if !ok || kept[t.ID] {
+			if added < 0 {
+				added = i
+			}
+			continue
 		}
+		kept[t.ID] = true
+		t.LanguageBCP47 = lang.Edited(b[0], b[1], t.Language, t.LanguageBCP47)
 	}
 	for _, id := range ids {
 		if !kept[id] {
 			return fmt.Errorf("an edit keeps the tracks of the file (track %d is left out, and its blocks would stay with no track to belong to): remove a track with remove-track or mux (RemoveTrack, Mux)", id)
 		}
+	}
+	if added >= 0 {
+		return fmt.Errorf("an edit keeps the tracks of the file (track %d is added, and no block of the file belongs to it): add a track with add-track or mux (AddTrack, Mux)", c.Tracks[added].ID)
 	}
 	return nil
 }

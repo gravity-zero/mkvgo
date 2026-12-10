@@ -84,6 +84,14 @@ there are any; an older version moves to its series' file in
   an MP4 say what to run instead.
 - A subtitle file saved as UTF-16 is refused by its encoding, with what to
   do; `MergeSubtitle` called it empty.
+- `Demux` keeps an AAC track's frames bare when its channel configuration is
+  above 7, which ADTS cannot state; it wrote a header naming other channels.
+- `Demux` of big-endian PCM completes a sample split across blocks before
+  turning it; it wrote zeros in its place and shifted the bytes after.
+- `Demux` of PGS refuses a block past 13 h 15 min 21 s (or before 0), which a
+  `.sup` header cannot time; it wrote it at a wrapped time. Use `--raw`.
+- `EditMetadata` and `EditInPlace` refuse an edit that adds a track; it was
+  written with no block. Use `AddTrack` or `Mux`.
 
 ## [0.75.0] - 2026-12-06
 
