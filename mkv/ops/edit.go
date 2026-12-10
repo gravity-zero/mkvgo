@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
@@ -107,6 +108,11 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err == nil {
+			assemble.TellSkips([]mkv.TrackInput{input}, map[string]*assemble.Opened{input.SourcePath: srcAdd}, mkv.OnSkipFrom(opts))
+		}
+	}()
 	addedTrack, err := srcAdd.Track(input.TrackID, input.SourcePath)
 	if err != nil {
 		return err

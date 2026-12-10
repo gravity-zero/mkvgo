@@ -24,6 +24,8 @@ type Opened struct {
 	Subtitle   *Subtitle // a text subtitle file, held whole; nil for any other source
 	// Open, when set, opens the blocks of a source that is no Matroska file.
 	Open func() (Source, error)
+	// SkippedHead is how many bytes a raw video source passed over to reach its first keyframe, 0 for none.
+	SkippedHead int64
 	// Dropped are the tracks of an MP4 source its remux to Matroska leaves out, named when the caller asks for one.
 	Dropped []Dropped
 }
@@ -142,9 +144,30 @@ func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format s
 		return nil, err
 	}
 	track := e.Track()
+	var skipped int64
+	if hs, ok := e.Stream.(elementary.HeadSkipper); ok {
+		skipped = hs.SkippedHead()
+	}
 	e.Close()
 	open := func() (Source, error) { return openElementary(ctx, path, fs, format, frameRate) }
-	return timedSource(ctx, []mkv.Track{track}, open)
+	src, err := timedSource(ctx, []mkv.Track{track}, open)
+	if err == nil {
+		src.SkippedHead = skipped
+	}
+	return src, err
+}
+
+// TellSkips reports, in the inputs' order, the head each raw video source passed over to reach its first keyframe.
+func TellSkips(inputs []mkv.TrackInput, opened map[string]*Opened, onSkip func(mkv.DamagedRange)) {
+	told := map[string]bool{}
+	for _, in := range inputs {
+		src := opened[in.SourcePath]
+		if onSkip == nil || src == nil || src.SkippedHead == 0 || told[in.SourcePath] {
+			continue
+		}
+		told[in.SourcePath] = true
+		onSkip(mkv.DamagedRange{StartOffset: 0, EndOffset: src.SkippedHead})
+	}
 }
 
 // timedSource reads a source through once for where its last frame ends, which the output declares before its blocks

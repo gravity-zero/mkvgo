@@ -47,7 +47,7 @@ type muxSource struct {
 // and reported through OnDrop (its ID the track's place in opts.Tracks). A mix of both goes through a temporary file
 // next to the output. Tags an MP4 cannot store are left out as RemuxToMP4 leaves them, refused under
 // Options.Strict. Attachments: one cover image (JPEG/PNG) when no source is an MP4/MOV, none otherwise.
-func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) error {
+func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) (err error) {
 	if err := oneopt.Check(extra); err != nil {
 		return err
 	}
@@ -66,6 +66,11 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) error {
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err == nil { // only once the output is written
+			assemble.TellSkips(opts.Tracks, opened, o.OnSkip)
+		}
+	}()
 	blocks := false
 	for _, src := range opened {
 		blocks = blocks || src.Subtitle == nil

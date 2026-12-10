@@ -42,17 +42,18 @@ type h26xStream struct {
 	rate         float64
 	depth        int // pictures that may precede another in stream order and follow it in display order
 
-	cur       *h26xAU
-	held      []byte // a NAL unit read that opens the next access unit, with its parse
-	heldInfo  h26xNAL
-	heldOff   int64
-	queue     []*h26xAU // stream order, not yet handed out
-	window    []*h26xAU // not yet ranked, current period
-	pendBytes int
-	nextIdx   int64
-	lastPOC   int64
-	ranked    bool // a picture of the current period was ranked
-	err       error
+	cur         *h26xAU
+	held        []byte // a NAL unit read that opens the next access unit, with its parse
+	heldInfo    h26xNAL
+	heldOff     int64
+	queue       []*h26xAU // stream order, not yet handed out
+	window      []*h26xAU // not yet ranked, current period
+	pendBytes   int
+	nextIdx     int64
+	lastPOC     int64
+	ranked      bool // a picture of the current period was ranked
+	skippedHead int64
+	err         error
 }
 
 // h26xLead is the stream's leading NAL units through the first picture's first slice, with their parses.
@@ -62,33 +63,112 @@ type h26xLead struct {
 	offs  []int64
 }
 
-// h26xReadLead reads the NAL units up to and including the first slice: what the track is described from.
-func h26xReadLead(n *h26xNALs, c h26xCodec) (h26xLead, error) {
-	var l h26xLead
+// HeadSkipper is a Stream that starts past the head of its file: SkippedHead is how many bytes it passed over to
+// reach its first keyframe, 0 when the file opens on it.
+type HeadSkipper interface{ SkippedHead() int64 }
+
+func (s *h26xStream) SkippedHead() int64 { return s.skippedHead }
+
+// h26xLeadAtKey is the lead of the stream's first keyframe and the offset it starts at when the stream does not open
+// on it (else 0). Passed over: a picture a decoder cannot start from that comes ahead of any parameter set (a stream
+// cut inside a group of pictures), with the units around it, then every picture that is no keyframe, its
+// parameter sets kept.
+func h26xLeadAtKey(n *h26xNALs, c h26xCodec, passed bool, opens func(nal []byte) int, key func(h26xLead) bool, again func()) (h26xLead, int64, error) {
+	var carry h26xLead
+	for {
+		l, dropped, err := h26xReadLead(n, c, carry, opens)
+		if err != nil {
+			if (passed || dropped) && errors.Is(err, ErrTruncated) {
+				err = fmt.Errorf("%s stream holds no keyframe, which a decoder needs to start: give a stream that holds one (%w)", c.name(), err)
+			}
+			return l, 0, err
+		}
+		passed = passed || dropped
+		if key(l) {
+			if !passed {
+				return l, 0, nil
+			}
+			at := l.offs[len(carry.nals)]
+			return h26xWithoutRepeats(l, len(carry.nals)), at, nil
+		}
+		passed, opens = true, nil
+		carry = h26xLead{}
+		for i, info := range l.infos {
+			if info.param {
+				carry.nals, carry.infos, carry.offs = append(carry.nals, l.nals[i]), append(carry.infos, info), append(carry.offs, l.offs[i])
+			}
+		}
+		again()
+	}
+}
+
+// What a NAL unit is to a stream's start: one a decoder can start from (a parameter set, a key picture), a picture
+// it cannot start from, or anything else.
+const (
+	h26xOther = iota
+	h26xOpensStream
+	h26xNoStart
+)
+
+// h26xWithoutRepeats is l without the first n units (parameter sets kept from pictures passed over) that l carries
+// again after them: the keyframe opens on its own, as in a stream that starts there.
+func h26xWithoutRepeats(l h26xLead, n int) h26xLead {
+	again := map[uint32]bool{}
+	for _, info := range l.infos[n:] {
+		if info.param {
+			again[info.paramKey] = true
+		}
+	}
+	var out h26xLead
+	for i := range l.nals {
+		if i < n && again[l.infos[i].paramKey] {
+			continue
+		}
+		out.nals, out.infos, out.offs = append(out.nals, l.nals[i]), append(out.infos, l.infos[i]), append(out.offs, l.offs[i])
+	}
+	return out
+}
+
+// h26xReadLead reads the NAL units up to and including the next slice, after those of carry: what the track is
+// described from. With opens, the units ahead of the first it accepts are passed over, which dropped reports.
+func h26xReadLead(n *h26xNALs, c h26xCodec, carry h26xLead, opens func(nal []byte) int) (l h26xLead, dropped bool, err error) {
+	l = carry
 	total := 0
+	for _, nal := range l.nals {
+		total += len(nal)
+	}
 	for {
 		nal, off, err := n.next()
 		if errors.Is(err, io.EOF) {
-			return l, fmt.Errorf("%s stream ends at byte %d before its first picture: %w", c.name(), n.src.off, ErrTruncated)
+			return l, dropped, fmt.Errorf("%s stream ends at byte %d before its first picture: %w", c.name(), n.src.off, ErrTruncated)
 		}
 		if err != nil {
-			return l, err
+			return l, dropped, err
+		}
+		if opens != nil && len(nal) > 0 {
+			switch k := opens(nal); {
+			case k == h26xOpensStream:
+				opens = nil
+			case k == h26xNoStart || dropped:
+				l, dropped = carry, true // a picture no decoder can start from: it goes, with what led to it
+				continue
+			}
 		}
 		info, err := c.parse(nal)
 		if err != nil {
 			if n.done && h26xCut(err) {
-				return l, fmt.Errorf("%s stream: %w: the NAL unit at byte %d stops at byte %d before the first picture is complete", c.name(), ErrTruncated, off, n.src.off)
+				return l, dropped, fmt.Errorf("%s stream: %w: the NAL unit at byte %d stops at byte %d before the first picture is complete", c.name(), ErrTruncated, off, n.src.off)
 			}
-			return l, fmt.Errorf("%s stream: NAL unit at byte %d: %w", c.name(), off, err)
+			return l, dropped, fmt.Errorf("%s stream: NAL unit at byte %d: %w", c.name(), off, err)
 		}
 		if total += len(nal); total > h26xMaxAU {
-			return l, fmt.Errorf("%s stream opens on %d bytes without a picture; give an %s elementary stream (Annex-B)", c.name(), total, c.name())
+			return l, dropped, fmt.Errorf("%s stream opens on %d bytes without a picture; give an %s elementary stream (Annex-B)", c.name(), total, c.name())
 		}
 		l.nals = append(l.nals, append([]byte(nil), nal...))
 		l.infos = append(l.infos, info)
 		l.offs = append(l.offs, off)
 		if info.kind == h26xSlice {
-			return l, nil
+			return l, dropped, nil
 		}
 	}
 }
@@ -317,4 +397,16 @@ func (s *h26xStream) flushWindow() {
 		s.rankMin()
 	}
 	s.ranked = false
+}
+
+// h26xOpenNALs places n on the stream's first NAL unit. cut reports a stream that does not open on a start code, as
+// one cut inside a NAL unit does: the bytes up to its first start code are passed over. ok is false when it holds none.
+func h26xOpenNALs(n *h26xNALs) (cut, ok bool) {
+	if n.open() {
+		return false, true
+	}
+	if _, _, err := n.next(); err != nil || n.done {
+		return true, false
+	}
+	return true, true
 }

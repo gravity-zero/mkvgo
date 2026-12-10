@@ -461,19 +461,28 @@ func OpenH264(r io.Reader, frameRate float64) (Stream, error) {
 	if frameRate != 0 && !h26xRateOK(frameRate) {
 		return nil, fmt.Errorf("frame rate %v cannot time frames; give one between 0.001 and 1000000 frames per second, or 0 to take the stream's", frameRate)
 	}
-	if !s.nals.open() {
-		return nil, errors.New("not an H.264 elementary stream: it does not open on a start code; give an H.264 stream in Annex-B (.h264)")
+	cut, ok := h26xOpenNALs(&s.nals)
+	if !ok {
+		return nil, errors.New("not an H.264 elementary stream: it holds no start code; give an H.264 stream in Annex-B (.h264)")
 	}
 	c := &avcCodec{sps: map[uint32]*avcSPS{}, pps: map[uint32]avcPPS{}}
 	s.codec = c
-	lead, err := h26xReadLead(&s.nals, c)
+	// A stream cut inside a group of pictures starts at its first IDR picture: what comes before cannot be decoded.
+	opens := func(nal []byte) int {
+		switch t := nal[0] & 0x1F; {
+		case t == 5 || t == 7:
+			return h26xOpensStream
+		case t >= 1 && t <= 4:
+			return h26xNoStart
+		}
+		return h26xOther
+	}
+	lead, skipped, err := h26xLeadAtKey(&s.nals, c, cut, opens, func(h26xLead) bool { return c.prev.nalType == 5 }, func() {})
 	if err != nil {
 		return nil, err
 	}
+	s.skippedHead = skipped
 	first := c.prev
-	if first.nalType != 5 {
-		return nil, errors.New("H.264 stream opens on a picture that is not an IDR, which no decoder can start from; cut the stream so it opens on an IDR picture (a keyframe)")
-	}
 	sps := c.sps[c.pps[first.pps].sps]
 	c.track = sps
 	if err := h26xOpen(s, lead); err != nil {

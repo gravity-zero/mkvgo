@@ -34,6 +34,9 @@ there are any; an older version moves to its series' file in
   FLAC, Ogg Opus and Vorbis, WAV, ALAC in CAF, IVF, raw H.264 and HEVC
   (Annex-B), AV1 (`.obu`), MPEG-4 Part 2 (`.m4v`), PGS (`.sup`); and a VobSub
   `.idx` with its `.sub`. A file cut short is refused.
+- A raw H.264 or HEVC source that does not open on a keyframe is muxed from
+  its first one, the bytes left out reported through `Options.OnSkip`
+  (`matroska` and, new, `mp4`); the CLI prints a note.
 - `TrackInput.FrameRate` times a raw video file that states no frame rate,
   refused without it; `mkvgo mux --frame-rate`, `frame_rate` in `edit`'s
   `add_tracks`.

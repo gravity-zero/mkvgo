@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -92,5 +93,39 @@ func TestMuxReportsProgressOnASourceThatIsNoMatroska(t *testing.T) {
 		}}))
 	if calls == 0 || total == 0 || last != total {
 		t.Fatalf("%d progress calls ending at %d of %d, want some, ending at the whole", calls, last, total)
+	}
+}
+
+// TestMuxStartsARawVideoAtItsFirstKeyframe: a raw H.264 file cut inside its first group of pictures is muxed from
+// its next keyframe, and the head left out is reported once the mux has succeeded.
+func TestMuxStartsARawVideoAtItsFirstKeyframe(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	src := filepath.Join("..", "..", "internal", "testdata", "gop2s_aac.mkv")
+	mustNil(t, Demux(ctx, mkv.DemuxOptions{SourcePath: src, OutputDir: dir, TrackIDs: []uint64{1}}))
+	raw, err := os.ReadFile(filepath.Join(dir, "1.h264"))
+	mustNil(t, err)
+	frames := framesOfTrack(t, src, 1)
+	second := -1
+	for i, f := range frames[1:] {
+		if f.Keyframe {
+			second = i + 1
+			break
+		}
+	}
+	if second < 0 {
+		t.Skip("the fixture holds one keyframe")
+	}
+	cut := filepath.Join(dir, "cut.h264")
+	mustNil(t, os.WriteFile(cut, raw[len(raw)/100+64:], 0o644)) // inside the first group of pictures
+	var skips []mkv.DamagedRange
+	out := filepath.Join(dir, "out.mkv")
+	mustNil(t, Mux(ctx, mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: cut}}}, mkv.Options{OnSkip: func(r mkv.DamagedRange) { skips = append(skips, r) }}))
+	got := framesOfTrack(t, out, 1)
+	if len(skips) != 1 || skips[0].StartOffset != 0 || skips[0].EndOffset <= 0 {
+		t.Fatalf("skips %+v, want the head left out reported once", skips)
+	}
+	if len(got) != len(frames)-second || !got[0].Keyframe || !bytes.Equal(got[0].Data, frames[second].Data) {
+		t.Fatalf("%d frames, the first key %v; want the %d from the source's second keyframe on", len(got), got[0].Keyframe, len(frames)-second)
 	}
 }

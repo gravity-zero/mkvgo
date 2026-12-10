@@ -132,6 +132,9 @@ type Options struct {
 	// without any sample fails the remux with mkv.ErrSourceTruncated instead,
 	// unless SkipUnsupported drops it.
 	OnTruncated func(Truncation)
+	// OnSkip, when non-nil, is called by Mux, after it succeeds, for a raw video source (.h264, .hevc) that does not
+	// open on a keyframe: the bytes from StartOffset to EndOffset, ahead of its first keyframe, are left out.
+	OnSkip func(mkv.DamagedRange)
 	// FastStart writes the moov box before the mdat box ("fast start"), so a
 	// player can begin without first reading to the end of the file - useful for
 	// progressive HTTP streaming. From a local source the output is written in

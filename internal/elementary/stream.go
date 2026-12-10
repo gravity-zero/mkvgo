@@ -94,6 +94,15 @@ func SniffNamed(head []byte, name string) string {
 	case sniffOBU(head):
 		return "obu"
 	}
+	// A raw H.264 or HEVC file cut inside a group of pictures opens on no parameter set: its name tells it.
+	if bytes.Contains(head, h26xStartCode) {
+		switch strings.ToLower(filepath.Ext(name)) {
+		case ".h264", ".264", ".avc":
+			return "h264"
+		case ".hevc", ".h265", ".265":
+			return "hevc"
+		}
+	}
 	return ""
 }
 

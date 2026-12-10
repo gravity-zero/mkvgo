@@ -444,7 +444,7 @@ func TestH264Refusals(t *testing.T) {
 		want   string
 	}{
 		{"no start code", []byte("RIFF....WAVE"), "give an H.264 stream in Annex-B"},
-		{"no IDR first", h26xAnnexB(sps, pps, h26xAVCSlice(false, 2, 0, 1, 2, 0, 0, false, 1)), "cut the stream so it opens on an IDR"},
+		{"no IDR first", h26xAnnexB(sps, pps, h26xAVCSlice(false, 2, 0, 1, 2, 0, 0, false, 1)), "holds no keyframe"},
 		{"no PPS", h26xAnnexB(sps, idr), "PPS 0, which the stream has not carried"},
 		{"field picture", h26xAnnexB(h26xAVCSPS(interlaced), pps, h26xAVCSlice(true, 3, 2, 0, 0, 0, 0, true, 1)), "mux the track from the container it came from"},
 		{"SPS change", h26xAnnexB(sps, pps, idr, h26xAVCSPS(bigger), pps, idr), "cut the stream there and give each part as its own track"},

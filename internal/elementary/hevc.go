@@ -503,18 +503,27 @@ func OpenHEVC(r io.Reader, frameRate float64) (Stream, error) {
 	if frameRate != 0 && !h26xRateOK(frameRate) {
 		return nil, fmt.Errorf("frame rate %v cannot time frames; give one between 0.001 and 1000000 frames per second, or 0 to take the stream's", frameRate)
 	}
-	if !s.nals.open() {
-		return nil, errors.New("not an HEVC elementary stream: it does not open on a start code; give an HEVC stream in Annex-B (.hevc)")
+	cut, ok := h26xOpenNALs(&s.nals)
+	if !ok {
+		return nil, errors.New("not an HEVC elementary stream: it holds no start code; give an HEVC stream in Annex-B (.hevc)")
 	}
 	c := &hevcCodec{vpsTiming: map[uint32][2]uint32{}, sps: map[uint32]*hevcSPS{}, pps: map[uint32]hevcPPS{}, firstPic: true}
 	s.codec = c
-	lead, err := h26xReadLead(&s.nals, c)
+	// A stream cut inside a group of pictures starts at its first IRAP picture (IDR, CRA or BLA).
+	opens := func(nal []byte) int {
+		switch t := nal[0] >> 1 & 0x3F; {
+		case t >= 16 && t <= 21 || t == 32 || t == 33:
+			return h26xOpensStream
+		case t <= 9:
+			return h26xNoStart
+		}
+		return h26xOther
+	}
+	lead, skipped, err := h26xLeadAtKey(&s.nals, c, cut, opens, func(l h26xLead) bool { return l.infos[len(l.infos)-1].key }, func() { c.firstPic = true })
 	if err != nil {
 		return nil, err
 	}
-	if !lead.infos[len(lead.infos)-1].key {
-		return nil, errors.New("HEVC stream opens on a picture that is not an IRAP (IDR, CRA or BLA), which no decoder can start from; cut the stream so it opens on a keyframe")
-	}
+	s.skippedHead = skipped
 	sps := c.sps[c.pps[c.lastPPS].sps]
 	c.track = sps
 	if err := h26xOpen(s, lead); err != nil {

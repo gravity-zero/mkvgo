@@ -271,7 +271,7 @@ func TestHEVCRefusals(t *testing.T) {
 		frames int
 	}{
 		{"no start code", []byte("DKIF"), "give an HEVC stream in Annex-B", 0},
-		{"no IRAP first", h26xHEVCStream(h26xHEVCDefaults(), h26xHEVCSlice(1, true, false, 0, 1, 3, 1)), "cut the stream so it opens on a keyframe", 0},
+		{"no IRAP first", h26xHEVCStream(h26xHEVCDefaults(), h26xHEVCSlice(1, true, false, 0, 1, 3, 1)), "holds no keyframe", 0},
 		{"field pictures", h26xHEVCStream(fields), "mux the track from the container it came from", 0},
 		{"SPS change", h26xHEVCStream(h26xHEVCDefaults(), h26xHEVCSlice(19, true, false, 0, 2, 0, 1), h26xHEVCSPS(wider)), "give each part as its own track", 1},
 		{"reserved type", h26xHEVCStream(h26xHEVCDefaults(), h26xHEVCSlice(19, true, false, 0, 2, 0, 1), h26xHEVCSlice(22, true, false, 0, 2, 0, 1)), "reserved NAL unit type 22", 0},

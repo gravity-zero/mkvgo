@@ -224,10 +224,18 @@ func (m *muxFlags) bind(fl *cliFlags) {
 	fl.Bool(&m.flatten, "--flatten-subs", "-flatten-subs")
 }
 
+// tellSkippedHead prints, on stderr, the head of a raw video source a mux left out.
+func tellSkippedHead(r matroska.DamagedRange) {
+	ClearProgress()
+	fmt.Fprintf(os.Stderr, "note: a raw video source does not open on a keyframe: its first %d bytes, ahead of the first keyframe, are left out\n", r.EndOffset-r.StartOffset)
+}
+
 func (m *muxFlags) options() mkvgo.Options {
 	mo := mp4Options()
+	mo.OnSkip = tellSkippedHead
 	mo.SkipUnsupported, mo.FlattenStyledSubs = m.skip, m.flatten
 	wo := writeOptions()
 	wo.FlattenStyledSubs = m.flatten
+	wo.OnSkip = tellSkippedHead
 	return mkvgo.Options{Matroska: wo, MP4: mo}
 }

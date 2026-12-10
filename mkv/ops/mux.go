@@ -33,6 +33,11 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err == nil { // only once the output is written
+			assemble.TellSkips(opts.Tracks, opened, mkv.OnSkipFrom(extra))
+		}
+	}()
 	tracks, trackMap, err := buildMuxTracks(opts.Tracks, opened)
 	if err != nil {
 		return err
