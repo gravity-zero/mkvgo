@@ -54,6 +54,8 @@ type avcCodec struct {
 	rbsp  []byte
 	prev  avcSlice
 	slice bool // prev holds a slice
+	// firstField: the picture prev belongs to is a field whose frame's other field has not come
+	firstField bool
 	// order-count state (8.2.1)
 	prevRefMsb, prevRefLsb int64
 	prevFrameNum           uint32
@@ -354,17 +356,20 @@ func (c *avcCodec) parseSlice(nal []byte) (h26xNAL, error) {
 	if r.err {
 		return info, h26xShort("its slice header is cut short")
 	}
-	if sl.field {
-		return info, errors.New("it is a field-coded picture (field_pic_flag), which is not supported: only progressive and MBAFF frames are; give the stream as frames, or mux the track from the container it came from")
-	}
 	sl.intra = sl.sliceType%5 == 2 || sl.sliceType%5 == 4
-	info.intra, info.key = sl.intra, sl.nalType == 5
+	info.intra = sl.intra
 	info.newPic = !c.slice || c.newPicture(sl)
-	c.prev, c.slice = sl, true
 	if info.newPic {
+		// A field is the second of its frame when the picture before it is that frame's other field, alone so far.
+		info.field = sl.field
+		info.second = c.slice && c.firstField && sl.field && sl.bottom != c.prev.bottom && sl.frameNum == c.prev.frameNum &&
+			(sl.nalType != 5 || c.prev.nalType == 5)
+		c.firstField = sl.field && !info.second
 		info.poc = c.order(sl, sps)
-		info.newPeriod = sl.nalType == 5
+		info.key = sl.nalType == 5 && !info.second
+		info.newPeriod = info.key
 	}
+	c.prev, c.slice = sl, true
 	return info, nil
 }
 
@@ -384,7 +389,7 @@ func (c *avcCodec) newPicture(sl avcSlice) bool {
 	return false
 }
 
-// order derives the frame's picture order count, the lower of its two fields' (8.2.1). A memory management
+// order derives the picture's order count: a frame's is the lower of its two fields', a field's its own (8.2.1). A memory management
 // operation 5 is not seen: it would need the whole slice header.
 func (c *avcCodec) order(sl avcSlice, sps *avcSPS) int64 {
 	idr := sl.nalType == 5
@@ -450,6 +455,12 @@ func (c *avcCodec) order(sl avcSlice, sps *avcSPS) int64 {
 		}
 		bottom = top
 	}
+	switch {
+	case sl.field && sl.bottom:
+		return bottom
+	case sl.field:
+		return top
+	}
 	return min(top, bottom)
 }
 
@@ -492,17 +503,26 @@ func OpenH264(r io.Reader, frameRate float64) (Stream, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A stream that opens on a field is clocked in fields, each a block half a frame long; one that opens on a frame
+	// in frames, a field in it falling half a frame after the picture before it.
+	perFrame := uint64(2)
+	if s.fieldClock = first.field; s.fieldClock {
+		perFrame = 1
+	}
 	switch {
 	case sps.timing && sps.fixedRate:
-		s.setTicks(sps.scale, 2*uint64(sps.units))
+		s.setTicks(sps.scale, perFrame*uint64(sps.units))
 	case h26xRateOK(frameRate):
-		s.setRate(0, 0, frameRate)
+		s.setRate(0, 0, frameRate*float64(2/perFrame))
 	case sps.timing: // not marked fixed, as most encoders leave it: the stream's own clock, which frameRate overrides
-		s.setTicks(sps.scale, 2*uint64(sps.units))
+		s.setTicks(sps.scale, perFrame*uint64(sps.units))
 	default:
 		return nil, ErrNoFrameRate
 	}
 	s.depth = sps.reorderDepth()
+	if !sps.frameMbsOnly {
+		s.depth = 2*s.depth + 1 // the depth is stated in frames, and each may come as two pictures
+	}
 	w, h := sps.width, sps.height
 	s.track = mkv.Track{ID: 1, Type: mkv.VideoTrack, Codec: "h264", CodecPrivate: avcC, Width: &w, Height: &h, DefaultDurationNs: s.track.DefaultDurationNs}
 	return s, nil

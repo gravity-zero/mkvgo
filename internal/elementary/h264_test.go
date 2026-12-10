@@ -446,7 +446,6 @@ func TestH264Refusals(t *testing.T) {
 		{"no start code", []byte("RIFF....WAVE"), "give an H.264 stream in Annex-B"},
 		{"no IDR first", h26xAnnexB(sps, pps, h26xAVCSlice(false, 2, 0, 1, 2, 0, 0, false, 1)), "holds no keyframe"},
 		{"no PPS", h26xAnnexB(sps, idr), "PPS 0, which the stream has not carried"},
-		{"field picture", h26xAnnexB(h26xAVCSPS(interlaced), pps, h26xAVCSlice(true, 3, 2, 0, 0, 0, 0, true, 1)), "mux the track from the container it came from"},
 		{"SPS change", h26xAnnexB(sps, pps, idr, h26xAVCSPS(bigger), pps, idr), "cut the stream there and give each part as its own track"},
 		{"data partition", h26xAnnexB(sps, pps, idr, []byte{0x42, 0x80}), "re-encode the stream without data partitioning"},
 		{"forbidden bit", h26xAnnexB(sps, pps, idr, []byte{0x81, 0x80}), "not an H.264 NAL unit"},
@@ -597,6 +596,163 @@ func TestH264ResumesAtTheKeyframeAfterMissingPictures(t *testing.T) {
 	spans := s.(DamageSkipper).Skipped()
 	if len(spans) != 1 || spans[0].Start <= 0 || spans[0].End != int64(len(head))+4 { // past the start code
 		t.Fatalf("spans %+v, want one that ends at byte %d, the next keyframe's access unit", spans, len(head)+4)
+	}
+}
+
+// h26xAVCField is a slice of a field picture: its parity beside what h26xAVCSlice takes, POC type 0 or 2.
+func h26xAVCField(idr bool, refIdc byte, sliceType, frameNum, lsb, pocType uint32, bottom bool, payload byte) []byte {
+	w := &h26xBitWriter{}
+	w.ue(0)
+	w.ue(sliceType + 5)
+	w.ue(0)
+	w.u(4, uint64(frameNum))
+	w.u(1, 1)
+	if bottom {
+		w.u(1, 1)
+	} else {
+		w.u(1, 0)
+	}
+	if idr {
+		w.ue(0)
+	}
+	if pocType == 0 {
+		w.u(6, uint64(lsb))
+	}
+	w.u(8, uint64(payload))
+	t := byte(1)
+	if idr {
+		t = 5
+	}
+	return h26xNALUnit([]byte{refIdc<<5 | t}, w.trailing())
+}
+
+// h26xFieldStream opens a field-capable stream at 25 frames per second on its SPS and PPS, then the slices.
+func h26xFieldStream(t *testing.T, pocType uint32, slices ...[]byte) (Stream, []Frame264) {
+	t.Helper()
+	o := h26xAVCDefaults()
+	o.frameMbsOnly, o.pocType = false, pocType
+	s, err := OpenH264(bytes.NewReader(h26xAnnexB(append([][]byte{h26xAVCSPS(o), h26xAVCPPS()}, slices...)...)), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames, err := h26xReadAll(t, s)
+	if err != nil {
+		t.Fatalf("%v after %d blocks", err, len(frames))
+	}
+	if sp := s.(DamageSkipper).Skipped(); len(sp) != 0 {
+		t.Fatalf("spans left out: %+v", sp)
+	}
+	return s, frames
+}
+
+// TestH264FieldPicturesAreABlockEach: a field-coded stream gives a block a field, half a frame apart in display
+// order, the keyframe the first field of an IDR picture alone, and a clock that counts fields.
+func TestH264FieldPicturesAreABlockEach(t *testing.T) {
+	type f struct {
+		idr    bool
+		ref    byte
+		typ    uint32
+		fn     uint32
+		lsb    uint32
+		bottom bool
+		ms     int64
+	}
+	// I0 P3 B1 B2 as field pairs, top first: the order count twice the display rank of the frame, the bottom one more.
+	fields := []f{{true, 3, 2, 0, 0, false, 0}, {false, 3, 0, 0, 1, true, 20},
+		{false, 2, 0, 1, 12, false, 120}, {false, 2, 0, 1, 13, true, 140},
+		{false, 0, 1, 2, 4, false, 40}, {false, 0, 1, 2, 5, true, 60},
+		{false, 0, 1, 2, 8, false, 80}, {false, 0, 1, 2, 9, true, 100}}
+	var slices [][]byte
+	for i, x := range fields {
+		slices = append(slices, h26xAVCField(x.idr, x.ref, x.typ, x.fn, x.lsb, 0, x.bottom, byte(i+1)))
+	}
+	s, got := h26xFieldStream(t, 0, slices...)
+	if len(got) != len(fields) {
+		t.Fatalf("%d blocks, want one a field, %d", len(got), len(fields))
+	}
+	for i, g := range got {
+		if g.tc != fields[i].ms || g.key != (i == 0) {
+			t.Errorf("field %d: at %d ms, key %v; want %d ms, key %v", i, g.tc, g.key, fields[i].ms, i == 0)
+		}
+	}
+	if num, den, _ := s.(Clocked).FrameClock(); num != 50*den {
+		t.Errorf("clock %d/%d, want 50 fields per second", num, den)
+	}
+	if d := s.Track().DefaultDurationNs; d != 20_000_000 {
+		t.Errorf("DefaultDuration %d ns, want a field's, 20 ms", d)
+	}
+}
+
+// TestH264SecondFieldOfAnIDRPictureIsNoKeyframe: the two fields of an IDR picture, both IDR slices, are two blocks of
+// which the first alone is a keyframe; the second does not open a display period of its own.
+func TestH264SecondFieldOfAnIDRPictureIsNoKeyframe(t *testing.T) {
+	_, got := h26xFieldStream(t, 0,
+		h26xAVCField(true, 3, 2, 0, 0, 0, false, 1), h26xAVCField(true, 3, 2, 0, 1, 0, true, 2),
+		h26xAVCField(false, 2, 0, 1, 2, 0, false, 3), h26xAVCField(false, 2, 0, 1, 3, 0, true, 4))
+	if len(got) != 4 || !got[0].key || got[1].key || got[2].key || got[3].key {
+		t.Fatalf("blocks %d, keys %v; want four, the first alone a keyframe", len(got), []bool{got[0].key, got[1].key})
+	}
+	for i, g := range got {
+		if g.tc != int64(i)*20 {
+			t.Errorf("field %d at %d ms, want %d", i, g.tc, i*20)
+		}
+	}
+}
+
+// TestH264FieldsOfOneOrderCountAreNotDamage: under order count type 2 the two fields of a frame share their count;
+// the second is timed after the first, not taken for a picture that displays too early.
+func TestH264FieldsOfOneOrderCountAreNotDamage(t *testing.T) {
+	_, got := h26xFieldStream(t, 2,
+		h26xAVCField(true, 3, 2, 0, 0, 2, true, 1), h26xAVCField(false, 3, 0, 0, 0, 2, false, 2),
+		h26xAVCField(false, 2, 0, 1, 0, 2, true, 3), h26xAVCField(false, 2, 0, 1, 0, 2, false, 4))
+	if len(got) != 4 {
+		t.Fatalf("%d blocks, want 4", len(got))
+	}
+	for i, g := range got {
+		if g.tc != int64(i)*20 {
+			t.Errorf("field %d at %d ms, want %d", i, g.tc, i*20)
+		}
+	}
+}
+
+// TestH264MixesFramesAndFieldPairs: a stream that opens on a frame keeps the frame clock; a field pair after it
+// takes the time of one frame, its second field half a frame after the first.
+func TestH264MixesFramesAndFieldPairs(t *testing.T) {
+	frame := func(idr bool, ref byte, typ, fn, lsb uint32, payload byte) []byte { // field_pic_flag 0
+		w := &h26xBitWriter{}
+		w.ue(0)
+		w.ue(typ + 5)
+		w.ue(0)
+		w.u(4, uint64(fn))
+		w.u(1, 0)
+		if idr {
+			w.ue(0)
+		}
+		w.u(6, uint64(lsb))
+		w.u(8, uint64(payload))
+		nal := byte(1)
+		if idr {
+			nal = 5
+		}
+		return h26xNALUnit([]byte{ref<<5 | nal}, w.trailing())
+	}
+	s, got := h26xFieldStream(t, 0, frame(true, 3, 2, 0, 0, 1),
+		h26xAVCField(false, 2, 0, 1, 2, 0, false, 2), h26xAVCField(false, 2, 0, 1, 3, 0, true, 3),
+		frame(false, 2, 0, 2, 4, 4))
+	want := []int64{0, 40, 60, 80}
+	if len(got) != len(want) {
+		t.Fatalf("%d blocks, want %d", len(got), len(want))
+	}
+	for i, g := range got {
+		if g.tc != want[i] {
+			t.Errorf("picture %d at %d ms, want %d", i, g.tc, want[i])
+		}
+	}
+	if num, den, _ := s.(Clocked).FrameClock(); num != 25*den {
+		t.Errorf("clock %d/%d, want the 25 frames per second the stream opens at", num, den)
+	}
+	if d := s.Track().DefaultDurationNs; d != 40_000_000 {
+		t.Errorf("DefaultDuration %d ns, want a frame's, 40 ms", d)
 	}
 }
 

@@ -210,6 +210,8 @@ type h26xNAL struct {
 	intra     bool   // the slice is intra
 	poc       int64  // the picture's order count, when newPic
 	newPeriod bool   // the order count restarts here: the display order before it is closed
+	field     bool   // the picture is one field of a frame (H.264 field_pic_flag), when newPic
+	second    bool   // that field is the second of a frame whose first precedes it
 }
 
 // h26xCodec parses one codec's NAL units in stream order, keeping the parameter sets and order-count state.

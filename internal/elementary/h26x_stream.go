@@ -25,7 +25,9 @@ type h26xAU struct {
 	intra     bool // every slice intra
 	poc       int64
 	newPeriod bool
-	idx       int64 // display rank, -1 until known
+	second    bool  // the second field of a frame
+	halves    int64 // how long it displays, in half frames: 2, or 1 for a field
+	idx       int64 // where it displays, in half frames from the first picture, -1 until known
 }
 
 // h26xStream is an H.264 or HEVC Annex-B stream read as a Stream. Access units are handed out in stream (decode)
@@ -40,7 +42,8 @@ type h26xStream struct {
 	// the clock: rank idx is at idx*1000*tdNum/tdDen ms when exact, else idx*1000/rate
 	tdNum, tdDen uint32
 	rate         float64
-	depth        int // pictures that may precede another in stream order and follow it in display order
+	fieldClock   bool // the clock counts fields, not frames: the stream opens on one
+	depth        int  // pictures that may precede another in stream order and follow it in display order
 
 	cur         *h26xAU
 	held        []byte // a NAL unit read that opens the next access unit, with its parse
@@ -253,14 +256,22 @@ func (s *h26xStream) setTicks(scale uint32, units uint64) {
 	s.setRate(0, 0, float64(scale)/float64(units))
 }
 
-// ms is the time of display rank idx, from the rank, never accumulated.
+// ms is the time of the picture that displays idx half frames after the first, from that count, never accumulated.
 func (s *h26xStream) ms(idx int64) int64 {
-	if s.tdNum > 0 && s.tdDen > 0 {
-		if v, ok := scaleMs(idx, s.tdNum, s.tdDen); ok {
+	num, den, rate := s.tdNum, uint64(s.tdDen), s.rate
+	switch {
+	case s.fieldClock: // the clock's unit is the field already
+	case idx%2 == 0:
+		idx /= 2
+	default: // a field in a stream clocked in frames
+		den, rate = 2*den, 2*rate
+	}
+	if num > 0 && den > 0 && den <= math.MaxUint32 {
+		if v, ok := scaleMs(idx, num, uint32(den)); ok {
 			return v
 		}
 	}
-	return int64(min(math.Round(float64(idx)*1000/s.rate), math.MaxInt64/2))
+	return int64(min(math.Round(float64(idx)*1000/rate), math.MaxInt64/2))
 }
 
 // h26xRateOK reports whether a frame rate the caller gives can time frames: finite, at least one frame in 1000 s.
@@ -317,6 +328,10 @@ func (s *h26xStream) add(au *h26xAU, nal []byte, info h26xNAL) error {
 	if info.kind == h26xSlice {
 		if !au.pic {
 			au.pic, au.key, au.poc, au.newPeriod = true, info.key, info.poc, info.newPeriod
+			au.second, au.halves = info.second, 2
+			if info.field {
+				au.halves = 1
+			}
 		}
 		au.intra = au.intra && info.intra
 	}
@@ -392,7 +407,7 @@ func (s *h26xStream) queueAU(au *h26xAU) error {
 		s.flushWindow()
 	case s.skipping:
 		return nil
-	case s.ranked && au.poc <= s.lastPOC:
+	case s.ranked && (au.poc < s.lastPOC || au.poc == s.lastPOC && !au.second): // two fields of a frame may share a count
 		// It displays before a picture already timed: pictures are missing ahead of it, a keyframe among them,
 		// or the stream reorders deeper than it declares. Nothing up to the next display period can be timed.
 		s.skipping, s.skipFrom = true, au.off
@@ -420,7 +435,7 @@ func (s *h26xStream) rankMin() {
 	}
 	a := s.window[m]
 	a.idx = s.nextIdx
-	s.nextIdx++
+	s.nextIdx += a.halves
 	s.lastPOC, s.ranked = a.poc, true
 	s.window = append(s.window[:m], s.window[m+1:]...)
 }
