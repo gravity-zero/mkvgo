@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/bits"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,25 @@ var ErrTruncated = errors.New("the file is cut short inside a frame")
 // SniffLen is how many leading bytes Sniff needs to confirm an ADTS stream by its second frame's sync word: the
 // longest ADTS frame and two bytes. IVF and WAV are told from their first 12 bytes.
 const SniffLen = 1<<13 + 2
+
+// RationalRate is a frame rate given as a number, as the fraction it names: whole, a multiple of 1000/1001 (the
+// NTSC rates, which 23.976, 23.98 and 29.97 abbreviate to two or three decimals), or thousandths; 0, 0 for any other.
+func RationalRate(rate float64) (num, den uint64) {
+	if !(rate > 0) || rate > 1e6 {
+		return 0, 0
+	}
+	near := func(n, d, tol float64) bool { return n > 0 && math.Abs(n/d-rate) <= tol }
+	if n := math.Round(rate); near(n, 1, rate*1e-9) {
+		return uint64(n), 1
+	}
+	if n := math.Round(rate*1001/1000) * 1000; near(n, 1001, 0.005) { // within the rounding to two decimals
+		return uint64(n), 1001
+	}
+	if n := math.Round(rate * 1000); near(n, 1000, rate*1e-9) {
+		return uint64(n), 1000
+	}
+	return 0, 0
+}
 
 // Clocked is a Stream whose frames have no time of their own: the n-th in display order is at n frames of one
 // rate, num/den frames per second when the stream states it so, else rate.

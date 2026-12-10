@@ -53,6 +53,9 @@ func newFrameClock(num, den uint64, given float64) (frameClock, error) {
 	if math.IsNaN(given) || given < minFrameRate || given > maxFrameRate {
 		return frameClock{}, fmt.Errorf("frame rate %v is not one this reader times: give a frame rate from %v to %v frames a second", given, minFrameRate, maxFrameRate)
 	}
+	if n, d := RationalRate(given); n > 0 { // a rate given as a number names a fraction
+		return frameClock{num: n, den: d, rate: float64(n) / float64(d)}, nil
+	}
 	return frameClock{rate: given}, nil
 }
 

@@ -51,3 +51,17 @@ func TestMuxedLineCountsItsTracks(t *testing.T) {
 		t.Errorf("got %q and %q", one, two)
 	}
 }
+
+// TestFrameRateFlagTakesAFraction: --frame-rate reads 24000/1001 as it reads 23.976.
+func TestFrameRateFlagTakesAFraction(t *testing.T) {
+	for in, want := range map[string]float64{"25": 25, "23.976": 23.976, "24000/1001": 24000.0 / 1001, "30000 / 1001": 30000.0 / 1001} {
+		if got, ok := parseFrameRate(in); !ok || got != want {
+			t.Errorf("%q: %v, %v; want %v", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"", "abc", "24000/0", "0", "-25", "1/2/3", "NaN", "24000/"} {
+		if got, ok := parseFrameRate(in); ok {
+			t.Errorf("%q was taken as %v", in, got)
+		}
+	}
+}

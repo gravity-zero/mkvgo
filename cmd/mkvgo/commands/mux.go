@@ -2,8 +2,10 @@ package commands
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/gravity-zero/mkvgo"
 	"github.com/gravity-zero/mkvgo/matroska"
@@ -53,9 +55,9 @@ func CmdMux(args []string) {
 	fl.String(&outPath, "-o")
 	mf.bind(fl)
 	fl.Func(func(v string) {
-		r, err := strconv.ParseFloat(v, 64)
-		if err != nil || r <= 0 {
-			FatalUsage(fmt.Sprintf("invalid --frame-rate %q: give frames per second, such as 25 or 23.976", v))
+		r, ok := parseFrameRate(v)
+		if !ok {
+			FatalUsage(fmt.Sprintf("invalid --frame-rate %q: give frames per second, such as 25, 23.976 or 24000/1001", v))
 		}
 		rate = r
 	}, "--frame-rate", "-frame-rate")
@@ -247,4 +249,16 @@ func muxedLine(n int, outPath string) string {
 		word = "track"
 	}
 	return fmt.Sprintf("muxed %d %s → %s\n", n, word, outPath)
+}
+
+// parseFrameRate reads a --frame-rate value: a number of frames per second, or a fraction such as 24000/1001.
+func parseFrameRate(v string) (float64, bool) {
+	num, den, isFraction := strings.Cut(v, "/")
+	r, err := strconv.ParseFloat(strings.TrimSpace(num), 64)
+	if err == nil && isFraction {
+		var d float64
+		d, err = strconv.ParseFloat(strings.TrimSpace(den), 64)
+		r /= d
+	}
+	return r, err == nil && r > 0 && !math.IsInf(r, 0)
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/mkv"
+	"github.com/gravity-zero/mkvgo/mkv/reader"
 	"github.com/gravity-zero/mkvgo/mp4"
 )
 
@@ -49,7 +50,9 @@ func TestMuxMP4TimesARawVideoAtItsExactRate(t *testing.T) {
 		{"23.976", 23.976, 24000, 1001},
 		{"29.97", 29.97, 30000, 1001},
 		{"24", 24, 24000, 1000},
-		{"23.98", 23.98, 11990, 500},
+		{"23.98", 23.98, 24000, 1001}, // the two-decimal name of 24000/1001
+		{"59.94", 59.94, 60000, 1001},
+		{"23.5", 23.5, 47000, 2000},
 		{"25", 25, 1000, 40}, // whole milliseconds a frame: the movie's timescale states it already
 	} {
 		out := filepath.Join(dir, "out.mp4")
@@ -107,5 +110,24 @@ func TestMuxMP4ExactRateKeepsReorderedFrames(t *testing.T) {
 		}
 		mustNil(t, os.Remove(out))
 		mustNil(t, os.Remove(back))
+	}
+}
+
+// TestMuxTakesAGivenRateAsTheFractionItNames: a frame rate given as a number is the fraction it abbreviates in every
+// output, so a Matroska and an MP4 muxed from the same raw stream play at the same rate.
+func TestMuxTakesAGivenRateAsTheFractionItNames(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	src := filepath.Join("..", "..", "internal", "testdata", "gop2s_aac.mkv")
+	mustNil(t, Demux(ctx, mkv.DemuxOptions{SourcePath: src, OutputDir: dir, TrackIDs: []uint64{1}}))
+	for _, rate := range []float64{23.98, 23.976, 24000.0 / 1001} {
+		out := filepath.Join(dir, "out.mkv")
+		mustNil(t, Mux(ctx, mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: filepath.Join(dir, "1.h264"), FrameRate: rate}}}))
+		c, err := reader.Open(ctx, out)
+		mustNil(t, err)
+		if got := c.Tracks[0].DefaultDurationNs; got != 41708333 {
+			t.Errorf("rate %v: a frame lasts %d ns, want 41708333 (1001/24000 s)", rate, got)
+		}
+		mustNil(t, os.Remove(out))
 	}
 }

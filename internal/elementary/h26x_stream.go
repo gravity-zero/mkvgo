@@ -215,8 +215,11 @@ func h26xOpen(s *h26xStream, l h26xLead) error {
 	return nil
 }
 
-// setRate sets the clock: num/den pictures per second when both are given, else rate.
+// setRate sets the clock: num/den pictures per second when both are given, else rate, as the fraction it names.
 func (s *h26xStream) setRate(num, den uint32, rate float64) {
+	if n, d := RationalRate(rate); (num == 0 || den == 0) && n > 0 { // a rate given as a number names a fraction
+		num, den = uint32(n), uint32(d)
+	}
 	s.tdNum, s.tdDen, s.rate = den, num, rate
 	if num > 0 && den > 0 {
 		s.rate = float64(num) / float64(den)

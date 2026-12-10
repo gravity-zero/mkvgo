@@ -707,7 +707,7 @@ mkvgo mux [--frame-rate <fps>] [--skip-unsupported] [--flatten-subs] -o <out.mkv
 | Flag | Description |
 |---|---|
 | `-o` | Output file path (required) |
-| `--frame-rate` | Frames per second of a raw video source that states no frame rate (refused without it); a source that states one keeps its own |
+| `--frame-rate` | Frames per second of a raw video source that states no frame rate (refused without it), as a number or a fraction (`25`, `23.976`, `24000/1001`); `23.976`, `23.98`, `29.97` and `59.94` are read as the NTSC rates they name (24000/1001, 30000/1001, 60000/1001). A source that states its rate keeps its own |
 | `--skip-unsupported` | MP4 output: drop a track an MP4 cannot carry, and say so, instead of refusing |
 | `--flatten-subs` | MP4 or WebM output: carry an ASS/SSA subtitle as plain text, its styling, positioning and karaoke lost (refused without it) |
 
