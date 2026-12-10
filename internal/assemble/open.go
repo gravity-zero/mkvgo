@@ -2,6 +2,7 @@ package assemble
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -144,6 +145,7 @@ func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format s
 		return nil, err
 	}
 	track := e.Track()
+	track.Language = cmp.Or(track.Language, "und") // the file states none: not the Matroska default, English
 	var skipped int64
 	if hs, ok := e.Stream.(elementary.HeadSkipper); ok {
 		skipped = hs.SkippedHead()
