@@ -1198,6 +1198,11 @@ var (
 // digest over what arrived. See ops.ErrSourceTruncated.
 var ErrSourceTruncated = ops.ErrSourceTruncated
 
+// ErrSourceGap reports a raw video source that lost pictures in its middle, a keyframe among them, muxed beside
+// another track: the pictures after the hole would play early. errors.Is finds ErrSourceTruncated in it. See
+// ops.ErrSourceGap.
+var ErrSourceGap = ops.ErrSourceGap
+
 // BuildSubtitleIndex walks a source once and records the block positions of the
 // given subtitle tracks (all of them when none are named). mkvgo does not store
 // the result: marshal it and keep it wherever suits. See ops.BuildSubtitleIndex.

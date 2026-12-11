@@ -233,7 +233,7 @@ func lateSource(path string, tracks []mkv.Track, open func() (Source, error)) *O
 	s.measure = func(ctx context.Context) (int64, error) {
 		src, err := open()
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("open %s: %w", shown.Path(path), err)
 		}
 		defer src.Close()
 		e := &ending{Source: src, frameMs: frameMs, owner: s, path: path}
@@ -283,8 +283,8 @@ func (e *ending) Next() (mkv.Block, error) {
 	blk, err := e.Source.Next()
 	if (err == nil || err == io.EOF) && e.owner != nil && e.owner.RefuseGaps {
 		if sp := e.skipped(); len(sp) > 0 {
-			return mkv.Block{}, fmt.Errorf("read %s: %w: pictures are missing from byte %d, a keyframe among them, and the ones after them would play early beside the other tracks: mux this file alone to keep what it holds, or use the complete file",
-				shown.Path(e.path), mkv.ErrSourceTruncated, sp[0].Start)
+			return mkv.Block{}, fmt.Errorf("read %s: %w, from byte %d, a keyframe among them, and the ones after them would play early beside the other tracks: mux this file alone to keep what it holds, or use the complete file",
+				shown.Path(e.path), mkv.ErrSourceGap, sp[0].Start)
 		}
 	}
 	switch {

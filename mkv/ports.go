@@ -30,6 +30,17 @@ var ErrOutputBusy = errors.New("another run is writing this file: try again once
 // matroska.ErrSourceTruncated and ops.ErrSourceTruncated are this error.
 var ErrSourceTruncated = errors.New("the source stops before its declared end")
 
+// ErrSourceGap reports a raw video source that lost pictures in its middle, a keyframe among them, where the mux
+// cannot carry on past the hole (beside another track, the pictures after it would play early). It is an
+// ErrSourceTruncated to errors.Is, so a caller that sorts incomplete sources keeps catching it.
+// matroska.ErrSourceGap and ops.ErrSourceGap are this error.
+var ErrSourceGap error = sourceGap{}
+
+type sourceGap struct{}
+
+func (sourceGap) Error() string        { return "pictures are missing in the middle of the source" }
+func (sourceGap) Is(target error) bool { return target == ErrSourceTruncated }
+
 // ErrNoKeyframeIndex: the source has no Cues for its video track, the index keyframe extraction, splitting and
 // on-demand HLS seek through. ops.ErrNoKeyframeIndex and matroska.ErrNoKeyframeIndex are this error.
 var ErrNoKeyframeIndex = errors.New("no keyframe index (Cues) for the video track - run `mkvgo reindex` to add one")

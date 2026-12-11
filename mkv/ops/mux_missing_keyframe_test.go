@@ -103,6 +103,12 @@ func TestMuxRefusesARawVideoThatLostAKeyframeBesideAnotherTrack(t *testing.T) {
 			t.Fatalf("%s: %v, want a refusal that is ErrSourceTruncated", name, err)
 		}
 		msg := err.Error()
+		if !errors.Is(err, mkv.ErrSourceGap) || strings.Contains(msg, "declared end") {
+			t.Errorf("%s: %q; want ErrSourceGap, which says nothing of a declared end", name, msg)
+		}
+		if n := strings.Count(msg, "lost.h264"); n != 1 {
+			t.Errorf("%s: %q names the file %d times, want once", name, msg, n)
+		}
 		at := strings.Index(msg, "from byte ")
 		var off int
 		if at >= 0 {

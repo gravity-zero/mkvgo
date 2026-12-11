@@ -43,6 +43,8 @@ there are any; an older version moves to its series' file in
   streams, and MPEG-1 and MPEG-2 video (a block a frame, the two
   pictures of a frame coded as fields together, a repeated field
   counted in the times): the files `Demux` writes for those tracks.
+  The end padding an MP3 encoder's Xing/LAME frame counts is the
+  `DiscardPadding` of the last blocks.
 - A raw H.264 or HEVC source that does not open on a keyframe is muxed from
   its first one, the bytes left out reported through `Options.OnSkip`
   (`matroska` and, new, `mp4`); the CLI prints a note.
@@ -93,8 +95,9 @@ there are any; an older version moves to its series' file in
 - A raw H.264 or HEVC file that lost a keyframe, muxed alone, comes out
   without the pictures up to its next one, the span reported through
   `OnSkip`; the pictures after it are advanced by the missing duration.
-  Muxed with another track it is refused with `ErrSourceTruncated`, the
-  file and the byte named. The mux was refused midway in both cases.
+  Muxed with another track it is refused with `ErrSourceGap` (an
+  `ErrSourceTruncated` to `errors.Is`), the file named once and the byte.
+  The mux was refused midway in both cases.
 - The SRT reader keeps a carriage return written inside a cue of a file
   whose lines end in LF, so a cue stored with CRLF line breaks comes back
   from `Demux` then `Mux` byte for byte; a CRLF file reads as before.

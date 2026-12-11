@@ -292,6 +292,10 @@ func (v *webVTTCues) write(w io.Writer) error {
 // a WebVTT extraction wrote what it holds, Split wrote nothing, Fingerprint stated no digest. It is mkv.ErrSourceTruncated.
 var ErrSourceTruncated = mkv.ErrSourceTruncated
 
+// ErrSourceGap reports a raw video source that lost pictures in its middle where a mux cannot carry on past the
+// hole; errors.Is finds ErrSourceTruncated in it. It is mkv.ErrSourceGap.
+var ErrSourceGap = mkv.ErrSourceGap
+
 // truncatedSource returns ErrSourceTruncated, saying how far the written cues reach, when the file is shorter
 // than its Segment declares.
 func truncatedSource(path string, fs *mkv.FS, cues []subtitle.Cue) error {
