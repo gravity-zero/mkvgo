@@ -18,7 +18,7 @@ const (
 // frame says where it ends, so a mux reads the file back.
 func plainIsAFile(t mkv.Track) bool {
 	switch t.Codec {
-	case "A_MPEG/L1", "A_MPEG/L2", "A_MPEG/L3", "ac3", "eac3", "dts", "truehd", "A_MLP", "V_MPEG1", "V_MPEG2":
+	case "A_MPEG/L1", "A_MPEG/L2", "A_MPEG/L3", "ac3", "eac3", "dts", "truehd", "A_MLP", "V_MPEG1", "V_MPEG2", "V_MJPEG":
 		return true
 	}
 	return false

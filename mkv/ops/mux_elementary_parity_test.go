@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -22,6 +23,9 @@ func TestMuxReadsBackWhatDemuxWritesOfEachCodec(t *testing.T) {
 		{fixture: "tta.mkv", file: "1.mkv"},
 		{fixture: "ffv1.mkv", file: "1.mkv"},
 		{fixture: "prores.mkv", file: "1.mkv"},
+		{fixture: "wavpack.mkv", file: "1.wv"},
+		{fixture: "wavpack51.mkv", file: "1.wv"},
+		{fixture: "mjpeg.mkv", file: "1.mjpeg", rate: 25},
 		{fixture: "mp3.mkv", file: "1.mp3"},
 		{fixture: "mp2.mkv", file: "1.mp2"},
 		{fixture: "dts.mkv", file: "1.dts"},
@@ -109,5 +113,23 @@ func TestDemuxedOneTrackMatroskaIsAWholeFile(t *testing.T) {
 		if i.Severity == mkv.SeverityError {
 			t.Errorf("validation: %+v", i)
 		}
+	}
+}
+
+// TestDemuxRefusesHybridWavPack: a hybrid block's correction data has no place in the one .wv file; the demux says
+// so rather than write a file that lost it.
+func TestDemuxRefusesHybridWavPack(t *testing.T) {
+	dir := t.TempDir()
+	sr := 44100.0
+	track := mkv.Track{ID: 1, Type: mkv.AudioTrack, Codec: "A_WAVPACK4", CodecPrivate: []byte{0x10, 0x04}, SampleRate: &sr}
+	hybrid := []byte{100, 0, 0, 0, 0x09, 0x18, 0x80, 0x04, 1, 2, 3, 4, 0xAA} // 100 samples, flags with the hybrid bit, checksum, a byte
+	src := buildMinimalMKV(t, dir, "src.mkv", []mkv.Track{track}, []mkv.Block{{TrackNumber: 1, Keyframe: true, Data: hybrid}}, 100)
+	out := filepath.Join(dir, "out")
+	err := Demux(context.Background(), mkv.DemuxOptions{SourcePath: src, OutputDir: out})
+	if err == nil || !strings.Contains(err.Error(), "hybrid") || !strings.Contains(err.Error(), "--raw") {
+		t.Fatalf("%v; want a refusal that names the hybrid mode and --raw", err)
+	}
+	if names := dirNames(t, out); len(names) != 0 {
+		t.Errorf("files left: %v", names)
 	}
 }

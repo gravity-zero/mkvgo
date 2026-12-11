@@ -82,6 +82,10 @@ func Open(format string, r io.ReadSeeker, frameRate float64) (Stream, error) {
 		return OpenMPA(r)
 	case "mpv":
 		return OpenMPV(r)
+	case "wv":
+		return OpenWV(r)
+	case "mjpeg":
+		return OpenMJPEG(r, frameRate)
 	case "dts":
 		return OpenDTS(r)
 	case "mlp":
@@ -104,7 +108,7 @@ func Open(format string, r io.ReadSeeker, frameRate float64) (Stream, error) {
 const VobSub = "vobsub"
 
 // SniffNamed names the format of the file called name that opens on head: Sniff's, else "sup", "obu", "m4v", "h264",
-// "hevc", "ac3", "eac3", "dts", "mlp", "mpa", "mpv" or VobSub, or "" for none. A .sup and a .m4v open on too little to be told by content alone: they are taken
+// "hevc", "ac3", "eac3", "dts", "mlp", "mpa", "mpv", "wv", "mjpeg" or VobSub, or "" for none. A .sup and a .m4v open on too little to be told by content alone: they are taken
 // on their extension, confirmed by the head; the others are told by content, whatever the name.
 func SniffNamed(head []byte, name string) string {
 	if format := Sniff(head); format != "" {
@@ -125,6 +129,10 @@ func SniffNamed(head []byte, name string) string {
 		return VobSub
 	case sniffMPV(head):
 		return "mpv"
+	case sniffWV(head):
+		return "wv"
+	case sniffMJPEG(head):
+		return "mjpeg"
 	case sniffH264(head):
 		return "h264"
 	case sniffHEVC(head):

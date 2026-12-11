@@ -852,7 +852,7 @@ type DemuxOptions struct {
 	// with their parameter sets ahead of every keyframe (.h264, .hevc), AV1 as a low-overhead OBU stream (.obu),
 	// VP8 and VP9 in IVF (.ivf), MPEG-4 Part 2 behind its headers (.m4v), Opus and Vorbis in Ogg (.opus, .ogg), FLAC
 	// with its STREAMINFO (.flac), ALAC in CAF (.caf), PCM in WAV (.wav), PGS as a .sup; a codec whose frames end to
-	// end are its file (MPEG audio, AC-3, DTS, TrueHD, MPEG-1/2 video) is written so; any other codec, or a track
+	// end are its file (MPEG audio, AC-3, DTS, TrueHD, MPEG-1/2 video, Motion JPEG) is written so, WavPack as a .wv; any other codec, or a track
 	// lacking what its format needs, goes out as a Matroska file of that one track (.mkv).
 	Raw bool
 	// SkipUnsupported drops an MP4 audio or video track its remux to Matroska cannot carry (an encrypted track, a

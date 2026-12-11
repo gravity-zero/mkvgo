@@ -58,6 +58,8 @@ func demuxFormatOf(t mkv.Track, raw bool) *demuxFormat {
 		f = oggVorbisFormat(t)
 	case "V_THEORA":
 		f = oggTheoraFormat(t)
+	case "A_WAVPACK4":
+		f = wavPackFormat(t)
 	case "pgs":
 		f = supFormat()
 	case "av1":
@@ -523,6 +525,82 @@ func supFormat() *demuxFormat {
 		}
 		return nil
 	}}
+}
+
+// --- WavPack ---------------------------------------------------------------------------------------------------
+
+// wavPackFormat writes a WavPack file (.wv): each block the track stores without its header gets it back - the
+// version the CodecPrivate states, the place of its samples in the stream, and what the stored block kept (its
+// sample count, flags and checksum). The first block states the stream's sample count, patched in once it is
+// known, the others none. A hybrid block is refused: its correction data has no place in the one file.
+func wavPackFormat(t mkv.Track) *demuxFormat {
+	if len(t.CodecPrivate) < 2 {
+		return nil
+	}
+	const hybrid, single = 0x8, 0x1800
+	var index int64 // samples written
+	first := true
+	return &demuxFormat{ext: "wv",
+		frame: func(w io.Writer, blk mkv.Block, data []byte) error {
+			if len(data) < 12 {
+				return cannotHold("the WavPack block at %d ms is %d bytes, less than its sample count, flags and checksum", blk.Timecode, len(data))
+			}
+			samples, rest := binary.LittleEndian.Uint32(data), data[4:]
+			for len(rest) > 0 {
+				if len(rest) < 8 {
+					return cannotHold("the WavPack block at %d ms ends inside a block's flags", blk.Timecode)
+				}
+				stored, body := rest[:8], rest[8:] // the block's flags and checksum, then its bytes
+				flags := binary.LittleEndian.Uint32(stored)
+				if flags&hybrid != 0 || len(blk.Additions) > 0 {
+					return cannotHold("the WavPack block at %d ms is hybrid (a lossy stream and its correction data), which the one .wv file does not hold", blk.Timecode)
+				}
+				if flags&single != single { // one block of several: its size comes first
+					if len(body) < 4 || int64(binary.LittleEndian.Uint32(body)) > int64(len(body)-4) {
+						return cannotHold("the WavPack block at %d ms states a block longer than what is left of it", blk.Timecode)
+					}
+					body = body[4 : 4+binary.LittleEndian.Uint32(body)]
+					rest = rest[12+len(body):]
+				} else {
+					rest = nil
+				}
+				h := make([]byte, 32)
+				copy(h, "wvpk")
+				binary.LittleEndian.PutUint32(h[4:], uint32(24+len(body)))
+				copy(h[8:], t.CodecPrivate[:2])
+				h[10] = byte(index >> 32)
+				if first { // the stream's sample count: not known yet
+					binary.LittleEndian.PutUint32(h[12:], 0xFFFFFFFF)
+					first = false
+				}
+				binary.LittleEndian.PutUint32(h[16:], uint32(index))
+				binary.LittleEndian.PutUint32(h[20:], samples)
+				copy(h[24:], stored)
+				if _, err := w.Write(h); err != nil {
+					return err
+				}
+				if _, err := w.Write(body); err != nil {
+					return err
+				}
+			}
+			index += int64(samples)
+			return nil
+		},
+		finish: func(f io.WriteSeeker) error {
+			if first {
+				return nil // no block was written
+			}
+			if _, err := f.Seek(11, io.SeekStart); err != nil {
+				return nil // a file that cannot seek keeps "not known"
+			}
+			total := index + index/0xFFFFFFFF // the 40-bit form: the low word never reads as "not known"
+			var b [5]byte
+			b[0] = byte(total >> 32)
+			binary.LittleEndian.PutUint32(b[1:], uint32(total))
+			_, err := f.Write(b[:])
+			return err
+		},
+	}
 }
 
 // --- Ogg: Opus, Vorbis, Theora -----------------------------------------------------------------------------------------
