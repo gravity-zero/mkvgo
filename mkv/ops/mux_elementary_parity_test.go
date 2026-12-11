@@ -116,20 +116,86 @@ func TestDemuxedOneTrackMatroskaIsAWholeFile(t *testing.T) {
 	}
 }
 
-// TestDemuxRefusesHybridWavPack: a hybrid block's correction data has no place in the one .wv file; the demux says
-// so rather than write a file that lost it.
-func TestDemuxRefusesHybridWavPack(t *testing.T) {
-	dir := t.TempDir()
+// TestDemuxWritesHybridWavPackWithoutItsCorrection: a hybrid track whose blocks carry no correction data is a whole
+// lossy stream, written as a .wv; a block that carries some (its BlockAdditions) is refused, the one file having
+// no place for it.
+func TestDemuxWritesHybridWavPackWithoutItsCorrection(t *testing.T) {
 	sr := 44100.0
 	track := mkv.Track{ID: 1, Type: mkv.AudioTrack, Codec: "A_WAVPACK4", CodecPrivate: []byte{0x10, 0x04}, SampleRate: &sr}
 	hybrid := []byte{100, 0, 0, 0, 0x09, 0x18, 0x80, 0x04, 1, 2, 3, 4, 0xAA} // 100 samples, flags with the hybrid bit, checksum, a byte
-	src := buildMinimalMKV(t, dir, "src.mkv", []mkv.Track{track}, []mkv.Block{{TrackNumber: 1, Keyframe: true, Data: hybrid}}, 100)
-	out := filepath.Join(dir, "out")
-	err := Demux(context.Background(), mkv.DemuxOptions{SourcePath: src, OutputDir: out})
-	if err == nil || !strings.Contains(err.Error(), "hybrid") || !strings.Contains(err.Error(), "--raw") {
-		t.Fatalf("%v; want a refusal that names the hybrid mode and --raw", err)
+	t.Run("lossy alone", func(t *testing.T) {
+		dir := t.TempDir()
+		src := buildMinimalMKV(t, dir, "src.mkv", []mkv.Track{track}, []mkv.Block{{TrackNumber: 1, Keyframe: true, Data: hybrid}}, 100)
+		out := filepath.Join(dir, "out")
+		mustNil(t, Demux(context.Background(), mkv.DemuxOptions{SourcePath: src, OutputDir: out}))
+		got, err := os.ReadFile(filepath.Join(out, "1.wv"))
+		mustNil(t, err)
+		want := append([]byte("wvpk\x19\x00\x00\x00\x10\x04\x00\x00\x64\x00\x00\x00\x00\x00\x00\x00\x64\x00\x00\x00"), hybrid[4:]...)
+		if !bytes.Equal(got, want) {
+			t.Fatalf("1.wv is % x, want % x", got, want)
+		}
+		back := filepath.Join(dir, "back.mkv")
+		mustNil(t, Mux(context.Background(), mkv.MuxOptions{OutputPath: back, Tracks: []mkv.TrackInput{{SourcePath: filepath.Join(out, "1.wv")}}}))
+		if f := framesOfTrack(t, back, 1); len(f) != 1 || !bytes.Equal(f[0].Data, hybrid) {
+			t.Fatalf("read back %d frames, want the one stored block", len(f))
+		}
+	})
+	t.Run("with its correction", func(t *testing.T) {
+		dir := t.TempDir()
+		blk := mkv.Block{TrackNumber: 1, Keyframe: true, Data: hybrid, Additions: []mkv.BlockAddition{{ID: 1, Data: []byte{9, 9, 9, 9, 7}}}}
+		src := buildMinimalMKV(t, dir, "src.mkv", []mkv.Track{track}, []mkv.Block{blk}, 100)
+		if f := collectAllBlocks(t, src); len(f) != 1 || len(f[0].Additions) != 1 {
+			t.Fatalf("the fixture lost its BlockAdditions: %d blocks", len(f))
+		}
+		out := filepath.Join(dir, "out")
+		err := Demux(context.Background(), mkv.DemuxOptions{SourcePath: src, OutputDir: out})
+		if err == nil || !strings.Contains(err.Error(), "correction") || !strings.Contains(err.Error(), "--raw") {
+			t.Fatalf("%v; want a refusal that names the correction data and --raw", err)
+		}
+		if names := dirNames(t, out); len(names) != 0 {
+			t.Errorf("files left: %v", names)
+		}
+	})
+}
+
+// TestMuxRefusesAHybridWavPackBesideItsCorrectionFile: a hybrid .wv is muxed as the lossy stream it is; with its
+// .wvc beside it the mux is refused, the correction being what it would lose.
+func TestMuxRefusesAHybridWavPackBesideItsCorrectionFile(t *testing.T) {
+	block := func(flags uint32) []byte {
+		h := make([]byte, 33)
+		copy(h, "wvpk\x19\x00\x00\x00\x10\x04")
+		h[20], h[24], h[25], h[26], h[27], h[32] = 100, byte(flags), byte(flags>>8), 0x80, 0x04, 0xAA
+		return h
 	}
-	if names := dirNames(t, out); len(names) != 0 {
-		t.Errorf("files left: %v", names)
+	for _, c := range []struct {
+		name    string
+		flags   uint32
+		wvc     bool
+		refused bool
+	}{
+		{name: "hybrid alone", flags: 0x1809},
+		{name: "hybrid beside its correction", flags: 0x1809, wvc: true, refused: true},
+		{name: "lossless beside a stray wvc", flags: 0x1801, wvc: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			src := filepath.Join(dir, "a.wv")
+			mustNil(t, os.WriteFile(src, block(c.flags), 0o644))
+			if c.wvc {
+				mustNil(t, os.WriteFile(filepath.Join(dir, "a.wvc"), block(c.flags), 0o644))
+			}
+			out := filepath.Join(dir, "out.mkv")
+			err := Mux(context.Background(), mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: src}}})
+			if !c.refused {
+				mustNil(t, err)
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "a.wvc") || !strings.Contains(err.Error(), "correction") || !strings.Contains(err.Error(), "lost") {
+				t.Fatalf("%v; want a refusal that names a.wvc and says its correction would be lost", err)
+			}
+			if _, serr := os.Stat(out); serr == nil {
+				t.Error("an output was left")
+			}
+		})
 	}
 }

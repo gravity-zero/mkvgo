@@ -80,12 +80,14 @@ type wvStream struct {
 	samples int64  // handed out so far
 	held    *mkv.Block
 	heldLen uint32
+	hybrid  bool // what the first block's flags say
 	err     error
 }
 
 // OpenWV reads a WavPack file, a block a frame as Matroska stores it: the frame's sample count, then each of its
 // blocks without the header (its flags, its checksum, its size when the frame is several blocks, its bytes). Blocks
-// that hold no audio are passed over. A hybrid stream is refused: its correction file is not read.
+// that hold no audio are passed over. A hybrid stream is read as the lossy stream it is without its correction
+// file, which this reader does not take: Hybrid tells a caller to look for one.
 func OpenWV(r io.Reader) (Stream, error) {
 	s := &wvStream{src: newSource(r)}
 	head, _ := s.src.r.Peek(wvHeaderLen)
@@ -104,6 +106,7 @@ func OpenWV(r io.Reader) (Stream, error) {
 		return nil, errors.New("the WavPack file states no sample rate this reader knows; re-create it at a standard rate")
 	}
 	s.held, s.heldLen, s.rate, s.first = &blk, n, rate, n
+	s.hybrid = len(blk.Data) >= 8 && binary.LittleEndian.Uint32(blk.Data[4:])&wvHybrid != 0
 	r64, bits := float64(rate), uint8(h.flags&3+1)*8
 	s.track = mkv.Track{ID: 1, Type: mkv.AudioTrack, Codec: "A_WAVPACK4", CodecPrivate: []byte{byte(h.version), byte(h.version >> 8)},
 		SampleRate: &r64, Channels: &channels, BitDepth: &bits, DefaultDurationNs: (int64(n)*1_000_000_000 + rate/2) / rate}
@@ -111,6 +114,10 @@ func OpenWV(r io.Reader) (Stream, error) {
 }
 
 func (s *wvStream) Track() mkv.Track { return s.track }
+
+// Hybrid reports a stream coded in the hybrid mode: lossy, and lossless only with the correction file (.wvc) its
+// encoder may have written beside it.
+func (s *wvStream) Hybrid() bool { return s.hybrid }
 
 func (s *wvStream) Next() (mkv.Block, error) {
 	if s.err != nil {
@@ -167,8 +174,6 @@ func (s *wvStream) frame() (blk mkv.Block, samples uint32, channels uint8, rate 
 			continue
 		}
 		switch {
-		case h.flags&wvHybrid != 0:
-			return mkv.Block{}, 0, 0, 0, fmt.Errorf("WavPack block at byte %d is hybrid (lossy, its correction in a .wvc file this reader does not take): re-encode it as plain lossless or lossy WavPack", at)
 		case n == 0 && h.flags&wvInitial == 0, n > 0 && (h.flags&wvInitial != 0 || h.samples != samples):
 			return mkv.Block{}, 0, 0, 0, fmt.Errorf("WavPack block at byte %d does not continue its frame; the file is damaged from there", at)
 		case n >= wvMaxBlocks:

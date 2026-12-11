@@ -52,9 +52,11 @@ there are any; an older version moves to its series' file in
   `DiscardPadding` of the last blocks; in an MP4, the samples that frame says
   come ahead of the audio are skipped by the track's edit list.
 - `Demux` writes a WavPack track as a `.wv` file and `Mux` reads it back; a
-  hybrid stream is refused by both. `Mux` reads a Motion JPEG stream
-  (`.mjpeg`), its images followed segment by segment, timed by
-  `TrackInput.FrameRate` (`--frame-rate`), which it requires.
+  hybrid stream goes through as the lossy stream it is; `Demux` refuses a
+  block that carries correction data, `Mux` a `.wv` whose `.wvc` is beside
+  it. `Mux` reads a Motion JPEG stream (`.mjpeg`), its images followed
+  segment by segment, timed by `TrackInput.FrameRate` (`--frame-rate`),
+  which it requires.
 - A raw H.264 or HEVC source that does not open on a keyframe is muxed from
   its first one, the bytes left out reported through `Options.OnSkip`
   (`matroska` and, new, `mp4`); the CLI prints a note.

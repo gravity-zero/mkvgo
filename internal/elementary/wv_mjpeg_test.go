@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"strings"
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/internal/costguard"
@@ -69,16 +68,29 @@ func TestWavPackFramesAreStoredAsMatroskaStoresThem(t *testing.T) {
 	}
 }
 
-// TestWavPackHybridIsRefused: a hybrid stream's correction is in another file, which this reader does not take.
-func TestWavPackHybridIsRefused(t *testing.T) {
-	_, err := Open("wv", bytes.NewReader(wvBlock(0, 100, wvSingle|wvHybrid, 1)), 0)
-	if err == nil || !strings.Contains(err.Error(), "hybrid") || !strings.Contains(err.Error(), "re-encode") {
-		t.Fatalf("%v; want a refusal that names the hybrid mode and what to do", err)
+// TestWavPackHybridIsReadAsItsLossyStream: a hybrid file without its correction is a whole lossy stream, read as
+// any other; the stream says it is hybrid, for a caller that looks for the correction file.
+func TestWavPackHybridIsReadAsItsLossyStream(t *testing.T) {
+	s, err := Open("wv", bytes.NewReader(wvBlock(0, 100, wvSingle|wvHybrid, 1)), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Next()
+	if err != nil || len(b.Data) != 13 || binary.LittleEndian.Uint32(b.Data[4:])&wvHybrid == 0 {
+		t.Fatalf("block % x, err %v; want the hybrid block as stored", b.Data, err)
+	}
+	if h, ok := s.(interface{ Hybrid() bool }); !ok || !h.Hybrid() {
+		t.Fatal("the stream does not say it is hybrid")
+	}
+	plain, _ := Open("wv", bytes.NewReader(wvBlock(0, 100, wvSingle, 1)), 0)
+	if plain.(interface{ Hybrid() bool }).Hybrid() {
+		t.Fatal("a lossless stream says it is hybrid")
 	}
 }
 
 func FuzzOpenWV(f *testing.F) {
 	f.Add(append(wvBlock(0, 22050, wvInitial, 1, 2, 3), wvBlock(0, 22050, wvFinal, 5, 6)...))
+	f.Add(wvBlock(0, 100, wvSingle|wvHybrid, 1))
 	f.Add(append(wvBlock(0, 0, wvSingle, 0x27, 2, 0x44, 0xAC, 0, 0), wvBlock(0, 100, wvSingle|15<<23, 0x27, 2, 0x44, 0xAC, 0, 0)...))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		fuzzOpened(t, b, func(b []byte) (Stream, error) { return Open("wv", bytes.NewReader(b), 0) })

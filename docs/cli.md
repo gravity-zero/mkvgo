@@ -382,7 +382,7 @@ Each track lands in `<dir>/<trackID>.<ext>`, in its codec's own format:
 | Opus | `.opus`, Ogg Opus: OpusHead, OpusTags, the granule counting the 48 kHz samples |
 | Vorbis | `.ogg`, Ogg Vorbis: the three headers, then the packets, the granule from the block timestamps |
 | Theora | `.ogv`, Ogg Theora: the three headers, then a frame a page, the granule naming the frame and its keyframe |
-| WavPack | `.wv`: each block behind the header Matroska left out, the first stating the stream's sample count; a hybrid track is refused |
+| WavPack | `.wv`: each block behind the header Matroska left out, the first stating the stream's sample count. A hybrid track is written as the lossy stream it is; one whose blocks carry their correction data is refused |
 | FLAC | `.flac`: the `fLaC` marker and the STREAMINFO ahead of the frames |
 | PGS | `.sup`: each segment behind `PG` and its 90 kHz presentation time |
 

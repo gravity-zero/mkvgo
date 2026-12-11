@@ -195,6 +195,13 @@ func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format s
 	}
 	clock := e.Stream
 	e.Close()
+	if h, ok := clock.(interface{ Hybrid() bool }); ok && h.Hybrid() {
+		// A hybrid WavPack file is lossy alone and lossless with its correction file, which a mux cannot carry.
+		wvc := strings.TrimSuffix(path, filepath.Ext(path)) + ".wvc"
+		if _, err := fs.DoStat(wvc); err == nil {
+			return nil, fmt.Errorf("this hybrid WavPack file has its correction file beside it (%s), and the correction would be lost: the mux reads the .wv alone, which is the lossy stream. Move the .wvc away to mux the lossy stream, or decode the pair and encode it as lossless WavPack", shown.Path(wvc))
+		}
+	}
 	open := func() (Source, error) { return openElementary(ctx, path, fs, format, frameRate) }
 	src := lateSource(path, []mkv.Track{track}, open)
 	src.SkippedHead = skipped

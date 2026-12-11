@@ -532,18 +532,22 @@ func supFormat() *demuxFormat {
 // wavPackFormat writes a WavPack file (.wv): each block the track stores without its header gets it back - the
 // version the CodecPrivate states, the place of its samples in the stream, and what the stored block kept (its
 // sample count, flags and checksum). The first block states the stream's sample count, patched in once it is
-// known, the others none. A hybrid block is refused: its correction data has no place in the one file.
+// known, the others none. A hybrid track without its correction data is a whole lossy stream, written as any
+// other; a block that carries that data (its BlockAdditions) is refused, the one file having no place for it.
 func wavPackFormat(t mkv.Track) *demuxFormat {
 	if len(t.CodecPrivate) < 2 {
 		return nil
 	}
-	const hybrid, single = 0x8, 0x1800
+	const single = 0x1800
 	var index int64 // samples written
 	first := true
 	return &demuxFormat{ext: "wv",
 		frame: func(w io.Writer, blk mkv.Block, data []byte) error {
 			if len(data) < 12 {
 				return cannotHold("the WavPack block at %d ms is %d bytes, less than its sample count, flags and checksum", blk.Timecode, len(data))
+			}
+			if len(blk.Additions) > 0 {
+				return cannotHold("the WavPack block at %d ms carries the correction data of a hybrid stream (its BlockAdditions), which belongs in a .wvc file this demux does not write", blk.Timecode)
 			}
 			samples, rest := binary.LittleEndian.Uint32(data), data[4:]
 			for len(rest) > 0 {
@@ -552,9 +556,6 @@ func wavPackFormat(t mkv.Track) *demuxFormat {
 				}
 				stored, body := rest[:8], rest[8:] // the block's flags and checksum, then its bytes
 				flags := binary.LittleEndian.Uint32(stored)
-				if flags&hybrid != 0 || len(blk.Additions) > 0 {
-					return cannotHold("the WavPack block at %d ms is hybrid (a lossy stream and its correction data), which the one .wv file does not hold", blk.Timecode)
-				}
 				if flags&single != single { // one block of several: its size comes first
 					if len(body) < 4 || int64(binary.LittleEndian.Uint32(body)) > int64(len(body)-4) {
 						return cannotHold("the WavPack block at %d ms states a block longer than what is left of it", blk.Timecode)
