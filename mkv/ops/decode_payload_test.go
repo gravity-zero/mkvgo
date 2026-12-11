@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -19,8 +18,9 @@ func zlibOf(raw []byte) []byte {
 	return zb.Bytes()
 }
 
-// A zlib-compressed audio track demuxes to its inflated frames, and a
-// zlib-compressed video track hands its keyframe out inflated.
+// A zlib-compressed audio track demuxes to its inflated frames (here in a one-track Matroska file that states no
+// compression, the AAC having no config to write ADTS from), and a zlib-compressed video track hands its keyframe
+// out inflated.
 func TestDemuxAndKeyframeInflateCompressedTracks(t *testing.T) {
 	w, h := uint32(320), uint32(240)
 	sr := 48000.0
@@ -45,9 +45,14 @@ func TestDemuxAndKeyframeInflateCompressedTracks(t *testing.T) {
 	if len(files) != 1 {
 		t.Fatalf("demux wrote %v, want one file", files)
 	}
-	got, _ := os.ReadFile(files[0])
-	if !bytes.Equal(got, bytes.Repeat(audio, 50)) {
-		t.Errorf("demuxed audio: %d bytes, want 50 inflated frames of %d", len(got), len(audio))
+	got := framesOfTrack(t, files[0], 1)
+	if len(got) != 50 {
+		t.Fatalf("demuxed audio: %d frames, want 50", len(got))
+	}
+	for i, b := range got {
+		if !bytes.Equal(b.Data, audio) {
+			t.Fatalf("demuxed audio frame %d: %d bytes stored, want the %d inflated", i, len(b.Data), len(audio))
+		}
 	}
 	ks, err := ExtractKeyframeSample(context.Background(), src, 1000)
 	if err != nil {

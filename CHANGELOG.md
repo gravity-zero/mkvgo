@@ -21,6 +21,11 @@ there are any; an older version moves to its series' file in
 - `mp4.Mux` leaves out the tags an MP4 cannot store (track-targeted, no MP4
   counterpart), as `RemuxToMP4` does; it refused them. `Options.Strict`
   still refuses.
+- `Demux` writes a track whose codec has no file of its own (TTA, FFV1,
+  ProRes, ...), or that lacks what its format needs, as a Matroska file of
+  that one track (`<trackID>.mkv`), which `Mux` reads back; it wrote the
+  payloads end to end in `<trackID>.<codec>`, which nothing read.
+  `DemuxOptions.Raw` (`--raw`) keeps that.
 
 ### Added
 

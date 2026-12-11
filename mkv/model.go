@@ -851,8 +851,9 @@ type DemuxOptions struct {
 	// default a track goes out as the file its codec's tools read: AAC as ADTS (.aac), H.264 and HEVC as Annex-B
 	// with their parameter sets ahead of every keyframe (.h264, .hevc), AV1 as a low-overhead OBU stream (.obu),
 	// VP8 and VP9 in IVF (.ivf), MPEG-4 Part 2 behind its headers (.m4v), Opus and Vorbis in Ogg (.opus, .ogg), FLAC
-	// with its STREAMINFO (.flac), ALAC in CAF (.caf), PCM in WAV (.wav), PGS as a .sup; another codec, or a track
-	// lacking what its format needs, is raw.
+	// with its STREAMINFO (.flac), ALAC in CAF (.caf), PCM in WAV (.wav), PGS as a .sup; a codec whose frames end to
+	// end are its file (MPEG audio, AC-3, DTS, TrueHD, MPEG-1/2 video) is written so; any other codec, or a track
+	// lacking what its format needs, goes out as a Matroska file of that one track (.mkv).
 	Raw bool
 	// SkipUnsupported drops an MP4 audio or video track its remux to Matroska cannot carry (an encrypted track, a
 	// sample entry Matroska has no form for) instead of refusing the demux by its name, the rule of from-mp4; a

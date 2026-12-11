@@ -218,13 +218,17 @@ func TestDemuxOggVorbis(t *testing.T) {
 	}
 }
 
-// TestDemuxRawWithoutConfig: a track lacking what its format needs - an AAC without an AudioSpecificConfig - keeps
-// its payloads, named after its codec as before.
+// TestDemuxRawWithoutConfig: a track lacking what its format needs - an AAC without an AudioSpecificConfig - goes
+// to a one-track Matroska file, and under Raw keeps its payloads end to end, named after its codec.
 func TestDemuxRawWithoutConfig(t *testing.T) {
 	dir := t.TempDir()
 	src := demuxFixture(t, dir, []mkv.Track{audioTrack(1)}, 3, func(_ uint64, i int) ([]byte, bool) { return []byte{byte(i), 1}, true })
-	out, err := os.ReadFile(filepath.Join(demuxTo(t, src, false), "1.aac"))
+	out, err := os.ReadFile(filepath.Join(demuxTo(t, src, true), "1.aac"))
 	if err != nil || !bytes.Equal(out, []byte{0, 1, 1, 1, 2, 1}) {
-		t.Fatalf("AAC without a config: % x, %v; want the bare frames", out, err)
+		t.Fatalf("AAC without a config, raw: % x, %v; want the bare frames", out, err)
+	}
+	frames := framesOfTrack(t, filepath.Join(demuxTo(t, src, false), "1.mkv"), 1)
+	if len(frames) != 3 || !bytes.Equal(frames[2].Data, []byte{2, 1}) {
+		t.Fatalf("AAC without a config: %d frames in the one-track file, want 3", len(frames))
 	}
 }

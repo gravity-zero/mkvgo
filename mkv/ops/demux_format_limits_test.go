@@ -15,23 +15,25 @@ import (
 )
 
 // TestDemuxADTSChannelConfigAboveSeven: ADTS states the channels on 3 bits, so an AAC track whose AudioSpecificConfig
-// names configuration 8 or above keeps its frames bare, as one with a program config element does; 7 still fits.
+// names configuration 8 or above is not written as ADTS, as one with a program config element is not: it goes to a
+// one-track Matroska file; 7 still fits.
 func TestDemuxADTSChannelConfigAboveSeven(t *testing.T) {
 	data := []byte{0xAA, 0xBB, 0xCC}
 	for _, cc := range []byte{7, 8, 11, 13, 15} {
 		asc := []byte{0x11, 0x80 | cc<<3} // LC (2), 48 kHz (3), then cc on 4 bits
 		tr := mkv.Track{ID: 1, Type: mkv.AudioTrack, Codec: "aac", CodecPrivate: asc}
 		var out bytes.Buffer
-		if err := demuxFormatOf(tr, false).frame(&out, mkv.Block{}, data); err != nil {
-			t.Fatalf("cc %d: %v", cc, err)
-		}
-		got := out.Bytes()
+		f := demuxFormatOf(tr, false)
 		if cc > 7 {
-			if !bytes.Equal(got, data) {
-				t.Errorf("cc %d: wrote % x, want the bare frame % x", cc, got, data)
+			if f.ext != "mkv" {
+				t.Errorf("cc %d: written as .%s, want a one-track Matroska file", cc, f.ext)
 			}
 			continue
 		}
+		if err := f.frame(&out, mkv.Block{}, data); err != nil {
+			t.Fatalf("cc %d: %v", cc, err)
+		}
+		got := out.Bytes()
 		if len(got) != 7+len(data) || got[0] != 0xFF {
 			t.Fatalf("cc %d: no ADTS header: % x", cc, got)
 		}

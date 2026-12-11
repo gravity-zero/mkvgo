@@ -19,7 +19,7 @@ func TestDemuxNoOverwriteLeavesAnExistingFileAlone(t *testing.T) {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	mine := filepath.Join(out, "1.h264")
+	mine := filepath.Join(out, "1.mkv") // an H.264 track without its avcC goes to a one-track Matroska file
 	if err := os.WriteFile(mine, []byte("not mkvgo's"), 0o644); err != nil {
 		t.Fatal(err)
 	}

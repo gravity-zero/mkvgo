@@ -12,9 +12,9 @@ import (
 
 // demuxFormat writes one track's frames as the file its codec's tools read: ADTS for AAC, Annex-B with the parameter
 // sets for H.264 and HEVC, a low-overhead OBU stream for AV1, IVF for VP8 and VP9, MPEG-4 Part 2 behind its headers,
-// Ogg for Opus and Vorbis, a FLAC stream with its STREAMINFO, CAF for ALAC, WAV for PCM, a .sup for PGS. A codec with
-// none, or a track lacking what its format needs (an AudioSpecificConfig, a decoder record), keeps its payloads as
-// they are stored. finish, when set, runs once the stream is flushed, on the file itself: the sizes a header
+// Ogg for Opus and Vorbis, a FLAC stream with its STREAMINFO, CAF for ALAC, WAV for PCM, a .sup for PGS. A codec whose
+// frames end to end are its file keeps its payloads as they are stored; one with no file of its own, or a track
+// lacking what its format needs (an AudioSpecificConfig, a decoder record), goes to a one-track Matroska file. finish, when set, runs once the stream is flushed, on the file itself: the sizes a header
 // states (WAV, CAF, an IVF frame count) are patched in then; a file that cannot seek keeps the placeholders.
 type demuxFormat struct {
 	ext    string
@@ -71,10 +71,13 @@ func demuxFormatOf(t mkv.Track, raw bool) *demuxFormat {
 	case "pcm", "A_PCM/INT/LIT", "A_PCM/INT/BIG", "A_PCM/FLOAT/IEEE":
 		f = wavFormat(t)
 	}
-	if f == nil {
+	switch {
+	case f != nil:
+		return f
+	case plainIsAFile(t):
 		return plain
 	}
-	return f
+	return matroskaTrackFormat(t)
 }
 
 // --- AV1: low-overhead OBU stream -------------------------------------------------------------------------------

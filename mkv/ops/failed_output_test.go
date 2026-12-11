@@ -105,7 +105,7 @@ func TestRemuxToWebM_FailureLeavesNoOutput(t *testing.T) {
 	}
 }
 
-// TestDemux_OutputNamedByCodec: a track whose CodecID has no short name is
+// TestDemux_OutputNamedByCodec: under Raw, a track whose CodecID has no short name is
 // named by its resolved codec, like the others, and falls back to the CodecID
 // only when nothing resolves it.
 func TestDemux_OutputNamedByCodec(t *testing.T) {
@@ -122,7 +122,7 @@ func TestDemux_OutputNamedByCodec(t *testing.T) {
 	}
 	src := buildMultiClusterMKV(t, dir, "src.mkv", tracks, [][]mkv.Block{blocks}, 1000)
 	out := filepath.Join(dir, "out")
-	if err := Demux(context.Background(), mkv.DemuxOptions{SourcePath: src, OutputDir: out}); err != nil {
+	if err := Demux(context.Background(), mkv.DemuxOptions{SourcePath: src, OutputDir: out, Raw: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"1.theora", "2.aac", "3.S_UNKNOWN_X"} {
