@@ -156,3 +156,53 @@ func FuzzOpenMPV(f *testing.F) {
 		})
 	})
 }
+
+// mp3InfoFrame is the frame an encoder opens an MP3 file on: no audio, its index, and the samples it added ahead of
+// the audio (delay) and after it (padding).
+func mp3InfoFrame(version string, delay, padding int) []byte {
+	f := padded(192, 0xFF, 0xFB, 0x54, 0xC4) // MPEG-1 layer 3, 48 kHz, mono: 17 bytes of side information
+	at := 4 + 17
+	at += copy(f[at:], "Info\x00\x00\x00\x0F")
+	at += 4 + 4 + 100 + 4 // frames, bytes, table of contents, quality
+	copy(f[at:], version)
+	f[at+21], f[at+22], f[at+23] = byte(delay>>4), byte(delay<<4)|byte(padding>>8), byte(padding)
+	return f
+}
+
+// TestMP3EncoderPaddingIsCarried: the samples the encoder's opening frame says it added after the audio are the
+// DiscardPadding of the last blocks; the ones ahead of the audio are left to play, the track stating no CodecDelay.
+func TestMP3EncoderPaddingIsCarried(t *testing.T) {
+	frame := padded(192, 0xFF, 0xFB, 0x54, 0xC4)
+	ns := func(samples int64) int64 { return (samples*1_000_000_000 + 24000) / 48000 }
+	for _, c := range []struct {
+		name           string
+		info           []byte
+		last, lastButI int64 // samples the last block and the one before it leave out
+	}{
+		{"an encoder's tag", mp3InfoFrame("LAME3.100", 576, 1404), 875, 0},
+		{"padding past one frame", mp3InfoFrame("Lavc61.19", 576, 2000), 1152, 2000 - 529 - 1152},
+		{"padding the decoder's own delay covers", mp3InfoFrame("LAME3.100", 576, 300), 0, 0},
+		{"no encoder named", mp3InfoFrame("\x00\x00\x00\x00\x00\x00\x00\x00\x00", 576, 1404), 0, 0},
+	} {
+		file := append(append([]byte{}, c.info...), bytes.Repeat(frame, 4)...)
+		s, err := Open("mpa", bytes.NewReader(file), 0)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := s.Track().CodecDelay; got != 0 {
+			t.Errorf("%s: CodecDelay %d ns, want none", c.name, got)
+		}
+		var blocks []int64
+		for {
+			b, err := s.Next()
+			if err != nil {
+				break
+			}
+			blocks = append(blocks, b.DiscardPaddingNs)
+		}
+		want := []int64{0, 0, ns(c.lastButI), ns(c.last)}
+		if len(blocks) != 4 || blocks[0] != 0 || blocks[1] != 0 || blocks[2] != want[2] || blocks[3] != want[3] {
+			t.Errorf("%s: DiscardPadding of the blocks %v, want %v", c.name, blocks, want)
+		}
+	}
+}

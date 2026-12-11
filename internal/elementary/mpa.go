@@ -98,10 +98,15 @@ func sniffMPA(head []byte) bool {
 	return true
 }
 
-// mpaInfoFrame reports a layer 3 frame that holds no audio but the encoder's index of the file (Xing, Info, VBRI).
-func mpaInfoFrame(h mpaHeader, frame []byte) bool {
+// mpaDecoderDelay is the samples an MPEG audio layer 3 decoder adds ahead of what it decodes.
+const mpaDecoderDelay = 529
+
+// mpaInfoFrame reports a layer 3 frame that holds no audio but the encoder's index of the file (Xing, Info, VBRI),
+// and the samples a decoder drops from the end of the stream when the frame names the encoder that counted them: its
+// padding, less the decoder's own delay, which pushes that much audio into it.
+func mpaInfoFrame(h mpaHeader, frame []byte) (info bool, trim int64) {
 	if h.layer != 3 {
-		return false
+		return false, 0
 	}
 	side := 17 // the side information after the header: by version and channel count
 	switch {
@@ -121,20 +126,48 @@ func mpaInfoFrame(h mpaHeader, frame []byte) bool {
 		}
 		return false
 	}
-	return tag(mpaHeaderLen+side, "Xing", "Info") || tag(mpaHeaderLen+32, "VBRI")
+	at := mpaHeaderLen + side
+	if !tag(at, "Xing", "Info") {
+		return tag(mpaHeaderLen+32, "VBRI"), 0
+	}
+	if at+8 > len(frame) {
+		return true, 0
+	}
+	flags := frame[at+7]
+	at += 8
+	for bit, size := range [4]int{4, 4, 100, 4} { // frames, bytes, table of contents, quality
+		if flags>>bit&1 != 0 {
+			at += size
+		}
+	}
+	if at+24 > len(frame) || !tag(at, "LAME", "Lavf", "Lavc") {
+		return true, 0
+	}
+	padding := int64(frame[at+22]&0x0F)<<8 | int64(frame[at+23]) // the 12 bits before it are the encoder's delay
+	return true, max(padding-mpaDecoderDelay, 0)
+}
+
+// mpaHeld is a frame read and not handed out: the last ones wait for the end of the file, which they are trimmed at.
+type mpaHeld struct {
+	block   mkv.Block
+	samples int64
 }
 
 type mpaStream struct {
 	src     *source
 	track   mkv.Track
 	first   mpaHeader
-	samples int64 // handed out so far
-	started bool
-	err     error
+	samples int64 // read so far
+	trim    int64 // samples a decoder drops from the end of the stream
+	held    []mpaHeld
+	heldLen int64 // samples of the frames held
+	end     error // what the input ended on
 }
 
 // OpenMPA reads an MPEG audio elementary stream (layer 1, 2 or 3), a block a frame, each timed by the samples before
-// it. An ID3v2 tag ahead of the frames, the encoder's index frame and an ID3v1 tag after them are passed over.
+// it. An ID3v2 tag ahead of the frames, the encoder's index frame and an ID3v1 tag after them are passed over; the
+// samples that frame says the encoder added after the audio are the DiscardPadding of the last blocks. The ones it
+// added ahead of the audio stay: a decoder plays them, as it does of the file a mainstream muxer writes.
 func OpenMPA(r io.Reader) (Stream, error) {
 	src := newSource(r)
 	if head, _ := src.r.Peek(10); len(head) == 10 {
@@ -150,57 +183,81 @@ func OpenMPA(r io.Reader) (Stream, error) {
 		return nil, errors.New("not an MPEG audio stream: no frame header at its start; give a raw .mp3, .mp2 or .mp1 file")
 	}
 	rate, channels := float64(h.rate), h.channels
-	return &mpaStream{src: src, first: h, track: mkv.Track{
+	s := &mpaStream{src: src, first: h, track: mkv.Track{
 		ID: 1, Type: mkv.AudioTrack, Codec: mpaCodec[h.layer], SampleRate: &rate, Channels: &channels,
 		DefaultDurationNs: (h.samples*1_000_000_000 + h.rate/2) / h.rate,
-	}}, nil
+	}}
+	if frame, _ := src.r.Peek(h.size); len(frame) == h.size {
+		if info, trim := mpaInfoFrame(h, frame); info {
+			s.trim = trim
+			if err := src.discard(int64(h.size)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return s, nil
 }
 
 func (s *mpaStream) Track() mkv.Track { return s.track }
 
 func (s *mpaStream) Next() (mkv.Block, error) {
-	if s.err != nil {
-		return mkv.Block{}, s.err
+	for s.end == nil && (len(s.held) == 0 || s.heldLen-s.held[0].samples < s.trim) {
+		b, n, err := s.next()
+		if err != nil {
+			if s.end = err; err == io.EOF {
+				s.trimEnd()
+			}
+			break
+		}
+		s.held = append(s.held, mpaHeld{b, n})
+		s.heldLen += n
 	}
-	b, err := s.next()
-	s.err = err
-	return b, err
+	if len(s.held) == 0 {
+		return mkv.Block{}, s.end
+	}
+	h := s.held[0]
+	s.held, s.heldLen = s.held[1:], s.heldLen-h.samples
+	return h.block, nil
 }
 
-func (s *mpaStream) next() (mkv.Block, error) {
-	for {
-		start := s.src.off
-		head, err := s.src.r.Peek(mpaHeaderLen)
-		switch {
-		case len(head) == 0 && errors.Is(err, io.EOF):
-			return mkv.Block{}, io.EOF
-		case len(head) >= 3 && string(head[:3]) == "TAG": // an ID3v1 tag closes the file
-			return mkv.Block{}, io.EOF
-		case len(head) < mpaHeaderLen:
-			if errors.Is(err, io.EOF) {
-				s.src.off += int64(len(head))
-				return mkv.Block{}, s.src.cut(start)
-			}
-			return mkv.Block{}, err
-		}
-		h, ok := parseMPAHeader(head)
-		if !ok {
-			return mkv.Block{}, fmt.Errorf("MPEG audio stream loses its sync at byte %d: what follows is not a frame; the frames before it were read", start)
-		}
-		if !s.first.continues(h) {
-			return mkv.Block{}, fmt.Errorf("MPEG audio frame at byte %d does not continue the stream (another layer or sample rate); split the file there and add each part as its own track", start)
-		}
-		frame, got, err := s.src.readN(h.size)
-		if got < h.size {
-			return mkv.Block{}, s.src.readErr(start, err)
-		}
-		first := !s.started
-		s.started = true
-		if first && mpaInfoFrame(h, frame) {
-			continue
-		}
-		tc := samplesMs(s.samples, s.first.rate)
-		s.samples += h.samples
-		return frameBlock(tc, true, frame), nil
+// trimEnd marks the frames held with what a decoder drops from the end of the stream, the last one first.
+func (s *mpaStream) trimEnd() {
+	left := s.trim
+	for i := len(s.held) - 1; i >= 0 && left > 0; i-- {
+		n := min(left, s.held[i].samples)
+		s.held[i].block.DiscardPaddingNs = (n*1_000_000_000 + s.first.rate/2) / s.first.rate
+		left -= n
 	}
+}
+
+// next reads a frame: its block and the samples it holds.
+func (s *mpaStream) next() (mkv.Block, int64, error) {
+	start := s.src.off
+	head, err := s.src.r.Peek(mpaHeaderLen)
+	switch {
+	case len(head) == 0 && errors.Is(err, io.EOF):
+		return mkv.Block{}, 0, io.EOF
+	case len(head) >= 3 && string(head[:3]) == "TAG": // an ID3v1 tag closes the file
+		return mkv.Block{}, 0, io.EOF
+	case len(head) < mpaHeaderLen:
+		if errors.Is(err, io.EOF) {
+			s.src.off += int64(len(head))
+			return mkv.Block{}, 0, s.src.cut(start)
+		}
+		return mkv.Block{}, 0, err
+	}
+	h, ok := parseMPAHeader(head)
+	if !ok {
+		return mkv.Block{}, 0, fmt.Errorf("MPEG audio stream loses its sync at byte %d: what follows is not a frame; the frames before it were read", start)
+	}
+	if !s.first.continues(h) {
+		return mkv.Block{}, 0, fmt.Errorf("MPEG audio frame at byte %d does not continue the stream (another layer or sample rate); split the file there and add each part as its own track", start)
+	}
+	frame, got, err := s.src.readN(h.size)
+	if got < h.size {
+		return mkv.Block{}, 0, s.src.readErr(start, err)
+	}
+	tc := samplesMs(s.samples, s.first.rate)
+	s.samples += h.samples
+	return frameBlock(tc, true, frame), h.samples, nil
 }
