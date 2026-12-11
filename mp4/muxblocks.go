@@ -159,6 +159,10 @@ func planBlockMux(opts mkv.MuxOptions, picks []int, opened map[string]*assemble.
 			if c, ok := opened[ti.SourcePath].Cadence[st.ID]; ok {
 				t.cadence = newCadence(c)
 			}
+			// A raw MP3 lost the frame that told a decoder what to skip: the edit list says it in its place.
+			if ns := opened[ti.SourcePath].PrimingNs[st.ID]; ns > 0 {
+				t.mkv.CodecDelay, t.mp3Delay = ns, true
+			}
 		}
 	}
 	m.tracks, m.brands = tracks, brands

@@ -102,11 +102,12 @@ func sniffMPA(head []byte) bool {
 const mpaDecoderDelay = 529
 
 // mpaInfoFrame reports a layer 3 frame that holds no audio but the encoder's index of the file (Xing, Info, VBRI),
-// and the samples a decoder drops from the end of the stream when the frame names the encoder that counted them: its
-// padding, less the decoder's own delay, which pushes that much audio into it.
-func mpaInfoFrame(h mpaHeader, frame []byte) (info bool, trim int64) {
+// and, when the frame names the encoder that counted them, the samples ahead of the audio (the encoder's delay and
+// the decoder's own) and the ones a decoder drops from the end of the stream: the encoder's padding, less the
+// decoder's delay, which pushes that much audio into it.
+func mpaInfoFrame(h mpaHeader, frame []byte) (info bool, priming, trim int64) {
 	if h.layer != 3 {
-		return false, 0
+		return false, 0, 0
 	}
 	side := 17 // the side information after the header: by version and channel count
 	switch {
@@ -128,10 +129,10 @@ func mpaInfoFrame(h mpaHeader, frame []byte) (info bool, trim int64) {
 	}
 	at := mpaHeaderLen + side
 	if !tag(at, "Xing", "Info") {
-		return tag(mpaHeaderLen+32, "VBRI"), 0
+		return tag(mpaHeaderLen+32, "VBRI"), 0, 0
 	}
 	if at+8 > len(frame) {
-		return true, 0
+		return true, 0, 0
 	}
 	flags := frame[at+7]
 	at += 8
@@ -141,10 +142,11 @@ func mpaInfoFrame(h mpaHeader, frame []byte) (info bool, trim int64) {
 		}
 	}
 	if at+24 > len(frame) || !tag(at, "LAME", "Lavf", "Lavc") {
-		return true, 0
+		return true, 0, 0
 	}
-	padding := int64(frame[at+22]&0x0F)<<8 | int64(frame[at+23]) // the 12 bits before it are the encoder's delay
-	return true, max(padding-mpaDecoderDelay, 0)
+	delay := int64(frame[at+21])<<4 | int64(frame[at+22])>>4
+	padding := int64(frame[at+22]&0x0F)<<8 | int64(frame[at+23])
+	return true, delay + mpaDecoderDelay, max(padding-mpaDecoderDelay, 0)
 }
 
 // mpaHeld is a frame read and not handed out: the last ones wait for the end of the file, which they are trimmed at.
@@ -158,6 +160,7 @@ type mpaStream struct {
 	track   mkv.Track
 	first   mpaHeader
 	samples int64 // read so far
+	priming int64 // samples ahead of the audio, when the encoder states them
 	trim    int64 // samples a decoder drops from the end of the stream
 	held    []mpaHeld
 	heldLen int64 // samples of the frames held
@@ -167,7 +170,7 @@ type mpaStream struct {
 // OpenMPA reads an MPEG audio elementary stream (layer 1, 2 or 3), a block a frame, each timed by the samples before
 // it. An ID3v2 tag ahead of the frames, the encoder's index frame and an ID3v1 tag after them are passed over; the
 // samples that frame says the encoder added after the audio are the DiscardPadding of the last blocks. The ones it
-// added ahead of the audio stay: a decoder plays them, as it does of the file a mainstream muxer writes.
+// added ahead of the audio stay in the stream, counted by Priming for a container that can skip them.
 func OpenMPA(r io.Reader) (Stream, error) {
 	src := newSource(r)
 	if head, _ := src.r.Peek(10); len(head) == 10 {
@@ -188,8 +191,8 @@ func OpenMPA(r io.Reader) (Stream, error) {
 		DefaultDurationNs: (h.samples*1_000_000_000 + h.rate/2) / h.rate,
 	}}
 	if frame, _ := src.r.Peek(h.size); len(frame) == h.size {
-		if info, trim := mpaInfoFrame(h, frame); info {
-			s.trim = trim
+		if info, priming, trim := mpaInfoFrame(h, frame); info {
+			s.priming, s.trim = priming, trim
 			if err := src.discard(int64(h.size)); err != nil {
 				return nil, err
 			}
@@ -199,6 +202,11 @@ func OpenMPA(r io.Reader) (Stream, error) {
 }
 
 func (s *mpaStream) Track() mkv.Track { return s.track }
+
+// PrimingNs is the time the samples ahead of the audio take, see Primed.
+func (s *mpaStream) PrimingNs() int64 {
+	return (s.priming*1_000_000_000 + s.first.rate/2) / s.first.rate
+}
 
 func (s *mpaStream) Next() (mkv.Block, error) {
 	for s.end == nil && (len(s.held) == 0 || s.heldLen-s.held[0].samples < s.trim) {

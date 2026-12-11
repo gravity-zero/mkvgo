@@ -37,6 +37,8 @@ type Opened struct {
 	Dropped []Dropped
 	// Cadence, by track ID, is the clock of a raw video stream, whose frames have no time but their rank at a rate.
 	Cadence map[uint64]Cadence
+	// PrimingNs, by track ID, is the time of the samples a raw audio file says come ahead of its audio.
+	PrimingNs map[uint64]int64
 	// measure, set while DurationMs is not known (an elementary stream states no length), reads the source through for it.
 	measure func(context.Context) (int64, error)
 }
@@ -199,6 +201,9 @@ func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format s
 	if c, ok := clock.(elementary.Clocked); ok {
 		num, den, rate := c.FrameClock()
 		src.Cadence = map[uint64]Cadence{track.ID: {Num: num, Den: den, Rate: rate}}
+	}
+	if p, ok := clock.(elementary.Primed); ok && p.PrimingNs() > 0 {
+		src.PrimingNs = map[uint64]int64{track.ID: p.PrimingNs()}
 	}
 	return src, nil
 }

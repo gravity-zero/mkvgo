@@ -60,6 +60,12 @@ type Clocked interface {
 	FrameClock() (num, den uint64, rate float64)
 }
 
+// Primed is a Stream that opens on samples its encoder says are no audio (an MP3 encoder's delay and its decoder's):
+// how long they take, 0 when the file states none. A container with an edit list skips them.
+type Primed interface {
+	PrimingNs() int64
+}
+
 // Open reads r as the format SniffNamed gave. frameRate times a raw video stream that states no frame rate of its
 // own (0: none given); the other formats carry their times.
 func Open(format string, r io.ReadSeeker, frameRate float64) (Stream, error) {

@@ -49,7 +49,8 @@ there are any; an older version moves to its series' file in
   pictures of a frame coded as fields together, a repeated field
   counted in the times): the files `Demux` writes for those tracks.
   The end padding an MP3 encoder's Xing/LAME frame counts is the
-  `DiscardPadding` of the last blocks.
+  `DiscardPadding` of the last blocks; in an MP4, the samples that frame says
+  come ahead of the audio are skipped by the track's edit list.
 - `Demux` writes a WavPack track as a `.wv` file and `Mux` reads it back; a
   hybrid stream is refused by both. `Mux` reads a Motion JPEG stream
   (`.mjpeg`), its images followed segment by segment, timed by

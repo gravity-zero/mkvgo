@@ -315,7 +315,9 @@ func buildMvhd(durationMs, nextTrackID uint32) []byte {
 //   - Vorbis, MP3: the delay is intrinsic to the bitstream (MP3 encoder delay in the
 //     in-band Xing/LAME header) and the decoder applies it regardless of the
 //     container; a derived edit list ADDS to that, over-trimming the head - a
-//     native-MKV MP3 lost ~20 ms of real audio at the start before this.
+//     native-MKV MP3 lost ~20 ms of real audio at the start before this. A raw MP3
+//     file is the exception: its reader drops that header, so Mux carries the
+//     priming it stated as the edit list (blockMux, PrimingNs).
 //   - FLAC/DTS/PCM: no encoder priming.
 func hasContainerPriming(codec string) bool {
 	switch codec {
