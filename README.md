@@ -9,7 +9,7 @@
 Matroska/WebM/MP4, then package them for HLS **and** DASH - all in-process, with
 no external tools, no cgo and zero dependencies.
 
-One static binary (about 11 MB, or an imported Go library, or a WebAssembly
+One static binary (about 13 MB, or an imported Go library, or a WebAssembly
 module of about 10.6 MB that gzips to about 2.8 MB) that inspects media, converts between
 containers without re-encoding, and turns a file into a ready-to-stream CMAF
 presentation. It never transcodes: every operation copies the compressed
@@ -344,7 +344,7 @@ make fuzz           # run the parser fuzzers locally
 make release        # cross-compile all platforms → dist/
 ```
 
-`make release` produces stripped ~11 MB binaries for Linux (amd64/arm64),
+`make release` produces stripped ~13 MB binaries for Linux (amd64/arm64),
 Windows (amd64) and macOS (amd64/arm64). Version is injected via
 `-ldflags="-X main.version=…"`.
 
