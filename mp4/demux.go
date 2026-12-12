@@ -5,6 +5,7 @@ import (
 	"io"
 	"sort"
 
+	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/internal/dovi"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -58,9 +59,7 @@ func RemuxFromMP4(ctx context.Context, srcPath, dstPath string, opts ...Options)
 	}()
 	mv, size, tracks := rm.mv, rm.size, rm.tracks
 	for i := range tracks {
-		if tracks[i].Language == "" && tracks[i].LanguageBCP47 == "" {
-			tracks[i].Language = "und" // no Language element reads as English
-		}
+		assemble.Undetermined(&tracks[i])
 	}
 	layers, err := doviLayers(tracks, o.DolbyVision)
 	if err != nil {

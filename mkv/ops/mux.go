@@ -171,11 +171,7 @@ func MuxOptionsFrom(ctx context.Context, srcPath string, opts ...mkv.Options) (m
 		Tags:        planContentTags(c.Tags).kept,
 		Attachments: c.Attachments,
 	}
-	for _, t := range c.Tracks {
-		mo.Tracks = append(mo.Tracks, mkv.TrackInput{
-			SourcePath: srcPath, TrackID: t.ID, Language: t.Language, Name: t.Name, IsDefault: t.IsDefault,
-		})
-	}
+	mo.Tracks = assemble.TrackInputs(srcPath, c.Tracks)
 	return mo, nil
 }
 
@@ -301,7 +297,7 @@ func buildMuxTracks(inputs []mkv.TrackInput, opened map[string]*assemble.Opened)
 		}
 
 		if n, taken := trackMap[trackKey{inp.SourcePath, srcTrack.ID}]; taken {
-			return nil, nil, fmt.Errorf("track %d of %s is taken twice, as tracks %d and %d of the output: take it once", srcTrack.ID, shown.Path(inp.SourcePath), n, nextID)
+			return nil, nil, assemble.TakenTwice(srcTrack.ID, inp.SourcePath, n, nextID)
 		}
 		t := *srcTrack
 		t.ID = nextID

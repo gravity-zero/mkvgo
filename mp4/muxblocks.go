@@ -71,7 +71,7 @@ type blockMux struct {
 // sourceTrack is the track ti names in its opened source.
 func sourceTrack(ti mkv.TrackInput, src *assemble.Opened) (*mkv.Track, error) {
 	if src.Subtitle != nil && ti.TrackID > 1 {
-		return nil, fmt.Errorf("%s is a subtitle file, which holds one track: leave its track ID out", shown.Path(ti.SourcePath))
+		return nil, oneTrackFile(ti.SourcePath)
 	}
 	return src.Track(ti.TrackID, ti.SourcePath)
 }
@@ -96,7 +96,7 @@ func planBlockMux(opts mkv.MuxOptions, picks []int, opened map[string]*assemble.
 			m.inputs = append(m.inputs, blockInput{path: ti.SourcePath, src: src, remap: map[uint64]uint64{}})
 		}
 		if n, taken := m.inputs[k].remap[st.ID]; taken {
-			return nil, errf("mux: track %d of %s is taken twice, as tracks %d and %d of the output: take it once", st.ID, shown.Path(ti.SourcePath), n, i+1)
+			return nil, errf("mux: %w", assemble.TakenTwice(st.ID, ti.SourcePath, n, uint64(i+1)))
 		}
 		m.inputs[k].remap[st.ID] = uint64(i + 1)
 	}

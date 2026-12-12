@@ -3,6 +3,7 @@ package mp4
 import (
 	"context"
 
+	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
@@ -19,10 +20,6 @@ func MuxOptionsFrom(ctx context.Context, srcPath string, opts ...Options) (mkv.M
 		return mkv.MuxOptions{}, err
 	}
 	mo := mkv.MuxOptions{Title: c.Info.Title, Chapters: c.Chapters, Tags: c.Tags}
-	for _, t := range c.Tracks {
-		mo.Tracks = append(mo.Tracks, mkv.TrackInput{
-			SourcePath: srcPath, TrackID: t.ID, Language: t.Language, Name: t.Name, IsDefault: t.IsDefault,
-		})
-	}
+	mo.Tracks = assemble.TrackInputs(srcPath, c.Tracks)
 	return mo, nil
 }

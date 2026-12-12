@@ -113,7 +113,7 @@ func nativeInput(o Options, ti mkv.TrackInput, src *assemble.Opened, dstPath str
 		return in, nil
 	}
 	if ti.TrackID > 1 {
-		return muxInput{}, fmt.Errorf("%s is a subtitle file, which holds one track: leave its track ID out", shown.Path(ti.SourcePath))
+		return muxInput{}, oneTrackFile(ti.SourcePath)
 	}
 	// The file reaches the mux as memory, out of sight of its own output check.
 	if err := distinctOutput(o.FS, dstPath, ti.SourcePath); err != nil {
@@ -147,6 +147,11 @@ func muxInputs(ctx context.Context, opts mkv.MuxOptions, inputs []muxInput, tags
 		return fmt.Errorf("%w; a mux to MKV (matroska.Mux) keeps it", err)
 	}
 	return err
+}
+
+// oneTrackFile refuses a track ID past 1 of the subtitle file at path.
+func oneTrackFile(path string) error {
+	return fmt.Errorf("%s is a subtitle file, which holds one track: leave its track ID out", shown.Path(path))
 }
 
 func trackInputOverride(ti mkv.TrackInput) func(*mkv.Track) {
@@ -242,7 +247,7 @@ func trackInput(ctx context.Context, o *Options, ti mkv.TrackInput, dstPath stri
 		return source, nil
 	}
 	if ti.TrackID > 1 {
-		return muxInput{}, fmt.Errorf("%s is a subtitle file, which holds one track: leave its track ID out", shown.Path(ti.SourcePath))
+		return muxInput{}, oneTrackFile(ti.SourcePath)
 	}
 	in, err := subtitleFileTrak(ctx, *o, ti.SourcePath, dstPath, "", "")
 	if errors.Is(err, assemble.ErrNotSubtitle) {

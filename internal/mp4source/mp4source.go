@@ -44,7 +44,7 @@ func Open(ctx context.Context, path string, fs *mkv.FS, head []byte) (*assemble.
 	numbers := make(map[uint64]uint64, len(src.Tracks)) // a block's track number -> the listed ID
 	for i := range src.Tracks {
 		t := &src.Tracks[i]
-		undetermined(t)
+		assemble.Undetermined(t)
 		id, ok := listed[t.FileTrackID]
 		if !ok {
 			return nil, fmt.Errorf("%s: track %d of the file is not among the tracks its metadata lists", shown.Path(path), t.FileTrackID)
@@ -59,14 +59,6 @@ func Open(ctx context.Context, path string, fs *mkv.FS, head []byte) (*assemble.
 		return &renumbered{Source: bs, numbers: numbers}, nil
 	}
 	return src, nil
-}
-
-// undetermined states "und" for a track of an MP4 that states no language: with no Language element, Matroska
-// reads the track as English.
-func undetermined(t *mkv.Track) {
-	if t.Language == "" && t.LanguageBCP47 == "" {
-		t.Language = "und"
-	}
 }
 
 // renumbered hands out a source's blocks under other track numbers.
