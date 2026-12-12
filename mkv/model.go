@@ -828,8 +828,9 @@ type CuePoint struct {
 type MuxOptions struct {
 	OutputPath string
 	Tracks     []TrackInput
-	// Title, Chapters, Tags and Attachments are written to the output as-is;
-	// Mux does not read them from the sources. Leave empty to write none.
+	// Title, Chapters, Tags and Attachments are written to the output as-is; Mux does not read them from the
+	// sources, but for the cover of an MP4/MOV source, kept when Attachments is nil. Leave empty to write none: for
+	// Attachments an empty list, not nil.
 	Title       string
 	Chapters    []Chapter
 	Tags        []Tag

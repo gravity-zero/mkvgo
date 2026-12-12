@@ -47,7 +47,8 @@ type muxSource struct {
 // and reported through OnDrop (its ID the track's place in opts.Tracks). A mix of both goes through a temporary file
 // next to the output. Tags an MP4 cannot store are left out as RemuxToMP4 leaves them, refused under
 // Options.Strict. Attachments: one cover image (JPEG/PNG), written as the output's covr, the one an MP4/MOV source
-// holds included (MuxOptionsFrom lists it); with none given the output holds none.
+// holds included (MuxOptionsFrom lists it); with none given (nil) the cover of the first MP4/MOV source that holds
+// one is kept, and an empty list writes none.
 func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) (err error) {
 	if err := oneopt.Check(extra); err != nil {
 		return err
@@ -72,6 +73,9 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) (err error)
 			assemble.TellSkips(opts.Tracks, opened, o.OnSkip)
 		}
 	}()
+	if opts.Attachments == nil { // none given: the cover of an MP4/MOV source is kept
+		opts.Attachments = sourceCover(ctx, &o, opts.Tracks, native)
+	}
 	blocks := false
 	for _, src := range opened {
 		blocks = blocks || src.Subtitle == nil
@@ -83,6 +87,26 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) (err error)
 		return muxBlocks(ctx, opts, opened, tags, o)
 	}
 	return muxMixed(ctx, opts, opened, tags, o)
+}
+
+// sourceCover is the cover of the first MP4/MOV source of tracks, in their order, that holds one, as OpenMeta lists
+// it; a source that does not open has none here, and is refused where the mux opens it.
+func sourceCover(ctx context.Context, o *Options, tracks []mkv.TrackInput, native map[string]bool) []mkv.Attachment {
+	seen := map[string]bool{}
+	for _, ti := range tracks {
+		if !native[ti.SourcePath] || seen[ti.SourcePath] {
+			continue
+		}
+		seen[ti.SourcePath] = true
+		c, _, err := OpenMetaWithFS(ctx, ti.SourcePath, o.FS)
+		if err != nil {
+			continue
+		}
+		if a := pickCoverAttachment(c.Attachments); a != nil {
+			return []mkv.Attachment{*a}
+		}
+	}
+	return nil
 }
 
 // muxNative muxes tracks of MP4/MOV sources and subtitle files, samples copied untouched.

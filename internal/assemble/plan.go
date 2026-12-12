@@ -7,6 +7,17 @@ import (
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
+// SourceAttachments are the attachments of the first source of inputs, in their order, that holds any: what a mux
+// given no Attachments (nil, where an empty list says none) keeps.
+func SourceAttachments(inputs []mkv.TrackInput, opened map[string]*Opened) []mkv.Attachment {
+	for _, in := range inputs {
+		if src := opened[in.SourcePath]; src != nil && len(src.Attachments) > 0 {
+			return src.Attachments
+		}
+	}
+	return nil
+}
+
 // TakenTwice refuses track id of the source at path, named by a mux as output tracks first and second.
 func TakenTwice(id uint64, path string, first, second uint64) error {
 	return fmt.Errorf("track %d of %s is taken twice, as tracks %d and %d of the output: take it once", id, shown.Path(path), first, second)

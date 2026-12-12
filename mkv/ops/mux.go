@@ -47,6 +47,11 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 	}
 	sources, timecodeScale, durationMs := buildMuxSources(opts.Tracks, trackMap, opened)
 
+	webm := strings.HasSuffix(strings.ToLower(opts.OutputPath), ".webm")
+	attachments := opts.Attachments
+	if attachments == nil && !webm { // none given: the cover of an MP4 source is kept, where the output holds one
+		attachments = assemble.SourceAttachments(opts.Tracks, opened)
+	}
 	c := &mkv.Container{
 		Info: mkv.SegmentInfo{
 			TimecodeScale: timecodeScale,
@@ -56,7 +61,7 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 		},
 		Tracks:      tracks,
 		Chapters:    opts.Chapters,
-		Attachments: opts.Attachments,
+		Attachments: attachments,
 		DurationMs:  durationMs,
 	}
 	tags := opts.Tags
@@ -67,7 +72,6 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 		}
 		timecodeScale = c.Info.TimecodeScale
 	}
-	webm := strings.HasSuffix(strings.ToLower(opts.OutputPath), ".webm")
 	if webm {
 		rewrites, err := webmSubtitles(c, mkv.FlattenStyledSubsFrom(extra))
 		if err != nil {

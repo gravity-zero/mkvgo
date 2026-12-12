@@ -28,7 +28,7 @@ func Open(ctx context.Context, path string, fs *mkv.FS, head []byte) (*assemble.
 	for _, t := range meta.Tracks {
 		listed[t.FileTrackID] = t.ID
 	}
-	src := &assemble.Opened{Scale: mkv.DefaultTimecodeScale}
+	src := &assemble.Opened{Scale: mkv.DefaultTimecodeScale, Attachments: meta.Attachments}
 	bs, err := mp4.OpenBlocks(ctx, path, mp4.Options{FS: fs, SkipUnsupported: true,
 		OnDrop: func(d mp4.DroppedTrack) {
 			src.Dropped = append(src.Dropped, assemble.Dropped{ID: d.ID, Codec: d.Codec, Reason: d.Reason})

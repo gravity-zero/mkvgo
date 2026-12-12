@@ -2591,8 +2591,9 @@ err = mp4.MergeSubtitle(ctx, "in.mp4", "subs.srt", "out.mp4", "fre", "Français"
   gathered tracks are regrouped by type whatever group each source gave them (`tkhd` alternate group: audio 1, subtitles
   3, video and the chapter track 0), as `to-mp4` writes them, so Apple players offer every audio language. An MP4
   carries one attachment, a cover image (JPEG/PNG), which `Mux` writes as the output's `covr` whatever its sources, an
-  MP4/MOV source's own cover included (`MuxOptionsFrom` lists it); it refuses any other. As with the title and the
-  tags, the options say it all: given no attachment, the output holds no cover, a source's `covr` included.
+  MP4/MOV source's own cover included (`MuxOptionsFrom` lists it); it refuses any other. Given no `Attachments`
+  (nil), the cover of the first MP4/MOV source that holds one is kept, as `matroska.Mux` keeps it as an attachment
+  of a Matroska output; an empty list writes no cover.
 - Outputs are fast start (`ftyp`, `moov`, `mdat`), 64-bit chunk offsets past 4 GiB. Every output carries the (first)
   source's top-level user data (`uuid` XMP, `udta`, `pnot`, a `meta` addressing nothing by offset). A write that fails
   removes its output (a split writes its parts one by one: one that fails keeps those before it); an output that is one

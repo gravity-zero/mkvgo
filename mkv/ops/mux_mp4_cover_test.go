@@ -51,3 +51,26 @@ func TestMatroskaMuxOfAnMP4SourceKeepsTheCover(t *testing.T) {
 		}
 	}
 }
+
+// TestMatroskaMuxKeepsTheCoverOfAnMP4SourceUnlessToldNone: with no Attachments given (nil) the cover of an MP4
+// source goes into the Matroska output; an empty list writes none, and a WebM, which carries none, gets none.
+func TestMatroskaMuxKeepsTheCoverOfAnMP4SourceUnlessToldNone(t *testing.T) {
+	ctx := context.Background()
+	src := coverMP4(t)
+	from, err := mp4.MuxOptionsFrom(ctx, src)
+	mustNil(t, err)
+	attachments := func(o mkv.MuxOptions) []mkv.Attachment {
+		t.Helper()
+		mustNil(t, Mux(ctx, o))
+		c, err := reader.OpenWithFS(ctx, o.OutputPath, nil)
+		mustNil(t, err)
+		return c.Attachments
+	}
+	got := attachments(mkv.MuxOptions{OutputPath: filepath.Join(t.TempDir(), "out.mkv"), Tracks: from.Tracks})
+	if len(got) != 1 || got[0].Name != "cover.jpg" || got[0].MIMEType != "image/jpeg" || !bytes.Equal(got[0].Data, coverJPEG) {
+		t.Errorf("attachments %+v, want the MP4's cover as cover.jpg (image/jpeg)", got)
+	}
+	if got := attachments(mkv.MuxOptions{OutputPath: filepath.Join(t.TempDir(), "none.mkv"), Tracks: from.Tracks, Attachments: []mkv.Attachment{}}); len(got) != 0 {
+		t.Errorf("told none: attachments %+v, want none", got)
+	}
+}

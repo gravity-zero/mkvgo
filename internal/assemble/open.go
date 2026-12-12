@@ -33,6 +33,8 @@ type Opened struct {
 	// after it are timed as if nothing were missing, so they would play early beside another track. Set by a mux
 	// that writes other tracks with this one.
 	RefuseGaps bool
+	// Attachments are those an MP4 source holds (its cover), which a mux given none keeps.
+	Attachments []mkv.Attachment
 	// Dropped are the tracks of an MP4 source its remux to Matroska leaves out, named when the caller asks for one.
 	Dropped []Dropped
 	// Cadence, by track ID, is the clock of a raw video stream, whose frames have no time but their rank at a rate.

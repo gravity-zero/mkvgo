@@ -82,20 +82,33 @@ func TestMuxOfAnMP4SourceKeepsTheCover(t *testing.T) {
 	}
 }
 
-// TestMuxOfAnMP4SourceWritesTheAttachmentsAsked: Mux writes the attachments its options give, none when they give
-// none, an MP4 source's cover included.
-func TestMuxOfAnMP4SourceWritesTheAttachmentsAsked(t *testing.T) {
+// TestMuxKeepsTheCoverOfAnMP4SourceUnlessToldNone: with no Attachments given (nil) the cover of an MP4 source is
+// kept, wherever that source stands; an empty list writes none.
+func TestMuxKeepsTheCoverOfAnMP4SourceUnlessToldNone(t *testing.T) {
 	ctx := context.Background()
-	src := coverMP4(t)
-	out := filepath.Join(t.TempDir(), "out.mp4")
-	if err := Mux(ctx, mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: src, TrackID: 1}}}); err != nil {
-		t.Fatal(err)
-	}
-	c, _, err := OpenMeta(ctx, out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(c.Attachments) != 0 {
-		t.Errorf("attachments %+v, want none: the options name none", c.Attachments)
+	src, other := coverMP4(t), plainMKV(t)
+	for name, tracks := range map[string][]mkv.TrackInput{
+		"mp4 alone":    {{SourcePath: src, TrackID: 1}},
+		"mp4 then mkv": {{SourcePath: src, TrackID: 1}, {SourcePath: other, TrackID: 1}},
+		"mkv then mp4": {{SourcePath: other, TrackID: 1}, {SourcePath: src, TrackID: 1}},
+	} {
+		out := filepath.Join(t.TempDir(), "out.mp4")
+		if err := Mux(ctx, mkv.MuxOptions{OutputPath: out, Tracks: tracks}); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		c, _, err := OpenMeta(ctx, out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkCover(t, name, c.Attachments)
+		none := filepath.Join(t.TempDir(), "none.mp4")
+		if err := Mux(ctx, mkv.MuxOptions{OutputPath: none, Tracks: tracks, Attachments: []mkv.Attachment{}}); err != nil {
+			t.Errorf("%s, told none: %v", name, err)
+			continue
+		}
+		if c, _, err = OpenMeta(ctx, none); err != nil || len(c.Attachments) != 0 {
+			t.Errorf("%s, told none: %v, attachments %+v, want none", name, err, c.Attachments)
+		}
 	}
 }
