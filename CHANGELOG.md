@@ -120,6 +120,9 @@ there are any; an older version moves to its series' file in
 
 ### Fixed
 
+- `tracks` and `probe` list a track that states no language as `und`,
+  an MP4 one as a Matroska one, and the timed text of an MP4 as `mov_text`
+  (it read `srt`).
 - The cover of an MP4 source is kept by a mux, to MP4 and to Matroska: with
   no `Attachments` given (nil) both engines write it, `mp4.MuxOptionsFrom`
   lists it (`cover.jpg`/`cover.png`, as `OpenMeta`), and an empty list

@@ -70,13 +70,21 @@ func CmdInfo(path string) {
 	fmt.Printf("Tags:        %d\n", len(c.Tags))
 }
 
-// codecShown is the codec a listing names a track by: its short name, an MPEG audio track's among them (mp3, mp2),
-// which the track keeps under its Matroska CodecID.
-func codecShown(t matroska.Track) string {
-	if strings.HasPrefix(t.Codec, "A_MPEG/L") {
-		return t.FFprobeCodecName()
+// codecShown is the codec a listing names a track of c by: its short name, an MPEG audio track's among them (mp3,
+// mp2), which the track keeps under its Matroska CodecID, and mov_text for the timed text of an MP4, read as srt.
+func codecShown(c *matroska.Container, t matroska.Track) string {
+	if n := c.TrackCodecName(&t); n == "mov_text" || strings.HasPrefix(t.Codec, "A_MPEG/L") {
+		return n
 	}
 	return t.Codec
+}
+
+// langShown is the language a listing gives a track: und for one that states none, as an MP4 track may.
+func langShown(t matroska.Track) string {
+	if t.Language == "" {
+		return "und"
+	}
+	return t.Language
 }
 
 func CmdTracks(path string) {
@@ -87,7 +95,7 @@ func CmdTracks(path string) {
 	}
 	cr := carriageOf(c)
 	for i, t := range c.Tracks {
-		fmt.Printf("#%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, codecShown(t), t.Language, t.Name)
+		fmt.Printf("#%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, codecShown(c, t), langShown(t), t.Name)
 		fmt.Print(ownTrackID(t))
 		if t.Width != nil && t.Height != nil {
 			fmt.Printf("  %dx%d", *t.Width, *t.Height)
@@ -226,7 +234,7 @@ func CmdProbe(path string) {
 	fmt.Printf("Tracks (%d):\n", len(c.Tracks))
 	cr := carriageOf(c)
 	for i, t := range c.Tracks {
-		fmt.Printf("  #%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, codecShown(t), t.Language, t.Name)
+		fmt.Printf("  #%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, codecShown(c, t), langShown(t), t.Name)
 		fmt.Print(ownTrackID(t))
 		if t.Width != nil && t.Height != nil {
 			fmt.Printf("  %dx%d", *t.Width, *t.Height)
