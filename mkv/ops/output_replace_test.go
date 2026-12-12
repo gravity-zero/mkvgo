@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/internal/livefixture"
+	"github.com/gravity-zero/mkvgo/internal/outfile"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -223,9 +224,9 @@ func TestOutputTempName(t *testing.T) {
 // without one.
 func TestSyncOutputOptIn(t *testing.T) {
 	var synced int
-	orig := syncFile
-	syncFile = func(f *os.File) error { synced++; return orig(f) }
-	t.Cleanup(func() { syncFile = orig })
+	orig := outfile.SyncFile
+	outfile.SyncFile = func(f *os.File) error { synced++; return orig(f) }
+	t.Cleanup(func() { outfile.SyncFile = orig })
 
 	ctx := context.Background()
 	dir := t.TempDir()
