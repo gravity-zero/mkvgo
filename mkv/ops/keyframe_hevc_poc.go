@@ -190,63 +190,18 @@ func (h *hevcPOCRenumber) rewriteSlice(nal []byte) ([]byte, error) {
 // parseHEVCSPSForPOC reads the SPS fields a slice header up to its POC LSB
 // depends on.
 func parseHEVCSPSForPOC(rbsp []byte) (uint32, hevcSPSInfo, bool) {
-	r := expGolomb{data: rbsp}
-	r.bits(4) // sps_video_parameter_set_id
-	maxSub := int(r.bits(3))
-	r.bits(1)  // temporal_id_nesting
-	r.bits(96) // general profile/tier/level
-	profilePresent := make([]bool, maxSub)
-	levelPresent := make([]bool, maxSub)
-	for i := 0; i < maxSub; i++ {
-		profilePresent[i], levelPresent[i] = r.bits(1) == 1, r.bits(1) == 1
-	}
-	if maxSub > 0 {
-		r.bits(2 * (8 - maxSub))
-	}
-	for i := 0; i < maxSub; i++ {
-		if profilePresent[i] {
-			r.bits(88)
-		}
-		if levelPresent[i] {
-			r.bits(8)
-		}
-	}
-	id := r.ue()
-	var s hevcSPSInfo
-	if r.ue() == 3 { // chroma_format_idc
-		s.separateColourPlane = r.bits(1) == 1
-	}
-	w, h := r.ue(), r.ue()
-	if r.bits(1) == 1 { // conformance window
-		r.ue()
-		r.ue()
-		r.ue()
-		r.ue()
-	}
-	r.ue() // bit_depth_luma_minus8
-	r.ue() // bit_depth_chroma_minus8
-	s.log2MaxPOCLsb = int(r.ue()) + 4
-	all := r.bits(1) == 1 // sps_sub_layer_ordering_info_present_flag
-	from := maxSub
-	if all {
-		from = 0
-	}
-	for i := from; i <= maxSub; i++ {
-		r.ue()
-		r.ue()
-		r.ue()
-	}
-	minCb := int(r.ue()) + 3
-	ctb := minCb + int(r.ue())
-	if r.err || s.log2MaxPOCLsb > 16 || ctb > 7 || w == 0 || h == 0 {
+	p := h26x.ParseHEVCSPS(rbsp, false)
+	s := hevcSPSInfo{separateColourPlane: p.SeparateColourPlane, log2MaxPOCLsb: int(p.Log2MaxPicOrderCntLsbMinus4) + 4}
+	ctb := int(p.Log2MinLumaCodingBlockSizeMinus3) + 3 + int(p.Log2DiffMaxMinLumaCodingBlockSize)
+	if !p.Through(h26x.HEVCCodingBlock) || s.log2MaxPOCLsb > 16 || ctb > 7 || p.PicWidth == 0 || p.PicHeight == 0 {
 		return 0, s, false
 	}
 	size := uint32(1) << ctb
-	ctbs := ((w + size - 1) / size) * ((h + size - 1) / size)
+	ctbs := ((p.PicWidth + size - 1) / size) * ((p.PicHeight + size - 1) / size)
 	for ctbs > 1<<s.sliceAddrBits {
 		s.sliceAddrBits++
 	}
-	return id, s, true
+	return p.ID, s, true
 }
 
 func appendLengthPrefixed(dst, nal []byte, lenSize int) []byte {

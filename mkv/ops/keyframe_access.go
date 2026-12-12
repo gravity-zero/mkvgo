@@ -308,11 +308,3 @@ func (r *expGolomb) ue() uint32 {
 	}
 	return (1<<zeros - 1) + r.bits(zeros)
 }
-
-func (r *expGolomb) se() int32 {
-	v := r.ue()
-	if v&1 == 1 {
-		return int32(v/2 + 1)
-	}
-	return -int32(v / 2)
-}

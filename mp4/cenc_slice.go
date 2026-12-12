@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
+
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 )
 
 // h26xSplitter computes a H.264/HEVC sample's subsamples.
@@ -190,7 +192,7 @@ func (s *h26xSplitter) learn(nal []byte) {
 	r := newNALReader(nal[1:])
 	switch nal[0] & 0x1f {
 	case 7:
-		if id, sps, ok := parseAVCSPS(r); ok {
+		if id, sps, ok := parseAVCSPS(nal[1:]); ok {
 			s.avcSPS[id] = sps
 		}
 	case 8:
@@ -355,78 +357,28 @@ type avcPPS struct {
 	redundantPicCntPresent   bool
 }
 
-func parseAVCSPS(r *nalReader) (uint32, *avcSPS, bool) {
-	profile := r.u(8)
-	r.skip(16) // constraint flags, level_idc
-	id := r.ue()
-	sps := &avcSPS{chromaArrayType: 1}
-	switch profile {
-	case 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135:
-		chroma := r.ue()
-		sps.chromaArrayType = chroma
-		if chroma == 3 {
-			sps.separateColourPlane = r.flag()
-			if sps.separateColourPlane {
-				sps.chromaArrayType = 0
-			}
-		}
-		r.ue() // bit_depth_luma_minus8
-		r.ue() // bit_depth_chroma_minus8
-		r.skip(1)
-		if r.flag() { // seq_scaling_matrix_present_flag
-			lists := 8
-			if chroma == 3 {
-				lists = 12
-			}
-			for i := 0; i < lists; i++ {
-				if r.flag() {
-					size := 16
-					if i >= 6 {
-						size = 64
-					}
-					skipScalingList(r, size)
-				}
-			}
-		}
-	}
-	sps.log2MaxFrameNum = int(r.ueMax(12)) + 4
-	sps.pocType = r.ue()
-	switch sps.pocType {
-	case 0:
-		sps.log2MaxPocLsb = int(r.ueMax(12)) + 4
-	case 1:
-		sps.deltaPicOrderAlwaysZero = r.flag()
-		r.se()
-		r.se()
-		n := r.ue()
-		if n > 255 {
-			return 0, nil, false
-		}
-		for i := uint32(0); i < n; i++ {
-			r.se()
-		}
-	}
-	r.ue()    // max_num_ref_frames
-	r.skip(1) // gaps_in_frame_num_value_allowed_flag
-	r.ue()    // pic_width_in_mbs_minus1
-	r.ue()    // pic_height_in_map_units_minus1
-	sps.frameMbsOnly = r.flag()
-	if r.err || id > 31 || sps.log2MaxFrameNum > 16 || sps.pocType > 2 || sps.log2MaxPocLsb > 16 || sps.chromaArrayType > 3 {
-		return 0, nil, false
-	}
-	return id, sps, true
+// parseAVCSPS reads the SPS fields a slice header depends on from an escaped SPS payload.
+func parseAVCSPS(payload []byte) (uint32, *avcSPS, bool) {
+	return avcSPSOf(h26x.ParseAVCSPS(h26x.RBSP(payload), false))
 }
 
-func skipScalingList(r *nalReader, size int) {
-	last, next := int32(8), int32(8)
-	for j := 0; j < size && !r.err; j++ {
-		if next != 0 {
-			next = (last + r.se() + 256) % 256
-		}
-		if next != 0 {
-			last = next
-		}
+// avcSPSOf keeps of a read SPS what a slice header depends on, refusing one that failed through frame_mbs_only_flag
+// or holds a value out of range.
+func avcSPSOf(p h26x.AVCSPS) (uint32, *avcSPS, bool) {
+	sps := &avcSPS{chromaArrayType: p.ChromaFormatIDC, separateColourPlane: p.SeparateColourPlane,
+		log2MaxFrameNum: int(p.Log2MaxFrameNumMinus4) + 4, pocType: p.PicOrderCntType,
+		deltaPicOrderAlwaysZero: p.DeltaPicOrderAlwaysZero, frameMbsOnly: p.FrameMbsOnly}
+	if sps.separateColourPlane {
+		sps.chromaArrayType = 0
 	}
+	if sps.pocType == 0 {
+		sps.log2MaxPocLsb = int(p.Log2MaxPicOrderCntLsbMinus4) + 4
+	}
+	if !p.Through(h26x.AVCSequence) || p.ID > 31 || sps.log2MaxFrameNum > 16 || sps.pocType > 2 ||
+		sps.log2MaxPocLsb > 16 || sps.chromaArrayType > 3 || uint32(len(p.OffsetForRefFrame)) > 255 {
+		return 0, nil, false
+	}
+	return p.ID, sps, true
 }
 
 func parseAVCPPS(r *nalReader) (uint32, *avcPPS, bool) {

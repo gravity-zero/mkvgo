@@ -177,66 +177,14 @@ func (a *avcPOCRenumber) rewriteSlice(nal []byte, frameNum, pic uint32) ([]byte,
 // parseAVCSPSForPOC reads the SPS fields a slice header up to its POC LSB
 // depends on.
 func parseAVCSPSForPOC(rbsp []byte) (uint32, avcSPSInfo, bool) {
-	r := expGolomb{data: rbsp}
-	profile := r.bits(8)
-	r.bits(16) // constraint flags, level
-	id := r.ue()
-	var s avcSPSInfo
-	switch profile {
-	case 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135:
-		chroma := r.ue()
-		if chroma == 3 {
-			s.separateColourPlane = r.bits(1) == 1
-		}
-		r.ue() // bit_depth_luma_minus8
-		r.ue() // bit_depth_chroma_minus8
-		r.bits(1)
-		if r.bits(1) == 1 { // seq_scaling_matrix_present_flag
-			lists := 8
-			if chroma == 3 {
-				lists = 12
-			}
-			for i := 0; i < lists; i++ {
-				if r.bits(1) == 0 {
-					continue
-				}
-				size := 16
-				if i >= 6 {
-					size = 64
-				}
-				last, next := int32(8), int32(8)
-				for j := 0; j < size && !r.err; j++ {
-					if next != 0 {
-						next = (last + r.se() + 256) % 256
-					}
-					if next != 0 {
-						last = next
-					}
-				}
-			}
-		}
+	p := h26x.ParseAVCSPS(rbsp, false)
+	s := avcSPSInfo{separateColourPlane: p.SeparateColourPlane, log2MaxFrameNum: int(p.Log2MaxFrameNumMinus4) + 4,
+		pocType: p.PicOrderCntType, frameMbsOnly: p.FrameMbsOnly}
+	if p.PicOrderCntType == 0 {
+		s.log2MaxPOCLsb = int(p.Log2MaxPicOrderCntLsbMinus4) + 4
 	}
-	s.log2MaxFrameNum = int(r.ue()) + 4
-	s.pocType = r.ue()
-	switch s.pocType {
-	case 0:
-		s.log2MaxPOCLsb = int(r.ue()) + 4
-	case 1:
-		r.bits(1)
-		r.se()
-		r.se()
-		n := r.ue()
-		for i := uint32(0); i < n && !r.err; i++ {
-			r.se()
-		}
-	}
-	r.ue()    // max_num_ref_frames
-	r.bits(1) // gaps_in_frame_num_value_allowed_flag
-	r.ue()    // pic_width_in_mbs_minus1
-	r.ue()    // pic_height_in_map_units_minus1
-	s.frameMbsOnly = r.bits(1) == 1
-	if r.err || s.log2MaxFrameNum > 16 || s.log2MaxPOCLsb > 16 || s.pocType > 2 {
+	if !p.Through(h26x.AVCSequence) || s.log2MaxFrameNum > 16 || s.log2MaxPOCLsb > 16 || s.pocType > 2 {
 		return 0, s, false
 	}
-	return id, s, true
+	return p.ID, s, true
 }

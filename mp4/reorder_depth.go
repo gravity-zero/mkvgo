@@ -5,6 +5,7 @@ package mp4
 import (
 	"sort"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -32,7 +33,7 @@ func ReorderDepth(t *mkv.Track) (depth int, declared bool) {
 				depth, declared = max(depth, sps.numReorderPics), true
 			}
 		case !hevc && len(nal) > 1 && nal[0]&0x1f == 7:
-			if n, ok := avcReorderFrames(newNALReader(nal[1:])); ok {
+			if n, ok := avcReorderFrames(nal[1:]); ok {
 				depth, declared = max(depth, n), true
 			}
 		}
@@ -69,7 +70,7 @@ func ReorderDepthInBand(t *mkv.Track, frame []byte) (depth int, declared bool) {
 				depth, declared = max(depth, sps.numReorderPics), true
 			}
 		case !hevc && len(nal) > 1 && nal[0]&0x1f == 7:
-			if d, ok := avcReorderFrames(newNALReader(nal[1:])); ok {
+			if d, ok := avcReorderFrames(nal[1:]); ok {
 				depth, declared = max(depth, d), true
 			}
 		}
@@ -83,81 +84,17 @@ func declaredReorderDepth(t *mkv.Track) int {
 	return depth
 }
 
-// avcReorderFrames reads an H.264 SPS through its VUI to max_num_reorder_frames (ITU-T H.264 E.1.1); false when the
-// SPS carries no bitstream restriction or cannot be read.
-func avcReorderFrames(r *nalReader) (int, bool) {
-	_, sps, ok := parseAVCSPS(r)
-	if !ok {
+// avcReorderFrames reads an H.264 SPS through its VUI to max_num_reorder_frames (ITU-T H.264 E.1.1) from its escaped
+// payload; false when the SPS carries no bitstream restriction or cannot be read.
+func avcReorderFrames(payload []byte) (int, bool) {
+	p := h26x.ParseAVCSPS(h26x.RBSP(payload), false)
+	if _, _, ok := avcSPSOf(p); !ok || !p.VUI || !p.BitstreamRestriction {
 		return 0, false
 	}
-	if !sps.frameMbsOnly {
-		r.skip(1) // mb_adaptive_frame_field_flag
-	}
-	r.skip(1)     // direct_8x8_inference_flag
-	if r.flag() { // frame_cropping_flag
-		r.ue()
-		r.ue()
-		r.ue()
-		r.ue()
-	}
-	if !r.flag() { // vui_parameters_present_flag
+	if !p.Through(h26x.AVCReorder) || p.MaxNumReorderFrames > maxReorderDepth {
 		return 0, false
 	}
-	if r.flag() && r.u(8) == 255 { // aspect_ratio_info_present_flag, Extended_SAR
-		r.skip(32)
-	}
-	if r.flag() { // overscan_info_present_flag
-		r.skip(1)
-	}
-	if r.flag() { // video_signal_type_present_flag
-		r.skip(4)
-		if r.flag() { // colour_description_present_flag
-			r.skip(24)
-		}
-	}
-	if r.flag() { // chroma_loc_info_present_flag
-		r.ue()
-		r.ue()
-	}
-	if r.flag() { // timing_info_present_flag
-		r.skip(65)
-	}
-	nalHRD := r.flag()
-	if nalHRD {
-		skipAVCHRD(r)
-	}
-	vclHRD := r.flag()
-	if vclHRD {
-		skipAVCHRD(r)
-	}
-	if nalHRD || vclHRD {
-		r.skip(1) // low_delay_hrd_flag
-	}
-	r.skip(1)      // pic_struct_present_flag
-	if !r.flag() { // bitstream_restriction_flag
-		return 0, false
-	}
-	r.skip(1) // motion_vectors_over_pic_boundaries_flag
-	r.ue()    // max_bytes_per_pic_denom
-	r.ue()    // max_bits_per_mb_denom
-	r.ue()    // log2_max_mv_length_horizontal
-	r.ue()    // log2_max_mv_length_vertical
-	n := r.ue()
-	if r.err || n > maxReorderDepth {
-		return 0, false
-	}
-	return int(n), true
-}
-
-func skipAVCHRD(r *nalReader) {
-	cnt := r.ueMax(31) // cpb_cnt_minus1
-	r.skip(8)          // bit_rate_scale, cpb_size_scale
-	for i := uint32(0); i <= cnt && !r.err; i++ {
-		r.ue()
-		r.ue()
-		r.skip(1)
-	}
-	r.skip(20)
+	return int(p.MaxNumReorderFrames), true
 }
 
 // prefixFrameTS is the longest step between two neighbouring frames of the prefix, once in presentation order. A step
