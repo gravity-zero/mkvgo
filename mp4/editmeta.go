@@ -874,6 +874,65 @@ func patchMovieUdta(p []byte, before, after *mkv.Container, chs []mkv.Chapter, c
 	return container("udta", children...), nil
 }
 
+// withCover is moov with its movie cover art (the covr of udta/meta/ilst) replaced by cover, or removed when nil.
+func withCover(moov []byte, cover *coverArt) ([]byte, error) {
+	top, err := iterBoxes(moov)
+	if err != nil || len(top) != 1 || top[0].typ != "moov" {
+		return nil, errf("rebuilt moov does not parse")
+	}
+	boxes, err := iterBoxes(top[0].payload)
+	if err != nil {
+		return nil, err
+	}
+	setIlst := func(atoms []memBox) [][]byte {
+		var kids [][]byte
+		for _, a := range atoms {
+			if a.typ != "covr" {
+				kids = append(kids, box(a.typ, a.payload))
+			}
+		}
+		if cover != nil {
+			kids = append(kids, coverAtom(cover))
+		}
+		return kids
+	}
+	var children [][]byte
+	sawUdta := false
+	for _, b := range boxes {
+		if b.typ != "udta" {
+			children = append(children, box(b.typ, b.payload))
+			continue
+		}
+		sawUdta = true
+		ub, err := iterBoxes(b.payload)
+		if err != nil {
+			return nil, err
+		}
+		var kids [][]byte
+		sawMeta := false
+		for _, u := range ub {
+			if u.typ != "meta" || sawMeta {
+				kids = append(kids, box(u.typ, u.payload))
+				continue
+			}
+			sawMeta = true
+			m, err := mapIlst(u.payload, setIlst)
+			if err != nil {
+				return nil, err
+			}
+			kids = append(kids, m)
+		}
+		if !sawMeta && cover != nil {
+			kids = append(kids, buildMovieMeta("", nil, cover, nil))
+		}
+		children = append(children, container("udta", kids...))
+	}
+	if !sawUdta && cover != nil {
+		children = append(children, container("udta", buildMovieMeta("", nil, cover, nil)))
+	}
+	return container("moov", children...), nil
+}
+
 // editedTitle is the ©nam to write: the title when it changed, else a TITLE tag, else the title unchanged.
 func editedTitle(before, after *mkv.Container) string {
 	if after.Info.Title != before.Info.Title {

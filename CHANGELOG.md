@@ -30,6 +30,11 @@ there are any; an older version moves to its series' file in
   payloads end to end in `<trackID>.<codec>`, which nothing read.
   `DemuxOptions.Raw` (`--raw`) keeps that.
 
+- `mp4.Mux` of MP4/MOV sources writes the cover `Attachments` names, and
+  none when it names none, as it does the title and tags; it kept the first
+  source's `covr` whatever the options said and refused naming one. `mkvgo
+  mux` to an MP4 thus leaves a source's cover out; `mkvgo edit` keeps it.
+
 - `Demux` writes an AV1 track in IVF (`<trackID>.ivf`), each frame with its
   time, as VP8 and VP9; it wrote a bare `.obu`, whose frames had to be timed
   again by a frame rate. `Mux` reads both.
@@ -120,6 +125,10 @@ there are any; an older version moves to its series' file in
 
 ### Fixed
 
+- The cover of an MP4 is kept by a mux of it: `mp4.MuxOptionsFrom` lists it
+  as an attachment (`cover.jpg`/`cover.png`, as `OpenMeta`), which
+  `matroska.Mux` writes and `mp4.Mux` takes from or beside an MP4 source; it
+  was lost, and `mkvgo edit` of an MP4 to `.mkv` dropped it.
 - An MP4 TrueHD track whose rate is stated as an integer, as the mainstream
   muxer writes it, reads at its rate (it read 0), as does an ALAC track
   above 65535 Hz; TrueHD at 44.1 kHz and its multiples is timed at 40

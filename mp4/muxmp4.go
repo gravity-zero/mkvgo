@@ -46,7 +46,8 @@ type muxSource struct {
 // way RemuxToMP4 writes them, a track it cannot carry refused by name or, under Options.SkipUnsupported, dropped
 // and reported through OnDrop (its ID the track's place in opts.Tracks). A mix of both goes through a temporary file
 // next to the output. Tags an MP4 cannot store are left out as RemuxToMP4 leaves them, refused under
-// Options.Strict. Attachments: one cover image (JPEG/PNG) when no source is an MP4/MOV, none otherwise.
+// Options.Strict. Attachments: one cover image (JPEG/PNG), written as the output's covr, the one an MP4/MOV source
+// holds included (MuxOptionsFrom lists it); with none given the output holds none.
 func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) (err error) {
 	if err := oneopt.Check(extra); err != nil {
 		return err
@@ -86,8 +87,9 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) (err error)
 
 // muxNative muxes tracks of MP4/MOV sources and subtitle files, samples copied untouched.
 func muxNative(ctx context.Context, opts mkv.MuxOptions, opened map[string]*assemble.Opened, tags []mkv.Tag, o Options) error {
-	if len(opts.Attachments) > 0 {
-		return errf("mux: an MP4 carries no attachments; mux to MKV to keep them")
+	cover, err := muxCover(o.FS, opts.Attachments)
+	if err != nil {
+		return err
 	}
 	var inputs []muxInput
 	var media bool
@@ -102,7 +104,7 @@ func muxNative(ctx context.Context, opts mkv.MuxOptions, opened map[string]*asse
 	if !media {
 		return errf("mux: an MP4 of subtitle files alone has no track to time it by; give a track of an MP4/MOV source too, or mux to MKV")
 	}
-	return muxInputs(ctx, opts, inputs, tags, o)
+	return muxInputs(ctx, opts, inputs, tags, cover, o)
 }
 
 // nativeInput is ti as an input of the sample-copying mux: a track of an MP4/MOV source (src nil), or the subtitle
@@ -126,10 +128,14 @@ func nativeInput(o Options, ti mkv.TrackInput, src *assemble.Opened, dstPath str
 	return muxInput{trak: trak, mem: data, apply: in.apply}, nil
 }
 
-// muxInputs writes the inputs in order through muxMP4, the title, tags and chapters of opts set and its Edit run.
-func muxInputs(ctx context.Context, opts mkv.MuxOptions, inputs []muxInput, tags []mkv.Tag, o Options) error {
+// muxInputs writes the inputs in order through muxMP4, the title, tags, chapters and cover of opts set and its Edit run.
+func muxInputs(ctx context.Context, opts mkv.MuxOptions, inputs []muxInput, tags []mkv.Tag, cover *coverArt, o Options) error {
 	var regrouped bool
-	err := muxMP4(ctx, inputs, opts.OutputPath, func(c *mkv.Container) {
+	out := &outCover{art: cover}
+	if a := pickCoverAttachment(opts.Attachments); a != nil {
+		out.listed = []mkv.Attachment{*a}
+	}
+	err := muxMP4(ctx, inputs, opts.OutputPath, out, func(c *mkv.Container) {
 		c.Info.Title, c.Tags, c.Chapters = opts.Title, tags, opts.Chapters
 		if opts.Edit != nil {
 			n := len(c.Tracks)
@@ -208,7 +214,7 @@ func Merge(ctx context.Context, opts mkv.MergeOptions, extra ...Options) error {
 			inputs = append(inputs, muxInput{path: in.SourcePath, id: id})
 		}
 	}
-	return muxMP4(ctx, inputs, opts.OutputPath, nil, o)
+	return muxMP4(ctx, inputs, opts.OutputPath, nil, nil, o)
 }
 
 // AddTrack writes srcPath to dstPath with one track of an MP4/MOV source appended (Language and Name override when set, IsDefault always).
@@ -228,7 +234,7 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	if err != nil {
 		return errf("add-track: %w", err)
 	}
-	return muxMP4(ctx, append(inputs, added), dstPath, nil, o)
+	return muxMP4(ctx, append(inputs, added), dstPath, nil, nil, o)
 }
 
 // textSniffBytes is how much of a source says whether it is text, before a mux reads it whole as a subtitle file.
@@ -302,7 +308,7 @@ func MergeSubtitle(ctx context.Context, srcPath, subPath, dstPath string, lang, 
 	if err != nil {
 		return errf("merge-subtitle: %w", err)
 	}
-	return muxMP4(ctx, append(inputs, added), dstPath, nil, o)
+	return muxMP4(ctx, append(inputs, added), dstPath, nil, nil, o)
 }
 
 // reportDropped tells OnDrop about the traks a mux leaves out (timecode, chapter images...), or refuses them under
@@ -370,7 +376,15 @@ func buildTextTrak(sub *assemble.Subtitle, lang, name string, o Options) ([]byte
 }
 
 // muxMP4 writes the inputs' tracks in order to one fast-start MP4; meta, when set, rewrites the first source's metadata.
-func muxMP4(ctx context.Context, inputs []muxInput, dstPath string, meta func(c *mkv.Container), o Options) error {
+// outCover is the cover a mux writes: art, none when nil, listed as the attachment the options gave.
+type outCover struct {
+	art    *coverArt
+	listed []mkv.Attachment
+}
+
+// muxMP4 writes the inputs as one MP4. cover nil keeps the first source's movie metadata cover as it is; meta, when
+// set, sets the output's title, tags and chapters.
+func muxMP4(ctx context.Context, inputs []muxInput, dstPath string, cover *outCover, meta func(c *mkv.Container), o Options) error {
 	var vs vsource
 	sources := map[string]*muxSource{}
 	var first *muxSource
@@ -468,6 +482,9 @@ func muxMP4(ctx context.Context, inputs []muxInput, dstPath string, meta func(c 
 			in.apply(&after.Tracks[i])
 		}
 	}
+	if cover != nil {
+		before.Attachments, after.Attachments = cover.listed, slices.Clone(cover.listed)
+	}
 	if meta != nil {
 		meta(after)
 	} else if src, _, err := moovContainer(first.r, first.payload, first.size); err == nil {
@@ -484,6 +501,11 @@ func muxMP4(ctx context.Context, inputs []muxInput, dstPath string, meta func(c 
 	moov, chap, err := patchMoovMeta(payload, mv, before, after, limit)
 	if err != nil {
 		return err
+	}
+	if cover != nil {
+		if moov, err = withCover(moov, cover.art); err != nil {
+			return err
+		}
 	}
 	mb, err := iterBoxes(moov)
 	if err != nil || len(mb) != 1 {

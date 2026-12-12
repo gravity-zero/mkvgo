@@ -186,6 +186,18 @@ func pickCoverArt(atts []mkv.Attachment) *coverArt {
 	return &coverArt{data: a.Data, png: a.MIMEType == "image/png"}
 }
 
+// coverAtom is the covr ilst atom holding cover's picture, its data box typed 13 (JPEG) or 14 (PNG).
+func coverAtom(cover *coverArt) []byte {
+	typ := uint32(13)
+	if cover.png {
+		typ = 14
+	}
+	return container("covr", fullBox("data", 0, typ, func(w *bw) {
+		w.u32(0) // locale
+		w.bytes(cover.data)
+	}))
+}
+
 // buildMovieMeta builds the iTunes-style metadata box carrying the movie title
 // (©nam, what probers report as the format "title"), the other global tags as
 // ilst atoms (ARTIST→©ART, ALBUM→©alb, …) and the cover art (covr), exactly as
@@ -221,15 +233,7 @@ func buildMovieMeta(title string, tags []mkv.SimpleTag, cover *coverArt, hashes 
 		ilstChildren = append(ilstChildren, container(a.typ, data))
 	}
 	if cover != nil {
-		typ := uint32(13) // JPEG
-		if cover.png {
-			typ = 14
-		}
-		data := fullBox("data", 0, typ, func(w *bw) {
-			w.u32(0) // locale
-			w.bytes(cover.data)
-		})
-		ilstChildren = append(ilstChildren, container("covr", data))
+		ilstChildren = append(ilstChildren, coverAtom(cover))
 	}
 	// Per-track content hashes as freeform atoms, in track order so the moov
 	// bytes are deterministic.

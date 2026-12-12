@@ -331,10 +331,11 @@ func attachmentPaths(atts []mkv.Attachment) []string {
 
 // muxMixed writes a mux of MP4/MOV sources and others: the tracks of the others are written from their blocks into
 // a temporary MP4 next to the output, which then joins the MP4/MOV sources in the sample-copying mux, where the
-// metadata is set. The temporary file is removed whatever happens.
+// metadata and the cover are set. The temporary file is removed whatever happens.
 func muxMixed(ctx context.Context, opts mkv.MuxOptions, opened map[string]*assemble.Opened, tags []mkv.Tag, o Options) (err error) {
-	if len(opts.Attachments) > 0 {
-		return errf("mux: an MP4 mixing MP4/MOV sources with others carries no attachments: leave Attachments empty, or mux to MKV to keep them")
+	cover, err := muxCover(o.FS, opts.Attachments)
+	if err != nil {
+		return err
 	}
 	inputs := make([]muxInput, len(opts.Tracks))
 	var picks []int
@@ -393,7 +394,7 @@ func muxMixed(ctx context.Context, opts mkv.MuxOptions, opened map[string]*assem
 			kept = append(kept, in)
 		}
 	}
-	return muxInputs(ctx, opts, kept, tags, o)
+	return muxInputs(ctx, opts, kept, tags, cover, o)
 }
 
 // checkNativeTrack refuses, before the temporary file is written, a track of an MP4/MOV source the sample-copying

@@ -164,7 +164,7 @@ func TestMuxRefusals(t *testing.T) {
 	}{
 		{mkv.MuxOptions{OutputPath: out}, "no tracks"},
 		{mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: a, TrackID: 9}}}, "track 9 not found"},
-		{mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: a, TrackID: 1}}, Attachments: []mkv.Attachment{{Name: "f"}}}, "no attachments"},
+		{mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: a, TrackID: 1}}, Attachments: []mkv.Attachment{{Name: "f"}}}, "carries one attachment, a cover image"},
 		{mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: a, TrackID: 1, Language: "fr_FR!"}}}, "not a BCP-47"},
 	} {
 		err := Mux(context.Background(), tc.opts)

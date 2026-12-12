@@ -2590,8 +2590,9 @@ err = mp4.MergeSubtitle(ctx, "in.mp4", "subs.srt", "out.mp4", "fre", "Français"
   timescale is a common multiple of the sources' (the larger one past 2^30), so every edit list stays exact. The
   gathered tracks are regrouped by type whatever group each source gave them (`tkhd` alternate group: audio 1, subtitles
   3, video and the chapter track 0), as `to-mp4` writes them, so Apple players offer every audio language. An MP4
-  carries one attachment, a cover image (JPEG/PNG), which `Mux` writes when no source is an MP4/MOV; it refuses any
-  other, and every attachment when a source is an MP4/MOV.
+  carries one attachment, a cover image (JPEG/PNG), which `Mux` writes as the output's `covr` whatever its sources, an
+  MP4/MOV source's own cover included (`MuxOptionsFrom` lists it); it refuses any other. As with the title and the
+  tags, the options say it all: given no attachment, the output holds no cover, a source's `covr` included.
 - Outputs are fast start (`ftyp`, `moov`, `mdat`), 64-bit chunk offsets past 4 GiB. Every output carries the (first)
   source's top-level user data (`uuid` XMP, `udta`, `pnot`, a `meta` addressing nothing by offset). A write that fails
   removes its output (a split writes its parts one by one: one that fails keeps those before it); an output that is one
@@ -2721,7 +2722,8 @@ statistics and content hash a mux measures for itself. `OutputPath` is left empt
 stays in `opts.Tags`: remove it there. The source is a Matroska/WebM, as every `Mux` source.
 
 The root package gives the same pair whatever the container: `mkvgo.MuxOptionsFrom(ctx, "in.mp4")` reads a Matroska/WebM
-or an MP4/MOV, told by its content (`mp4.MuxOptionsFrom` for the latter), and
+or an MP4/MOV, told by its content (`mp4.MuxOptionsFrom` for the latter, which lists the file's cover, its `covr`, as
+its one attachment, `cover.jpg` or `cover.png` as `OpenMeta` names it, its payload in memory: both engines keep it), and
 `mkvgo.Mux(ctx, opts, mkvgo.Options{Matroska: ..., MP4: ...})` picks the engine from the output's name: `.mp4`, `.m4v`,
 `.m4a`, `.m4b` and `.mov` go to `mp4.Mux`, any other name to `matroska.Mux` (a `.webm` is written as WebM).
 `mkvgo.WritesMP4(path)` is that rule. `mkvgo.Options.FlattenStyledSubs` and `SkipUnsupported` set those options
