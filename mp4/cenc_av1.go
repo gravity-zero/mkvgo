@@ -68,6 +68,8 @@ package mp4
 //     skip_mode_params() see stale (or, per the fail-loud check, missing)
 //     reference state. Only combined OBU_FRAME was in scope for this file.
 
+import "github.com/gravity-zero/mkvgo/internal/codec/av1"
+
 const (
 	obuSeqHeader         = 1
 	obuTemporalDelimiter = 2
@@ -80,21 +82,13 @@ const (
 	obuPadding           = 15
 )
 
-// readLEB128 decodes an AV1 unsigned little-endian base-128 varint (the
-// spec's leb128() syntax) from the start of b: up to 8 groups of 7 bits,
-// each group's high bit signaling whether another group follows. Returns the
-// decoded value and the number of bytes consumed.
+// readLEB128 reads an AV1 leb128 OBU size from the start of b: the value and the bytes it took.
 func readLEB128(b []byte) (value uint64, n int, err error) {
-	for i := 0; i < 8; i++ {
-		if i >= len(b) {
-			return 0, 0, errf("cenc: av1: truncated leb128 in OBU size field")
-		}
-		v := b[i]
-		value |= uint64(v&0x7f) << uint(i*7)
-		n++
-		if v&0x80 == 0 {
-			return value, n, nil
-		}
+	switch value, n = av1.Leb128(b); {
+	case n > 0:
+		return value, n, nil
+	case len(b) < 8: // every byte present asked for one more
+		return 0, 0, errf("cenc: av1: truncated leb128 in OBU size field")
 	}
 	return 0, 0, errf("cenc: av1: leb128 exceeds the 8-byte maximum")
 }

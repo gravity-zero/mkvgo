@@ -13,7 +13,10 @@ package reader
 // CICP / ITU-T H.273 code points, identical to what the container Colour element
 // stores, so they feed the same Track fields and ColorSpaceName()/… mappers.
 
-import "github.com/gravity-zero/mkvgo/mkv"
+import (
+	"github.com/gravity-zero/mkvgo/internal/codec/av1"
+	"github.com/gravity-zero/mkvgo/mkv"
+)
 
 // bitstreamColour holds the per-field values recovered from a bitstream. Each is
 // nil when the bitstream did not carry it.
@@ -1114,8 +1117,8 @@ func parseAV1OBUs(b []byte, seqProfile uint32, bc *bitstreamColour) {
 		}
 		size := len(b) - i
 		if hasSize == 1 {
-			sz, n, ok := leb128(b[i:])
-			if !ok || sz > uint64(len(b)-i-n) { // compared before the int conversion: it wrapped on 32 bits
+			sz, n := av1.Leb128(b[i:])
+			if n == 0 || sz > uint64(len(b)-i-n) { // compared before the int conversion: it wrapped on 32 bits
 				return
 			}
 			i += n
@@ -1316,20 +1319,6 @@ func (r *bitReader) uvlc() uint32 {
 		return 0
 	}
 	return r.bits(zeros) + (1 << uint(zeros)) - 1
-}
-
-func leb128(b []byte) (uint64, int, bool) {
-	var v uint64
-	for i := 0; i < 8; i++ {
-		if i >= len(b) {
-			return 0, 0, false
-		}
-		v |= uint64(b[i]&0x7f) << uint(7*i)
-		if b[i]&0x80 == 0 {
-			return v, i + 1, true
-		}
-	}
-	return 0, 0, false
 }
 
 func av1ProfileName(p uint32) string {

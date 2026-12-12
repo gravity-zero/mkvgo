@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/bits"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/av1"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -255,7 +256,7 @@ func (s *obuStream) peekOBU() (byte, int64, error) {
 	if len(b) <= head {
 		return typ, 0, s.peekCut(err)
 	}
-	size, n := leb128(b[head:])
+	size, n := av1.Leb128(b[head:])
 	if n == 0 {
 		if len(b) < obuMaxHeaderAndSizeLength && errors.Is(err, io.EOF) {
 			return typ, 0, s.peekCut(err)
@@ -282,17 +283,6 @@ func (s *obuStream) cutAtEnd(start int64) error {
 	return s.src.cut(start)
 }
 
-// leb128 reads an AV1 leb128 of at most 8 bytes; n is 0 when b holds no complete one.
-func leb128(b []byte) (v uint64, n int) {
-	for i := 0; i < 8 && i < len(b); i++ {
-		v |= uint64(b[i]&0x7F) << (7 * i)
-		if b[i]&0x80 == 0 {
-			return v, i + 1
-		}
-	}
-	return 0, 0
-}
-
 // obuWalk steps through a unit's sized OBUs; fn gets each one's type, bytes and payload, and stops the walk with false.
 func obuWalk(p []byte, fn func(typ byte, obu, payload []byte) bool) {
 	for pos := 0; pos < len(p); {
@@ -300,7 +290,7 @@ func obuWalk(p []byte, fn func(typ byte, obu, payload []byte) bool) {
 		if p[pos]&0x02 == 0 || pos+head > len(p) {
 			return
 		}
-		size, n := leb128(p[pos+head:])
+		size, n := av1.Leb128(p[pos+head:])
 		end := pos + head + n + int(size)
 		if n == 0 || size > uint64(len(p)) || end > len(p) {
 			return
@@ -528,7 +518,7 @@ func sniffOBU(head []byte) bool {
 		if pos+hl >= len(head) {
 			return false
 		}
-		size, n := leb128(head[pos+hl:])
+		size, n := av1.Leb128(head[pos+hl:])
 		if n == 0 || size > maxOBUUnit {
 			return false
 		}

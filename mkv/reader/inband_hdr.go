@@ -1,6 +1,9 @@
 package reader
 
-import "github.com/gravity-zero/mkvgo/mkv"
+import (
+	"github.com/gravity-zero/mkvgo/internal/codec/av1"
+	"github.com/gravity-zero/mkvgo/mkv"
+)
 
 // inband_hdr.go - HDR10 static metadata recovered from the first sample.
 //
@@ -151,8 +154,8 @@ func hdrFromAV1TU(tu []byte, out *mkv.HDRStaticMetadata) {
 		if obuType != 5 { // OBU_METADATA
 			return false
 		}
-		mt, n, ok := leb128(payload)
-		if !ok {
+		mt, n := av1.Leb128(payload)
+		if n == 0 {
 			return false
 		}
 		p := payload[n:]
@@ -205,8 +208,8 @@ func forEachAV1OBU(b []byte, fn func(obuType int, payload []byte) bool) {
 		}
 		size := len(b) - i
 		if hdr&0x02 != 0 { // obu_has_size_field
-			sz, n, ok := leb128(b[i:])
-			if !ok || sz > uint64(len(b)-i-n) { // compared before the int conversion: it wrapped on 32 bits
+			sz, n := av1.Leb128(b[i:])
+			if n == 0 || sz > uint64(len(b)-i-n) { // compared before the int conversion: it wrapped on 32 bits
 				return
 			}
 			i += n

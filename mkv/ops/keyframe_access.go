@@ -7,7 +7,11 @@ package ops
 // there on. So each sample is checked on its own bitstream before it is handed
 // out: H.264 IDR or all-intra slices, HEVC IRAP, AV1 and VP8/VP9 key frames.
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/gravity-zero/mkvgo/internal/codec/av1"
+)
 
 // Access point kinds a batch sample reports (KeyframeBatchSample.Access).
 const (
@@ -198,7 +202,7 @@ func forEachOBU(data []byte, fn func(typ byte, obu, payload []byte) bool) error 
 		}
 		size := len(data) - pos
 		if h&0x02 != 0 {
-			v, n := leb128(data[pos:])
+			v, n := av1.Leb128(data[pos:])
 			if n == 0 || v > uint64(len(data)-pos-n) {
 				return errNotAccessPoint
 			}
@@ -211,17 +215,6 @@ func forEachOBU(data []byte, fn func(typ byte, obu, payload []byte) bool) error 
 		pos += size
 	}
 	return nil
-}
-
-func leb128(b []byte) (uint64, int) {
-	var v uint64
-	for i := 0; i < 8 && i < len(b); i++ {
-		v |= uint64(b[i]&0x7F) << (7 * i)
-		if b[i]&0x80 == 0 {
-			return v, i + 1
-		}
-	}
-	return 0, 0
 }
 
 // av1Access: the temporal unit's first frame header must be a shown
