@@ -16,7 +16,10 @@ package ops
 // frame_num). Field-coded pictures are not renumbered (an error: the sample is
 // skipped). IDR pictures reset both counters and are left untouched.
 
-import "github.com/gravity-zero/mkvgo/internal/codec/h26x"
+import (
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
+)
 
 type avcSPSInfo struct {
 	separateColourPlane bool
@@ -72,9 +75,9 @@ func (a *avcPOCRenumber) learn(nal []byte) {
 			a.sps[id] = s
 		}
 	case 8:
-		r := expGolomb{data: a.rbsp}
-		id, sps := r.ue(), r.ue()
-		if !r.err {
+		r := bits.Reader{Data: a.rbsp}
+		id, sps := r.UE(), r.UE()
+		if !r.Err {
 			a.pps[id] = sps
 		}
 	}
@@ -128,10 +131,10 @@ func (a *avcPOCRenumber) renumber(dst, data []byte, lenSize int) ([]byte, error)
 
 func (a *avcPOCRenumber) rewriteSlice(nal []byte, frameNum, pic uint32) ([]byte, error) {
 	a.rbsp = h26x.AppendRBSP(a.rbsp[:0], nal[1:])
-	r := expGolomb{data: a.rbsp}
-	r.ue() // first_mb_in_slice
-	r.ue() // slice_type
-	spsID, ok := a.pps[r.ue()]
+	r := bits.Reader{Data: a.rbsp}
+	r.UE() // first_mb_in_slice
+	r.UE() // slice_type
+	spsID, ok := a.pps[r.UE()]
 	if !ok {
 		return nil, errSliceHeader
 	}
@@ -140,7 +143,7 @@ func (a *avcPOCRenumber) rewriteSlice(nal []byte, frameNum, pic uint32) ([]byte,
 		return nil, errSliceHeader
 	}
 	if sps.separateColourPlane {
-		r.bits(2)
+		r.U(2)
 	}
 	setBits := func(pos, n int, v uint32) {
 		for i := 0; i < n; i++ {
@@ -153,21 +156,21 @@ func (a *avcPOCRenumber) rewriteSlice(nal []byte, frameNum, pic uint32) ([]byte,
 			}
 		}
 	}
-	fnPos := r.pos
-	r.bits(sps.log2MaxFrameNum)
-	if !sps.frameMbsOnly && r.bits(1) == 1 {
+	fnPos := r.Pos
+	r.U(sps.log2MaxFrameNum)
+	if !sps.frameMbsOnly && r.U(1) == 1 {
 		return nil, errNotAccessPoint // field-coded picture: not renumbered
 	}
-	if r.err {
+	if r.Err {
 		return nil, errSliceHeader
 	}
 	setBits(fnPos, sps.log2MaxFrameNum, frameNum&(1<<sps.log2MaxFrameNum-1))
 	if sps.pocType == 0 {
 		n := sps.log2MaxPOCLsb
-		if r.pos+n > len(a.rbsp)*8 {
+		if r.Pos+n > len(a.rbsp)*8 {
 			return nil, errSliceHeader
 		}
-		setBits(r.pos, n, (pic<<(n-2))&(1<<n-1))
+		setBits(r.Pos, n, (pic<<(n-2))&(1<<n-1))
 	}
 	out := make([]byte, 0, len(nal)+8)
 	out = append(out, nal[0])

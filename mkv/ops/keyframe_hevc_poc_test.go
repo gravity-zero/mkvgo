@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 )
 
@@ -122,11 +123,11 @@ func sliceLSB(t *testing.T, sample []byte) uint32 {
 	found := false
 	_ = forEachNAL(sample, 4, func(nal []byte) bool {
 		if typ := (nal[0] >> 1) & 0x3F; typ >= 16 && typ <= 21 {
-			r := expGolomb{data: h26x.AppendRBSP(nil, nal[2:])}
-			r.bits(2)
-			r.ue()
-			r.ue()
-			lsb, found = r.bits(8), true
+			r := bits.Reader{Data: h26x.AppendRBSP(nil, nal[2:])}
+			r.U(2)
+			r.UE()
+			r.UE()
+			lsb, found = r.U(8), true
 			return false
 		}
 		return true

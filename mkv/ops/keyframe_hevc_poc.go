@@ -26,6 +26,7 @@ package ops
 import (
 	"errors"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 )
 
@@ -87,10 +88,10 @@ func (h *hevcPOCRenumber) learn(nal []byte) {
 			h.sps[id] = s
 		}
 	case 34:
-		r := expGolomb{data: h.rbsp}
-		id, sps := r.ue(), r.ue()
-		p := hevcPPSInfo{sps: sps, dependentSliceEnabled: r.bits(1) == 1, outputFlagPresent: r.bits(1) == 1, extraSliceHeaderBits: int(r.bits(3))}
-		if !r.err {
+		r := bits.Reader{Data: h.rbsp}
+		id, sps := r.UE(), r.UE()
+		p := hevcPPSInfo{sps: sps, dependentSliceEnabled: r.U(1) == 1, outputFlagPresent: r.U(1) == 1, extraSliceHeaderBits: int(r.U(3))}
+		if !r.Err {
 			h.pps[id] = p
 		}
 	}
@@ -143,10 +144,10 @@ func (h *hevcPOCRenumber) renumber(dst, data []byte, lenSize int) ([]byte, error
 // carries none).
 func (h *hevcPOCRenumber) rewriteSlice(nal []byte) ([]byte, error) {
 	h.rbsp = h26x.AppendRBSP(h.rbsp[:0], nal[2:])
-	r := expGolomb{data: h.rbsp}
-	first := r.bits(1) == 1
-	r.bits(1) // no_output_of_prior_pics_flag (IRAP)
-	pps, ok := h.pps[r.ue()]
+	r := bits.Reader{Data: h.rbsp}
+	first := r.U(1) == 1
+	r.U(1) // no_output_of_prior_pics_flag (IRAP)
+	pps, ok := h.pps[r.UE()]
 	if !ok {
 		return nil, errSliceHeader
 	}
@@ -155,26 +156,26 @@ func (h *hevcPOCRenumber) rewriteSlice(nal []byte) ([]byte, error) {
 		return nil, errSliceHeader
 	}
 	if !first {
-		if pps.dependentSliceEnabled && r.bits(1) == 1 {
+		if pps.dependentSliceEnabled && r.U(1) == 1 {
 			return nal, nil // dependent slice segment: no POC field
 		}
-		r.bits(sps.sliceAddrBits)
+		r.Skip(sps.sliceAddrBits)
 	}
-	r.bits(pps.extraSliceHeaderBits)
-	r.ue() // slice_type
+	r.U(pps.extraSliceHeaderBits)
+	r.UE() // slice_type
 	if pps.outputFlagPresent {
-		r.bits(1)
+		r.U(1)
 	}
 	if sps.separateColourPlane {
-		r.bits(2)
+		r.U(2)
 	}
 	n := sps.log2MaxPOCLsb
-	if r.err || r.pos+n > len(h.rbsp)*8 {
+	if r.Err || r.Pos+n > len(h.rbsp)*8 {
 		return nil, errSliceHeader
 	}
 	lsb := (h.count << (n - 2)) & (1<<n - 1)
 	for i := 0; i < n; i++ {
-		p := r.pos + i
+		p := r.Pos + i
 		mask := byte(0x80) >> (p & 7)
 		if lsb>>(n-1-i)&1 == 1 {
 			h.rbsp[p>>3] |= mask

@@ -11,6 +11,7 @@ import (
 	"errors"
 
 	"github.com/gravity-zero/mkvgo/internal/codec/av1"
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 )
 
@@ -86,11 +87,11 @@ func avcAccess(data []byte, lenSize int) (string, error) {
 		case 1:
 			// slice_header: first_mb_in_slice ue(v), slice_type ue(v).
 			var buf [16]byte
-			r := expGolomb{data: h26x.AppendRBSPPrefix(buf[:0], nal[1:])}
-			r.ue()
-			st := r.ue()
+			r := bits.Reader{Data: h26x.AppendRBSPPrefix(buf[:0], nal[1:])}
+			r.UE()
+			st := r.UE()
 			switch {
-			case r.err:
+			case r.Err:
 				other = true
 			case st%5 == 2 || st%5 == 4:
 				intra = true
@@ -150,19 +151,19 @@ func hevcAccess(data []byte, lenSize int) (string, error) {
 // show_frame = 1. A superframe's index sits at its end; its first frame
 // starts the buffer, which is the one read here.
 func vp9Access(data []byte) (string, error) {
-	r := expGolomb{data: data}
-	if r.bits(2) != 2 {
+	r := bits.Reader{Data: data}
+	if r.U(2) != 2 {
 		return "", errNotAccessPoint
 	}
-	profile := r.bits(1) | r.bits(1)<<1
+	profile := r.U(1) | r.U(1)<<1
 	if profile == 3 {
-		r.bits(1)
+		r.U(1)
 	}
-	if r.bits(1) == 1 { // show_existing_frame
+	if r.U(1) == 1 { // show_existing_frame
 		return "", errNotAccessPoint
 	}
-	frameType, show := r.bits(1), r.bits(1)
-	if r.err || frameType != 0 || show != 1 {
+	frameType, show := r.U(1), r.U(1)
+	if r.Err || frameType != 0 || show != 1 {
 		return "", errNotAccessPoint
 	}
 	return AccessKey, nil
@@ -233,12 +234,12 @@ func av1Access(data []byte) (string, bool, error) {
 				kind = AccessKey
 				return false
 			}
-			r := expGolomb{data: payload}
-			if r.bits(1) == 1 { // show_existing_frame
+			r := bits.Reader{Data: payload}
+			if r.U(1) == 1 { // show_existing_frame
 				return false
 			}
-			frameType, show := r.bits(2), r.bits(1)
-			if !r.err && frameType == 0 && show == 1 {
+			frameType, show := r.U(2), r.U(1)
+			if !r.Err && frameType == 0 && show == 1 {
 				kind = AccessKey
 			}
 			return false
@@ -275,36 +276,4 @@ func av1SequenceHeaderOBU(av1C []byte) []byte {
 		return true
 	})
 	return seq
-}
-
-// expGolomb is a bounds-checked MSB-first bit reader with ue(v).
-type expGolomb struct {
-	data []byte
-	pos  int
-	err  bool
-}
-
-func (r *expGolomb) bits(n int) uint32 {
-	var v uint32
-	for i := 0; i < n; i++ {
-		if r.pos >= len(r.data)*8 {
-			r.err = true
-			return 0
-		}
-		v = v<<1 | uint32(r.data[r.pos>>3]>>(7-uint(r.pos&7))&1)
-		r.pos++
-	}
-	return v
-}
-
-func (r *expGolomb) ue() uint32 {
-	zeros := 0
-	for r.bits(1) == 0 {
-		if r.err || zeros >= 31 {
-			r.err = true
-			return 0
-		}
-		zeros++
-	}
-	return (1<<zeros - 1) + r.bits(zeros)
 }
