@@ -39,7 +39,7 @@ func TestMuxReadsBackWhatDemuxWrites(t *testing.T) {
 		"vp9-ivf":  {"vp9.webm", mkv.VideoTrack, ".ivf", 0},
 		"h264":     {"gop2s_aac.mkv", mkv.VideoTrack, ".h264", 0},
 		"hevc":     {"hevc_slices.mkv", mkv.VideoTrack, ".hevc", 0},
-		"av1-obu":  {"av1.mkv", mkv.VideoTrack, ".obu", -1},
+		"av1-ivf":  {"av1.mkv", mkv.VideoTrack, ".ivf", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			src := filepath.Join("..", "..", "internal", "testdata", tc.fixture)

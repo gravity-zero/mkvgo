@@ -14,25 +14,25 @@ import (
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 )
 
-// obuRTOpen demuxes src and opens the .obu its track 1 went to at frameRate.
-func obuRTOpen(t *testing.T, src string, frameRate float64) elementary.Stream {
+// av1RTOpen demuxes src and opens the IVF its AV1 track 1 went to.
+func av1RTOpen(t *testing.T, src string) elementary.Stream {
 	t.Helper()
-	f, err := os.Open(filepath.Join(demuxTo(t, src, false), "1.obu"))
+	f, err := os.Open(filepath.Join(demuxTo(t, src, false), "1.ivf"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.Close() })
-	s, err := elementary.OpenOBU(f, frameRate)
+	s, err := elementary.OpenIVF(f)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s
 }
 
-// TestElementaryOBURoundTripFixture: the AV1 track of av1.mkv demuxed to .obu reads back as the same av1C header,
-// picture size and frame rate, and the same blocks, keyframes and times; its sequence header states no rate, so it is
-// given.
-func TestElementaryOBURoundTripFixture(t *testing.T) {
+// TestElementaryAV1RoundTripFixture: the AV1 track of av1.mkv demuxed to IVF reads back as the same av1C header and
+// picture size, and the same blocks, keyframes and times, though its sequence header states no rate: each frame
+// carries its time.
+func TestElementaryAV1RoundTripFixture(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "av1.mkv")
 	data, err := os.ReadFile("../../internal/testdata/av1.mkv")
 	if err != nil {
@@ -46,24 +46,22 @@ func TestElementaryOBURoundTripFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := c.Tracks[0]
-	if want.Codec != "av1" || want.DefaultDurationNs == 0 {
+	if want.Codec != "av1" {
 		t.Fatalf("fixture track %+v", want)
 	}
-	rate := 1e9 / float64(want.DefaultDurationNs)
-	s := obuRTOpen(t, src, math.Round(rate*1000)/1000)
+	s := av1RTOpen(t, src)
 	got := s.Track()
 	blocks0 := collectAllBlocks(t, src)
 	// the fixture's av1C holds a sequence header that differs from the one its key frame carries (70 0b e0 there, 71 2b e4
-	// in the stream): an .obu keeps only the stream's, which the av1C read back holds behind the same 4-byte header
+	// in the stream): the file keeps only the stream's, which the av1C read back holds behind the same 4-byte header
 	streamSeq := blocks0[0].Data[:len(want.CodecPrivate)-4]
 	if bytes.Equal(streamSeq, want.CodecPrivate[4:]) {
 		t.Fatal("the fixture's av1C now matches its stream: compare the whole CodecPrivate")
 	}
 	if got.Codec != "av1" || !bytes.Equal(got.CodecPrivate[:4], want.CodecPrivate[:4]) || !bytes.Equal(got.CodecPrivate[4:], streamSeq) ||
-		*got.Width != *want.Width || *got.Height != *want.Height ||
-		max(got.DefaultDurationNs-want.DefaultDurationNs, want.DefaultDurationNs-got.DefaultDurationNs) > 1 { // the source's is truncated, not rounded
-		t.Fatalf("track read back %s % x %dx%d %d ns\nsource %s % x %dx%d %d ns", got.Codec, got.CodecPrivate, *got.Width, *got.Height, got.DefaultDurationNs,
-			want.Codec, want.CodecPrivate, *want.Width, *want.Height, want.DefaultDurationNs)
+		*got.Width != *want.Width || *got.Height != *want.Height {
+		t.Fatalf("track read back %s % x %dx%d\nsource %s % x %dx%d", got.Codec, got.CodecPrivate, *got.Width, *got.Height,
+			want.Codec, want.CodecPrivate, *want.Width, *want.Height)
 	}
 	var blocks []mkv.Block
 	for _, b := range blocks0 {
@@ -84,7 +82,7 @@ func TestElementaryOBURoundTripFixture(t *testing.T) {
 
 // TestElementaryOBUWriterAdditions: what Demux adds to or drops from a block comes back so: a keyframe stored without
 // its sequence header reads back with the av1C's ahead of it, and a block that kept its temporal delimiter without it.
-func TestElementaryOBUWriterAdditions(t *testing.T) {
+func TestElementaryAV1WriterAdditions(t *testing.T) {
 	seq := []byte{0x0A, 0x0A, 0x00, 0x00, 0x00, 0x03, 0xb4, 0xff, 0x70, 0x0b, 0xe0, 0x01}
 	tr := mkv.Track{ID: 1, Type: mkv.VideoTrack, Codec: "av1", CodecPrivate: append([]byte{0x81, 0x00, 0x0C, 0x00}, seq...), Width: u32(160), Height: u32(120)}
 	key := []byte{0x32, 0x03, 0x10, 0xAA, 0xBB}
@@ -97,7 +95,7 @@ func TestElementaryOBUWriterAdditions(t *testing.T) {
 	var sets [][]mkv.Block
 	sets = append(sets, blocks)
 	src := buildMultiClusterMKV(t, t.TempDir(), "src.mkv", []mkv.Track{tr}, sets, 120)
-	s := obuRTOpen(t, src, 25)
+	s := av1RTOpen(t, src)
 	frames := readStream(t, s)
 	want := [][]byte{append(append([]byte{}, seq...), key...), inter, inter}
 	if len(frames) != 3 {

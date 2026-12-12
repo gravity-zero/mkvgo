@@ -2656,7 +2656,8 @@ A source of `matroska.Mux` and `AddTrack` is told by its content: a Matroska/Web
 (SRT, ASS/SSA, WebVTT), one of the files `Demux` writes (ADTS `.aac`, AC-3 `.ac3`, E-AC-3 `.eac3`, MPEG audio
 `.mp3`/`.mp2` (the padding an encoder's Xing/LAME frame counts after the audio becomes the `DiscardPadding` of the last
 blocks; `mp4.Mux` skips the samples it counts ahead of the audio with the track's edit list), DTS `.dts`, TrueHD and
-MLP, FLAC, Ogg Opus, Vorbis or Theora, WAV, ALAC in CAF, IVF, raw H.264 `.h264` and HEVC `.hevc`, AV1 `.obu`, MPEG-4
+MLP, FLAC, Ogg Opus, Vorbis or Theora, WAV, ALAC in CAF, IVF (VP8, VP9, AV1), raw H.264 `.h264` and HEVC `.hevc`, a
+bare AV1 stream `.obu`, MPEG-4
 Part 2 `.m4v`, MPEG-1 and MPEG-2 video, Motion JPEG `.mjpeg` (its images followed segment by segment, timed by
 `TrackInput.FrameRate`, which it requires), WavPack `.wv` (a hybrid file is read as its lossy stream, and refused when
 its `.wvc` correction file is beside it, which the mux would lose), PGS `.sup`), or a VobSub `.idx` with its `.sub` of
@@ -2746,13 +2747,16 @@ before a media one. An edit list's leading trim (an AAC encoder's priming) has n
 tool's. `DemuxOptions.NoOverwrite` refuses the demux before anything is written when a file is already at an output name
 (the CLI sets it unless `-f`). Each track lands in `OutputDir/<trackID>.<ext>` in its codec's format: AAC as ADTS
 (`.aac`, the header from the AudioSpecificConfig), H.264 and HEVC as Annex-B with the parameter sets ahead of every
-keyframe (`.h264`, `.hevc`), AV1 as a low-overhead OBU stream with a temporal delimiter a temporal unit (`.obu`), VP8
-and VP9 in IVF (`.ivf`), MPEG-4 Part 2 behind its headers (`.m4v`), Opus and Vorbis in Ogg (`.opus`, `.ogg`), FLAC with
+keyframe (`.h264`, `.hevc`), VP8, VP9 and AV1 in IVF (`.ivf`, each frame with its time; an AV1 frame is a temporal
+unit opened by its temporal delimiter), MPEG-4 Part 2 behind its headers (`.m4v`), Opus and Vorbis in Ogg (`.opus`, `.ogg`), FLAC with
 its STREAMINFO (`.flac`), ALAC in CAF with its magic cookie and packet table (`.caf`), PCM in WAV (`.wav`), PGS as
 `.sup`. WavPack goes out as a `.wv` file, each block behind the header Matroska left out (a hybrid track is the lossy
 stream it is; one whose blocks carry their correction data, as BlockAdditions, is refused: that data has no place in the
 one file). MPEG audio, AC-3, E-AC-3, DTS, TrueHD, MLP, MPEG-1/2 video and Motion JPEG go out as stored, frame after
-frame: the file their tools read. Any other codec, and a track lacking what its format needs, goes out as a Matroska
+frame: the file their tools read. An MP3 track's frames follow an Info frame, which a decoder passes over: it counts
+the frames and, when the track has a `CodecDelay` or its last blocks a `DiscardPadding`, states the samples to skip
+ahead of the audio and to drop from its end, which `Mux` reads back; a track that opens on its encoder's own Info
+frame keeps that one alone. Any other codec, and a track lacking what its format needs, goes out as a Matroska
 file holding that one track (`<trackID>.mkv`: its times, an index, its duration), which `Mux` reads back. Every track
 under `DemuxOptions.Raw` keeps the payloads as stored in `<trackID>.<codec>` - the codec being mkvgo's short name, or
 the name the CodecID resolves to when it has none (`theora`), or the CodecID itself when nothing resolves it. `Demux`,

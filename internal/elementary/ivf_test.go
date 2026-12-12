@@ -114,14 +114,53 @@ func TestIVFTruncatedAndHostile(t *testing.T) {
 	}
 }
 
-// TestIVFRefusals: an AV1 IVF, another codec, a zero timebase or a short header are refused, saying what to do.
+// TestIVFAV1: an AV1 IVF gives a block a frame without its temporal delimiter, timed by the frame's timestamp,
+// keyframes from a shown KEY_FRAME, the av1C and the picture size from the first frame's sequence header.
+func TestIVFAV1(t *testing.T) {
+	seq := obuOBU(obuTypeSequenceHeader, obuSeqPayload(obuSeqSpec{}))
+	units := [][]byte{obuJoin(seq, obuFrame(0x10, 40)), obuFrame(0x30, 12), obuJoin(seq, obuFrame(0x10, 9))}
+	frames := []ivfTestFrame{{0, obuJoin(obuTD, units[0])}, {42, obuJoin(obuTD, units[1])}, {83, units[2]}}
+	s, err := OpenIVF(bytes.NewReader(ivfFile("AV01", 1000, 1, frames)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := s.Track()
+	if tr.Codec != "av1" || !bytes.Equal(tr.CodecPrivate, append(append([]byte{}, obuSeqAV1C...), seq...)) ||
+		tr.Width == nil || *tr.Width != 640 || tr.Height == nil || *tr.Height != 360 {
+		t.Fatalf("track %+v cp % x", tr, tr.CodecPrivate)
+	}
+	got, err := readAllFrames(t, s)
+	if err != io.EOF || len(got) != len(units) {
+		t.Fatalf("%d frames, %v", len(got), err)
+	}
+	for i, b := range got {
+		if !bytes.Equal(b.Data, units[i]) || b.Keyframe != (i != 1) || b.Timecode != frames[i].pts {
+			t.Errorf("frame %d: tc %d key %v data % x", i, b.Timecode, b.Keyframe, b.Data)
+		}
+	}
+}
+
+// TestIVFAV1NeedsItsSequenceHeader: an AV1 IVF whose first frame holds no sequence header, or that holds no frame,
+// is refused, saying what the stream lacks.
+func TestIVFAV1NeedsItsSequenceHeader(t *testing.T) {
+	for name, frames := range map[string][]ivfTestFrame{
+		"no sequence header": {{0, obuJoin(obuTD, obuFrame(0x10, 8))}},
+		"no frame":           nil,
+		"delimiters alone":   {{0, obuTD}},
+	} {
+		if _, err := OpenIVF(bytes.NewReader(ivfFile("AV01", 1000, 1, frames))); err == nil || !strings.Contains(err.Error(), "sequence header") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestIVFRefusals: another codec, a zero timebase or a short header are refused, saying what to do.
 func TestIVFRefusals(t *testing.T) {
 	for name, c := range map[string]struct {
 		file []byte
 		want string
 	}{
-		"av1":       {ivfFile("AV01", 1000, 1, nil), "AV1"},
-		"h264":      {ivfFile("H264", 1000, 1, nil), "VP8 and VP9"},
+		"h264":      {ivfFile("H264", 1000, 1, nil), "VP8, VP9 and AV1"},
 		"timebase":  {ivfFile("VP80", 0, 1, nil), "timebase"},
 		"short":     {[]byte("DKIF\x00\x00"), "not an IVF"},
 		"signature": {append([]byte("XXXX"), make([]byte, 40)...), "not an IVF"},

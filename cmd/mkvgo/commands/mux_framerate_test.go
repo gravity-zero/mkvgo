@@ -2,6 +2,8 @@ package commands
 
 import (
 	"context"
+	"encoding/binary"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,7 +20,20 @@ func TestCmdMuxTimesARawVideoByFrameRate(t *testing.T) {
 	dir := t.TempDir()
 	fc := captureFatals(t)
 	fc.run(func() { CmdDemux([]string{filepath.Join(data, "av1.mkv"), "-o", dir, "-t", "1"}) })
+	ivf, err := os.ReadFile(filepath.Join(dir, "1.ivf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var units []byte // the IVF's frames end to end: the same stream as a bare .obu, which carries no times
+	for pos := 32; pos < len(ivf); {
+		n := int(binary.LittleEndian.Uint32(ivf[pos:]))
+		units = append(units, ivf[pos+12:pos+12+n]...)
+		pos += 12 + n
+	}
 	obu := filepath.Join(dir, "1.obu")
+	if err := os.WriteFile(obu, units, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	dst := filepath.Join(dir, "out.mkv")
 	if msg := fc.run(func() { CmdMux([]string{"-o", dst, obu}) }); !strings.Contains(msg, "--frame-rate") {
 		t.Fatalf("refusal %q does not name --frame-rate", msg)

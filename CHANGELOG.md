@@ -30,6 +30,10 @@ there are any; an older version moves to its series' file in
   payloads end to end in `<trackID>.<codec>`, which nothing read.
   `DemuxOptions.Raw` (`--raw`) keeps that.
 
+- `Demux` writes an AV1 track in IVF (`<trackID>.ivf`), each frame with its
+  time, as VP8 and VP9; it wrote a bare `.obu`, whose frames had to be timed
+  again by a frame rate. `Mux` reads both.
+
 ### Added
 
 - `matroska.Mux` to a `.webm` converts an SRT track to WebVTT, and an ASS/SSA
@@ -39,8 +43,8 @@ there are any; an older version moves to its series' file in
   WebVTT) as a `TrackInput` source, told by its content; the track is the
   one `MergeSubtitle`/`MergeASS` add.
 - `Mux` and `AddTrack` read back the files `Demux` writes: ADTS (`.aac`),
-  FLAC, Ogg Opus and Vorbis, WAV, ALAC in CAF, IVF, raw H.264 and HEVC
-  (Annex-B), AV1 (`.obu`), MPEG-4 Part 2 (`.m4v`), PGS (`.sup`); and a VobSub
+  FLAC, Ogg Opus and Vorbis, WAV, ALAC in CAF, IVF (VP8, VP9, AV1), raw H.264
+  and HEVC (Annex-B), a bare AV1 stream (`.obu`), MPEG-4 Part 2 (`.m4v`), PGS (`.sup`); and a VobSub
   `.idx` with its `.sub`. A file cut short is refused. H.264 coded as
   fields is read a block a field, half a frame apart.
 - `Demux` writes a Theora track as an Ogg file (`.ogv`) a decoder reads,
@@ -53,7 +57,9 @@ there are any; an older version moves to its series' file in
   counted in the times): the files `Demux` writes for those tracks.
   The end padding an MP3 encoder's Xing/LAME frame counts is the
   `DiscardPadding` of the last blocks; in an MP4, the samples that frame says
-  come ahead of the audio are skipped by the track's edit list.
+  come ahead of the audio are skipped by the track's edit list. `Demux`
+  writes an MP3 track behind an Info frame that states its `CodecDelay` and
+  `DiscardPadding`, so the file muxed again drops the same samples.
 - `Demux` writes a WavPack track as a `.wv` file and `Mux` reads it back; a
   hybrid stream goes through as the lossy stream it is; `Demux` refuses a
   block that carries correction data, `Mux` a `.wv` whose `.wvc` is beside

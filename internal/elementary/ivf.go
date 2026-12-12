@@ -15,7 +15,7 @@ const ivfHeaderLen = 32
 // maxIVFFrame caps an IVF frame's declared size: past any real VP8/VP9 frame, and allocated only as its bytes arrive.
 const maxIVFFrame = 64 << 20
 
-// ivfCodec maps an IVF FourCC to its codec; AV01 is named so Sniff knows it, and OpenIVF refuses it.
+// ivfCodec maps an IVF FourCC to its codec.
 var ivfCodec = map[string]string{"VP80": "vp8", "VP90": "vp9", "AV01": "av1"}
 
 // ivfStream reads an IVF file a frame at a time.
@@ -23,16 +23,20 @@ type ivfStream struct {
 	src      *source
 	track    mkv.Track
 	num, den uint32
+	reduced  bool       // AV1: a reduced still picture sequence, every frame a key frame
+	first    *mkv.Block // AV1: the frame read for the track, not handed out yet
 	err      error
 }
 
-// OpenIVF reads a VP8 or VP9 stream in IVF (.ivf): the file header gives the codec, the picture size and the
-// timebase, each frame its size and timestamp. The track has no CodecPrivate: IVF carries no decoder configuration.
+// OpenIVF reads a VP8, VP9 or AV1 stream in IVF (.ivf): the file header gives the codec, the picture size and the
+// timebase, each frame its size and timestamp. A VP8 or VP9 track has no CodecPrivate: IVF carries no decoder
+// configuration. An AV1 frame is a temporal unit, a block without its temporal delimiter; the first one's sequence
+// header gives the picture size and the av1C CodecPrivate.
 func OpenIVF(r io.Reader) (Stream, error) {
 	src := newSource(r)
 	var h [ivfHeaderLen]byte
 	if n, _ := src.readFull(h[:]); n < len(h) || string(h[:4]) != "DKIF" {
-		return nil, errors.New("not an IVF file: it does not open on a 32-byte DKIF header; give a VP8 or VP9 stream in IVF (.ivf)")
+		return nil, errors.New("not an IVF file: it does not open on a 32-byte DKIF header; give a VP8, VP9 or AV1 stream in IVF (.ivf)")
 	}
 	if hl := binary.LittleEndian.Uint16(h[6:8]); hl < ivfHeaderLen {
 		return nil, fmt.Errorf("not an IVF file: its header declares %d bytes, less than the 32 it holds", hl)
@@ -41,11 +45,8 @@ func OpenIVF(r io.Reader) (Stream, error) {
 	}
 	fourcc := string(h[8:12])
 	codec := ivfCodec[fourcc]
-	switch codec {
-	case "":
-		return nil, fmt.Errorf("IVF of codec %q is not supported: only VP8 and VP9 are", fourcc)
-	case "av1":
-		return nil, errors.New("IVF holding AV1 is not supported: it carries no AV1 decoder configuration; give the AV1 stream as .obu or in a Matroska or MP4 file")
+	if codec == "" {
+		return nil, fmt.Errorf("IVF of codec %q is not supported: only VP8, VP9 and AV1 are", fourcc)
 	}
 	den, num := binary.LittleEndian.Uint32(h[16:20]), binary.LittleEndian.Uint32(h[20:24])
 	if den == 0 || num == 0 {
@@ -58,7 +59,23 @@ func OpenIVF(r io.Reader) (Stream, error) {
 	if ht := uint32(binary.LittleEndian.Uint16(h[14:16])); ht > 0 {
 		t.Height = &ht
 	}
-	return &ivfStream{src: src, track: t, num: num, den: den}, nil
+	s := &ivfStream{src: src, track: t, num: num, den: den}
+	if codec != "av1" {
+		return s, nil
+	}
+	start := src.off
+	b, err := s.next()
+	switch {
+	case errors.Is(err, io.EOF):
+		return nil, errors.New("IVF holding AV1 has no frame, so no sequence header to describe the stream by; give a file that holds the stream's frames")
+	case err != nil:
+		return nil, err
+	}
+	if s.track, _, err = av1Track(b.Data, start); err != nil {
+		return nil, err
+	}
+	s.first = &b
+	return s, nil
 }
 
 func (s *ivfStream) Track() mkv.Track { return s.track }
@@ -66,6 +83,10 @@ func (s *ivfStream) Track() mkv.Track { return s.track }
 func (s *ivfStream) Next() (mkv.Block, error) {
 	if s.err != nil {
 		return mkv.Block{}, s.err
+	}
+	if b := s.first; b != nil {
+		s.first = nil
+		return *b, nil
 	}
 	b, err := s.next()
 	s.err = err
@@ -99,8 +120,14 @@ func (s *ivfStream) next() (mkv.Block, error) {
 			return mkv.Block{}, s.src.readErr(start, err)
 		}
 		key := data[0]&1 == 0 // VP8: the frame tag's key_frame bit, 0 for a keyframe
-		if s.track.Codec == "vp9" {
+		switch s.track.Codec {
+		case "vp9":
 			key = vp9Keyframe(data)
+		case "av1":
+			if data = av1DropDelimiters(data); len(data) == 0 { // delimiters alone decode and time nothing
+				continue
+			}
+			key = av1KeyUnit(&s.reduced, data)
 		}
 		return frameBlock(tc, key, data), nil
 	}

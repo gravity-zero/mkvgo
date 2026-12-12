@@ -11,7 +11,7 @@ import (
 )
 
 // The streams a demux writes, each in the file its codec's tools read (checked against a decoder on real files):
-// AV1 as a low-overhead OBU stream with a temporal delimiter a temporal unit, VP8/VP9 in IVF, MPEG-4 Part 2 behind
+// AV1 in IVF, a temporal unit opened by its temporal delimiter a frame, VP8/VP9 in IVF, MPEG-4 Part 2 behind
 // its VOS/VOL headers, ALAC in CAF with its magic cookie, PCM in WAV. Written bare, none of them decoded.
 
 // TestDemuxAV1WritesTemporalDelimiters: each block becomes a temporal unit opened by a TD; a keyframe without its
@@ -27,7 +27,16 @@ func TestDemuxAV1WritesTemporalDelimiters(t *testing.T) {
 	keys := []bool{true, false, true, false}
 	dir := t.TempDir()
 	src := demuxFixture(t, dir, []mkv.Track{av1}, 4, func(_ uint64, i int) ([]byte, bool) { return blocks[i], keys[i] })
-	got := readAll(t, filepath.Join(demuxTo(t, src, false), "1.obu"))
+	file := readAll(t, filepath.Join(demuxTo(t, src, false), "1.ivf"))
+	if len(file) < 32 || string(file[:4]) != "DKIF" || string(file[8:12]) != "AV01" || binary.LittleEndian.Uint32(file[24:28]) != 4 {
+		t.Fatalf("IVF header % x, want an AV01 file of 4 frames", file[:min(32, len(file))])
+	}
+	var got []byte // the frames end to end, each one a temporal unit
+	for pos := 32; pos < len(file); {
+		n := int(binary.LittleEndian.Uint32(file[pos:]))
+		got = append(got, file[pos+12:pos+12+n]...)
+		pos += 12 + n
+	}
 	var want []byte
 	want = append(want, td...)
 	want = append(want, blocks[0]...) // its own sequence header
@@ -39,7 +48,7 @@ func TestDemuxAV1WritesTemporalDelimiters(t *testing.T) {
 	want = append(want, td...) // kept, not doubled
 	want = append(want, frame...)
 	if !bytes.Equal(got, want) {
-		t.Errorf("obu stream:\n got % x\nwant % x", got, want)
+		t.Errorf("temporal units:\n got % x\nwant % x", got, want)
 	}
 }
 

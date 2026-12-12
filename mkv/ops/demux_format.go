@@ -9,12 +9,13 @@ import (
 	"github.com/gravity-zero/mkvgo/internal/codec/aac"
 	"github.com/gravity-zero/mkvgo/internal/codec/ogg"
 	"github.com/gravity-zero/mkvgo/internal/codec/vorbis"
+	"github.com/gravity-zero/mkvgo/internal/elementary"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 )
 
 // demuxFormat writes one track's frames as the file its codec's tools read: ADTS for AAC, Annex-B with the parameter
-// sets for H.264 and HEVC, a low-overhead OBU stream for AV1, IVF for VP8 and VP9, MPEG-4 Part 2 behind its headers,
+// sets for H.264 and HEVC, IVF for VP8, VP9 and AV1, MPEG-4 Part 2 behind its headers,
 // Ogg for Opus and Vorbis, a FLAC stream with its STREAMINFO, CAF for ALAC, WAV for PCM, a .sup for PGS. A codec whose
 // frames end to end are its file keeps its payloads as they are stored; one with no file of its own, or a track
 // lacking what its format needs (an AudioSpecificConfig, a decoder record), goes to a one-track Matroska file. finish, when set, runs once the stream is flushed, on the file itself: the sizes a header
@@ -63,12 +64,16 @@ func demuxFormatOf(t mkv.Track, raw bool) *demuxFormat {
 		f = oggTheoraFormat(t)
 	case "A_WAVPACK4":
 		f = wavPackFormat(t)
+	case "A_MPEG/L3":
+		f = mp3Format(t)
 	case "pgs":
 		f = supFormat()
 	case "av1":
-		f = obuFormat(t)
-	case "vp8", "vp9":
-		f = ivfFormat(t)
+		f = ivfFormat(t, "AV01", av1TemporalUnit(t))
+	case "vp8":
+		f = ivfFormat(t, "VP80", nil)
+	case "vp9":
+		f = ivfFormat(t, "VP90", nil)
 	case "V_MPEG4/ISO/SP", "V_MPEG4/ISO/ASP", "V_MPEG4/ISO/AP":
 		f = headersFirstFormat("m4v", t.CodecPrivate)
 	case "A_ALAC":
@@ -85,32 +90,26 @@ func demuxFormatOf(t mkv.Track, raw bool) *demuxFormat {
 	return matroskaTrackFormat(t)
 }
 
-// --- AV1: low-overhead OBU stream -------------------------------------------------------------------------------
+// --- AV1: temporal units ----------------------------------------------------------------------------------------
 
-// obuFormat writes the blocks as temporal units of a low-overhead bitstream, each opened by a temporal delimiter
-// (the stored block holds none), a keyframe that carries no sequence header taking the av1C's configOBUs: what a
-// decoder reads as .obu. Written bare, the stream decoded nothing.
-func obuFormat(t mkv.Track) *demuxFormat {
+// av1TemporalUnit makes a block the temporal unit a decoder reads: opened by a temporal delimiter (the stored block
+// holds none), a keyframe that carries no sequence header taking the av1C's configOBUs. Written bare, the stream
+// decoded nothing.
+func av1TemporalUnit(t mkv.Track) func(blk mkv.Block, data []byte) []byte {
 	var config []byte
 	if len(t.CodecPrivate) > 4 {
 		config = t.CodecPrivate[4:]
 	}
-	return &demuxFormat{ext: "obu", frame: func(w io.Writer, blk mkv.Block, data []byte) error {
+	return func(blk mkv.Block, data []byte) []byte {
 		if obuType(data) == 2 { // the muxer kept the temporal delimiter
-			_, err := w.Write(data)
-			return err
+			return data
 		}
-		if _, err := w.Write([]byte{0x12, 0x00}); err != nil {
-			return err
-		}
+		unit := append(make([]byte, 0, 2+len(config)+len(data)), 0x12, 0x00)
 		if blk.Keyframe && len(config) > 0 && !holdsOBU(data, 1) {
-			if _, err := w.Write(config); err != nil {
-				return err
-			}
+			unit = append(unit, config...)
 		}
-		_, err := w.Write(data)
-		return err
-	}}
+		return append(unit, data...)
+	}
 }
 
 // obuType is the type of the OBU p opens on, -1 when p is empty.
@@ -132,12 +131,11 @@ func holdsOBU(p []byte, typ byte) bool {
 	return found || err != nil
 }
 
-// --- VP8, VP9: IVF ------------------------------------------------------------------------------------------------
+// --- VP8, VP9, AV1: IVF -------------------------------------------------------------------------------------------
 
 // ivfFormat writes the frames in IVF (DKIF header, each frame behind its size and its timestamp in milliseconds),
-// the frame count patched into the header once the stream ends.
-func ivfFormat(t mkv.Track) *demuxFormat {
-	fourcc := map[string]string{"vp8": "VP80", "vp9": "VP90"}[t.Codec]
+// the frame count patched into the header once the stream ends; unit, when set, makes a block the frame stored.
+func ivfFormat(t mkv.Track, fourcc string, unit func(blk mkv.Block, data []byte) []byte) *demuxFormat {
 	var w, h uint16
 	if t.Width != nil {
 		w = uint16(*t.Width)
@@ -159,6 +157,9 @@ func ivfFormat(t mkv.Track) *demuxFormat {
 			return err
 		},
 		frame: func(out io.Writer, blk mkv.Block, data []byte) error {
+			if unit != nil {
+				data = unit(blk, data)
+			}
 			var fh [12]byte
 			binary.LittleEndian.PutUint32(fh[:], uint32(len(data)))
 			binary.LittleEndian.PutUint64(fh[4:], uint64(max(blk.Timecode, 0)))
@@ -182,6 +183,46 @@ func patchU32LE(f io.WriteSeeker, off int64, v uint32) error {
 	binary.LittleEndian.PutUint32(b[:], v)
 	_, err := f.Write(b[:])
 	return err
+}
+
+// --- MP3: the frames behind an Info frame -----------------------------------------------------------------------
+
+// mp3Format writes the frames as stored behind an Info frame of the stream's own format, which a decoder passes
+// over: it counts the frames and the bytes and, when the track has a CodecDelay or its last blocks a DiscardPadding,
+// states the samples a decoder skips ahead of the audio and drops from its end, as an encoder's does. The counts are
+// patched in once the stream ends. A track that opens on its encoder's own Info frame keeps it and gets no other.
+func mp3Format(t mkv.Track) *demuxFormat {
+	var (
+		info         []byte
+		frames       uint32
+		size, trimNs int64
+	)
+	return &demuxFormat{ext: "mp3",
+		frame: func(w io.Writer, blk mkv.Block, data []byte) error {
+			if frames == 0 && !elementary.HoldsMPAInfo(data) {
+				info = elementary.NewMPAInfo(data)
+				if _, err := w.Write(info); err != nil {
+					return err
+				}
+			}
+			frames++
+			size += int64(len(data))
+			trimNs += blk.DiscardPaddingNs
+			_, err := w.Write(data)
+			return err
+		},
+		finish: func(f io.WriteSeeker) error {
+			if info == nil {
+				return nil
+			}
+			elementary.FillMPAInfo(info, frames, uint32(min(size+int64(len(info)), math.MaxUint32)), t.CodecDelay, trimNs)
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				return nil // a file that cannot seek keeps the counts at zero
+			}
+			_, err := f.Write(info)
+			return err
+		},
+	}
 }
 
 // --- MPEG-4 Part 2 --------------------------------------------------------------------------------------------------

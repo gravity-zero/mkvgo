@@ -125,20 +125,9 @@ func OpenOBU(r io.Reader, frameRate float64) (Stream, error) {
 	case err != nil:
 		return nil, err
 	}
-	var seqOBU, seqPayload []byte
-	obuWalk(unit, func(typ byte, obu, payload []byte) bool {
-		if typ == obuTypeSequenceHeader {
-			seqOBU, seqPayload = obu, payload
-			return false
-		}
-		return true
-	})
-	if seqOBU == nil {
-		return nil, fmt.Errorf("AV1 stream's first temporal unit, at byte %d, holds no sequence header: the stream cannot be decoded from its start; give the stream from a key frame with its sequence header", start)
-	}
-	seq, err := parseOBUSequenceHeader(seqPayload)
+	t, seq, err := av1Track(unit, start)
 	if err != nil {
-		return nil, fmt.Errorf("AV1 sequence header in the temporal unit at byte %d cannot be read: %v; the stream is damaged", start, err)
+		return nil, err
 	}
 	var num, den uint64
 	if seq.timing && seq.equalInterval && seq.unitsInTick > 0 && seq.timeScale > 0 {
@@ -151,11 +140,32 @@ func OpenOBU(r io.Reader, frameRate float64) (Stream, error) {
 		}
 		return nil, err
 	}
-	w, h := seq.maxWidth, seq.maxHeight
-	t := mkv.Track{ID: 1, Type: mkv.VideoTrack, Codec: "av1", CodecPrivate: append(seq.av1CHeader(), seqOBU...), Width: &w, Height: &h}
 	clock.describe(&t)
 	s.track, s.clock, s.reduced, s.first, s.start = t, clock, seq.reduced, unit, start
 	return s, nil
+}
+
+// av1Track is the track of a stream whose first temporal unit, read at byte start, is unit: the picture size and
+// the av1C CodecPrivate from its sequence header, which it returns too.
+func av1Track(unit []byte, start int64) (mkv.Track, obuSeqHeader, error) {
+	var seqOBU, seqPayload []byte
+	obuWalk(unit, func(typ byte, obu, payload []byte) bool {
+		if typ == obuTypeSequenceHeader {
+			seqOBU, seqPayload = obu, payload
+			return false
+		}
+		return true
+	})
+	if seqOBU == nil {
+		return mkv.Track{}, obuSeqHeader{}, fmt.Errorf("AV1 stream's first temporal unit, at byte %d, holds no sequence header: the stream cannot be decoded from its start; give the stream from a key frame with its sequence header", start)
+	}
+	seq, err := parseOBUSequenceHeader(seqPayload)
+	if err != nil {
+		return mkv.Track{}, obuSeqHeader{}, fmt.Errorf("AV1 sequence header in the temporal unit at byte %d cannot be read: %v; the stream is damaged", start, err)
+	}
+	w, h := seq.maxWidth, seq.maxHeight
+	t := mkv.Track{ID: 1, Type: mkv.VideoTrack, Codec: "av1", CodecPrivate: append(seq.av1CHeader(), seqOBU...), Width: &w, Height: &h}
+	return t, seq, nil
 }
 
 func (s *obuStream) Track() mkv.Track { return s.track }
@@ -188,7 +198,7 @@ func (s *obuStream) next() (mkv.Block, error) {
 		return mkv.Block{}, fmt.Errorf("AV1 temporal unit at byte %d is timed past what a millisecond count holds; give a higher frame rate or a shorter stream", start)
 	}
 	s.n++
-	return frameBlock(tc, s.keyUnit(unit), unit), nil
+	return frameBlock(tc, av1KeyUnit(&s.reduced, unit), unit), nil
 }
 
 // unit reads the next non-empty temporal unit: its delimiter skipped, its OBUs up to the next delimiter or the end.
@@ -303,16 +313,17 @@ func obuWalk(p []byte, fn func(typ byte, obu, payload []byte) bool) {
 	}
 }
 
-// keyUnit reports whether the unit holds a shown key frame: a frame header with show_existing_frame 0, frame_type
-// KEY_FRAME and show_frame 1, or any frame of a reduced still picture sequence. A new sequence header is followed.
-func (s *obuStream) keyUnit(p []byte) bool {
+// av1KeyUnit reports whether the unit holds a shown key frame: a frame header with show_existing_frame 0, frame_type
+// KEY_FRAME and show_frame 1, or any frame of a reduced still picture sequence (reduced, which a new sequence header
+// in the unit sets).
+func av1KeyUnit(reduced *bool, p []byte) bool {
 	key := false
 	obuWalk(p, func(typ byte, _, payload []byte) bool {
 		switch typ {
 		case obuTypeSequenceHeader:
-			s.reduced = len(payload) > 0 && payload[0]&0x08 != 0
+			*reduced = len(payload) > 0 && payload[0]&0x08 != 0
 		case obuTypeFrameHeader, obuTypeFrame:
-			if s.reduced {
+			if *reduced {
 				key = true
 			} else if len(payload) > 0 {
 				b := payload[0]
@@ -322,6 +333,22 @@ func (s *obuStream) keyUnit(p []byte) bool {
 		return !key
 	})
 	return key
+}
+
+// av1DropDelimiters is the temporal unit p without the temporal delimiters it opens on: what a block holds.
+func av1DropDelimiters(p []byte) []byte {
+	for len(p) > 0 && p[0]>>3&0xF == obuTypeTemporalDelimiter && p[0]&0x82 == 0x02 {
+		head := 1 + int(p[0]>>2&1)
+		if head >= len(p) {
+			return nil
+		}
+		size, n := av1.Leb128(p[head:])
+		if n == 0 || size > uint64(len(p)-head-n) {
+			return p
+		}
+		p = p[head+n+int(size):]
+	}
+	return p
 }
 
 // obuSeqHeader is what the reader takes from a sequence_header_obu (AV1 spec 5.5): the av1C fields, the picture's
