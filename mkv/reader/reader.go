@@ -20,7 +20,7 @@ import (
 func Open(ctx context.Context, path string, opts ...ReadOption) (*mkv.Container, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", shown.Path(path), err)
+		return nil, shown.Opening(path, err)
 	}
 	defer f.Close()
 	return Read(ctx, f, path, opts...)
@@ -30,7 +30,7 @@ func Open(ctx context.Context, path string, opts ...ReadOption) (*mkv.Container,
 func OpenWithFS(ctx context.Context, path string, fs *mkv.FS, opts ...ReadOption) (*mkv.Container, error) {
 	f, err := fs.DoOpen(path)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", shown.Path(path), err)
+		return nil, shown.Opening(path, err)
 	}
 	defer f.Close()
 	return Read(ctx, f, path, opts...)

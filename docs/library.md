@@ -2660,7 +2660,7 @@ MLP, FLAC, Ogg Opus, Vorbis or Theora, WAV, ALAC in CAF, IVF (VP8, VP9, AV1), ra
 bare AV1 stream `.obu`, MPEG-4
 Part 2 `.m4v`, MPEG-1 and MPEG-2 video, Motion JPEG `.mjpeg` (its images followed segment by segment, timed by
 `TrackInput.FrameRate`, which it requires), WavPack `.wv` (a hybrid file is read as its lossy stream, and refused when
-its `.wvc` correction file is beside it, which the mux would lose), PGS `.sup`), or a VobSub `.idx` with its `.sub` of
+its `.wvc` correction file is beside it, the extension in any case, which the mux would lose), PGS `.sup`), or a VobSub `.idx` with its `.sub` of
 the same name beside it (one track per subtitle stream of the `.idx`, numbered from 1 in its order). A raw video file
 carries no times: its frames are timed by the frame rate the stream states, in display order rebuilt from the stream (a
 variable-rate source comes back on that constant grid), and a stream that states none is refused until

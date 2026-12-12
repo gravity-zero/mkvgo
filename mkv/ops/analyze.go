@@ -501,7 +501,7 @@ func analyze(ctx context.Context, path string, fs *mkv.FS) (*AnalyzeReport, erro
 
 	f, err := fs.DoOpen(path)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", shown.Path(path), err)
+		return nil, shown.Opening(path, err)
 	}
 	defer f.Close()
 

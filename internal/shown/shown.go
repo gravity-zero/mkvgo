@@ -3,6 +3,7 @@
 package shown
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 )
@@ -38,6 +39,16 @@ func Path(p string) string {
 		shown += "?..."
 	}
 	return shown
+}
+
+// Opening is err as the failure to open p: "open <p as shown>: " ahead of it, or err as it is when it already
+// opens on those words, as the error of the system's open does.
+func Opening(p string, err error) error {
+	prefix := "open " + Path(p) + ": "
+	if strings.HasPrefix(err.Error(), prefix) {
+		return err
+	}
+	return fmt.Errorf("%s%w", prefix, err)
 }
 
 func unparsable(p string, scheme int) string { return p[:scheme] + "://(a URL that does not parse)" }

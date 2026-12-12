@@ -41,7 +41,7 @@ func Merge(ctx context.Context, opts mkv.MergeOptions, extra ...mkv.Options) err
 	for _, inp := range opts.Inputs {
 		c, err := reader.OpenWithFS(ctx, inp.SourcePath, fs, reader.WithoutAttachmentData())
 		if err != nil {
-			return fmt.Errorf("open %s: %w", shown.Path(inp.SourcePath), err)
+			return shown.Opening(inp.SourcePath, err)
 		}
 
 		want := make(map[uint64]bool)

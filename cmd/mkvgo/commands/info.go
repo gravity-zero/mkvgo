@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/gravity-zero/mkvgo/matroska"
 	"github.com/gravity-zero/mkvgo/mp4"
@@ -69,6 +70,15 @@ func CmdInfo(path string) {
 	fmt.Printf("Tags:        %d\n", len(c.Tags))
 }
 
+// codecShown is the codec a listing names a track by: its short name, an MPEG audio track's among them (mp3, mp2),
+// which the track keeps under its Matroska CodecID.
+func codecShown(t matroska.Track) string {
+	if strings.HasPrefix(t.Codec, "A_MPEG/L") {
+		return t.FFprobeCodecName()
+	}
+	return t.Codec
+}
+
 func CmdTracks(path string) {
 	c, _ := loadContainer(path, false)
 	if JsonOutput {
@@ -77,7 +87,7 @@ func CmdTracks(path string) {
 	}
 	cr := carriageOf(c)
 	for i, t := range c.Tracks {
-		fmt.Printf("#%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, t.Codec, t.Language, t.Name)
+		fmt.Printf("#%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, codecShown(t), t.Language, t.Name)
 		fmt.Print(ownTrackID(t))
 		if t.Width != nil && t.Height != nil {
 			fmt.Printf("  %dx%d", *t.Width, *t.Height)
@@ -216,7 +226,7 @@ func CmdProbe(path string) {
 	fmt.Printf("Tracks (%d):\n", len(c.Tracks))
 	cr := carriageOf(c)
 	for i, t := range c.Tracks {
-		fmt.Printf("  #%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, t.Codec, t.Language, t.Name)
+		fmt.Printf("  #%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, codecShown(t), t.Language, t.Name)
 		fmt.Print(ownTrackID(t))
 		if t.Width != nil && t.Height != nil {
 			fmt.Printf("  %dx%d", *t.Width, *t.Height)

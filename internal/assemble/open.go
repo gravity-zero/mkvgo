@@ -197,8 +197,7 @@ func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format s
 	e.Close()
 	if h, ok := clock.(interface{ Hybrid() bool }); ok && h.Hybrid() {
 		// A hybrid WavPack file is lossy alone and lossless with its correction file, which a mux cannot carry.
-		wvc := strings.TrimSuffix(path, filepath.Ext(path)) + ".wvc"
-		if _, err := fs.DoStat(wvc); err == nil {
+		if wvc := correctionFile(fs, path); wvc != "" {
 			return nil, fmt.Errorf("this hybrid WavPack file has its correction file beside it (%s), and the correction would be lost: the mux reads the .wv alone, which is the lossy stream. Move the .wvc away to mux the lossy stream, or decode the pair and encode it as lossless WavPack", shown.Path(wvc))
 		}
 	}
@@ -213,6 +212,23 @@ func openElementarySource(ctx context.Context, path string, fs *mkv.FS, format s
 		src.PrimingNs = map[uint64]int64{track.ID: p.PrimingNs()}
 	}
 	return src, nil
+}
+
+// correctionFile is the WavPack correction file beside path, its .wvc extension in any case, "" when there is none.
+func correctionFile(fs *mkv.FS, path string) string {
+	stem := strings.TrimSuffix(path, filepath.Ext(path))
+	for n := range 8 {
+		ext := []byte(".wvc")
+		for i := range 3 {
+			if n>>i&1 == 1 {
+				ext[i+1] -= 'a' - 'A'
+			}
+		}
+		if _, err := fs.DoStat(stem + string(ext)); err == nil {
+			return stem + string(ext)
+		}
+	}
+	return ""
 }
 
 // TellSkips reports, in the inputs' order, what each raw video source left out: the head it passed over to reach its
@@ -245,7 +261,7 @@ func lateSource(path string, tracks []mkv.Track, open func() (Source, error)) *O
 	s.measure = func(ctx context.Context) (int64, error) {
 		src, err := open()
 		if err != nil {
-			return 0, fmt.Errorf("open %s: %w", shown.Path(path), err)
+			return 0, shown.Opening(path, err)
 		}
 		defer src.Close()
 		e := &ending{Source: src, frameMs: frameMs, owner: s, path: path}

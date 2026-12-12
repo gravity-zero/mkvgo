@@ -267,7 +267,7 @@ func openMuxSources(ctx context.Context, inputs []mkv.TrackInput, fs *mkv.FS) (m
 		}
 		src, err := openMuxSource(ctx, inp.SourcePath, fs, rate)
 		if err != nil {
-			return nil, fmt.Errorf("open %s: %w", shown.Path(inp.SourcePath), err)
+			return nil, shown.Opening(inp.SourcePath, err)
 		}
 		opened[inp.SourcePath] = src
 	}

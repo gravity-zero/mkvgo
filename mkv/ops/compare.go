@@ -21,11 +21,11 @@ func Compare(ctx context.Context, pathA, pathB string, opts ...mkv.Options) ([]m
 	fs := mkv.FSFrom(opts)
 	a, err := reader.OpenWithFS(ctx, pathA, fs, reader.WithoutAttachmentData())
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", shown.Path(pathA), err)
+		return nil, shown.Opening(pathA, err)
 	}
 	b, err := reader.OpenWithFS(ctx, pathB, fs, reader.WithoutAttachmentData())
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", shown.Path(pathB), err)
+		return nil, shown.Opening(pathB, err)
 	}
 	return CompareContainers(a, b), nil
 }
@@ -97,7 +97,7 @@ func digestConcat(ctx context.Context, paths []string, fs *mkv.FS) ([]trackDiges
 	for i, p := range paths {
 		c, err := reader.OpenWithFS(ctx, p, fs, reader.WithoutAttachmentData())
 		if err != nil {
-			return nil, fmt.Errorf("open %s: %w", shown.Path(p), err)
+			return nil, shown.Opening(p, err)
 		}
 		if accs == nil {
 			accs = newTrackAccs(len(c.Tracks))

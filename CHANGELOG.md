@@ -115,6 +115,10 @@ there are any; an older version moves to its series' file in
 
 ### Fixed
 
+- A source that cannot be opened is refused with the file named once; the
+  message read `open X: open X: ...`, three times over from a mux.
+- `mkvgo tracks` and `probe` list an MP3 or MP2 track as `mp3` or `mp2`,
+  not under its Matroska CodecID (`A_MPEG/L3`). The JSON is unchanged.
 - `Demux` writes a text subtitle track as an SRT, ASS/SSA or WebVTT file with
   its cues' times; it wrote the texts one after the other, their times lost.
 - An MP4 track that states no language is written to Matroska as `und`, by

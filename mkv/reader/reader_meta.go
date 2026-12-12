@@ -30,7 +30,7 @@ const headResyncCap = 1 << 20
 func OpenMeta(ctx context.Context, path string, opts ...ReadOption) (*mkv.Container, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", shown.Path(path), err)
+		return nil, shown.Opening(path, err)
 	}
 	defer f.Close()
 	return ReadMeta(ctx, f, path, opts...)
@@ -47,7 +47,7 @@ func OpenMetaWithFS(ctx context.Context, path string, fs *mkv.FS, opts ...ReadOp
 	}
 	f, err := fs.DoOpenContext(ctx, path)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", shown.Path(path), err)
+		return nil, shown.Opening(path, err)
 	}
 	defer f.Close()
 	return ReadMeta(ctx, f, path, opts...)

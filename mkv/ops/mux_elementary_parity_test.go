@@ -170,19 +170,20 @@ func TestMuxRefusesAHybridWavPackBesideItsCorrectionFile(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		flags   uint32
-		wvc     bool
+		wvc     string
 		refused bool
 	}{
 		{name: "hybrid alone", flags: 0x1809},
-		{name: "hybrid beside its correction", flags: 0x1809, wvc: true, refused: true},
-		{name: "lossless beside a stray wvc", flags: 0x1801, wvc: true},
+		{name: "hybrid beside its correction", flags: 0x1809, wvc: "a.wvc", refused: true},
+		{name: "hybrid beside its correction named in capitals", flags: 0x1809, wvc: "a.WVC", refused: true},
+		{name: "lossless beside a stray wvc", flags: 0x1801, wvc: "a.wvc"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
 			src := filepath.Join(dir, "a.wv")
 			mustNil(t, os.WriteFile(src, block(c.flags), 0o644))
-			if c.wvc {
-				mustNil(t, os.WriteFile(filepath.Join(dir, "a.wvc"), block(c.flags), 0o644))
+			if c.wvc != "" {
+				mustNil(t, os.WriteFile(filepath.Join(dir, c.wvc), block(c.flags), 0o644))
 			}
 			out := filepath.Join(dir, "out.mkv")
 			err := Mux(context.Background(), mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: src}}})
@@ -190,8 +191,8 @@ func TestMuxRefusesAHybridWavPackBesideItsCorrectionFile(t *testing.T) {
 				mustNil(t, err)
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), "a.wvc") || !strings.Contains(err.Error(), "correction") || !strings.Contains(err.Error(), "lost") {
-				t.Fatalf("%v; want a refusal that names a.wvc and says its correction would be lost", err)
+			if err == nil || !strings.Contains(err.Error(), c.wvc) || !strings.Contains(err.Error(), "correction") || !strings.Contains(err.Error(), "lost") {
+				t.Fatalf("%v; want a refusal that names %s and says its correction would be lost", err, c.wvc)
 			}
 			if _, serr := os.Stat(out); serr == nil {
 				t.Error("an output was left")
