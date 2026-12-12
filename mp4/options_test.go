@@ -13,7 +13,7 @@ import (
 func TestSkipUnsupportedDropsTrack(t *testing.T) {
 	tracks := []mkv.Track{
 		{ID: 1, Type: mkv.VideoTrack, Codec: "h264", CodecPrivate: fakeAVCC, Width: u32p(640), Height: u32p(480), FrameRate: f64p(25)},
-		{ID: 2, Type: mkv.AudioTrack, Codec: "truehd", Channels: u8p(8), SampleRate: f64p(48000)},
+		{ID: 2, Type: mkv.AudioTrack, Codec: "A_MLP", Channels: u8p(8), SampleRate: f64p(48000)},
 	}
 	blocks := []genBlock{
 		{track: 1, pts: 0, key: true, data: []byte{1, 2, 3}},
@@ -28,7 +28,7 @@ func TestSkipUnsupportedDropsTrack(t *testing.T) {
 		t.Fatal("default policy should error on an unsupported track")
 	}
 
-	// SkipUnsupported: drop truehd, keep video, report the drop.
+	// SkipUnsupported: drop MLP, keep video, report the drop.
 	var dropped []DroppedTrack
 	dst2 := filepath.Join(t.TempDir(), "lenient.mp4")
 	err := RemuxToMP4(context.Background(), src, dst2, Options{
@@ -38,8 +38,8 @@ func TestSkipUnsupportedDropsTrack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SkipUnsupported should succeed: %v", err)
 	}
-	if len(dropped) != 1 || dropped[0].Codec != "truehd" || dropped[0].ID != 2 {
-		t.Fatalf("expected one dropped truehd track, got %+v", dropped)
+	if len(dropped) != 1 || dropped[0].Codec != "A_MLP" || dropped[0].ID != 2 {
+		t.Fatalf("expected one dropped MLP track, got %+v", dropped)
 	}
 	data, err := os.ReadFile(dst2)
 	if err != nil {
@@ -47,12 +47,12 @@ func TestSkipUnsupportedDropsTrack(t *testing.T) {
 	}
 	traks := moovTraks(t, walkBoxes(t, data, 0))
 	if len(traks) != 1 || traks[0].handler != "vide" {
-		t.Fatalf("expected only the video trak after skipping truehd, got %d", len(traks))
+		t.Fatalf("expected only the video trak after skipping MLP, got %d", len(traks))
 	}
 }
 
 func TestSkipUnsupportedStillNeedsOneTrack(t *testing.T) {
-	tracks := []mkv.Track{{ID: 1, Type: mkv.AudioTrack, Codec: "truehd", Channels: u8p(8)}}
+	tracks := []mkv.Track{{ID: 1, Type: mkv.AudioTrack, Codec: "A_MLP", Channels: u8p(8)}}
 	blocks := []genBlock{{track: 1, pts: 0, key: true, data: []byte{1}}}
 	src := buildMKV(t, tracks, blocks)
 	dst := filepath.Join(t.TempDir(), "out.mp4")

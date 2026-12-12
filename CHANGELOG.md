@@ -114,9 +114,16 @@ there are any; an older version moves to its series' file in
 - `subtitle.ParseWebVTT` / `ParseWebVTTReader` (and in `matroska`) read a
   `.vtt` file: header, cue ids, settings, comments and text kept;
   `Track` and `Blocks` give the S_TEXT/WEBVTT track and its blocks.
+- `RemuxToMP4` and `mp4.Mux` write MPEG-4 Part 2 (`mp4v`), ALAC (`alac`),
+  TrueHD (`mlpa`) and PCM (`ipcm`/`fpcm`, 16 to 64 bits, up to 65535 Hz),
+  the codecs `RemuxFromMP4` reads; HLS and DASH still refuse them as before.
 
 ### Fixed
 
+- An MP4 TrueHD track whose rate is stated as an integer, as the mainstream
+  muxer writes it, reads at its rate (it read 0), as does an ALAC track
+  above 65535 Hz; TrueHD at 44.1 kHz and its multiples is timed at 40
+  samples per access unit.
 - A source that cannot be opened is refused with the file named once; the
   message read `open X: open X: ...`, three times over from a mux.
 - `mkvgo tracks` and `probe` list an MP3 or MP2 track as `mp3` or `mp2`,

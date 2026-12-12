@@ -391,13 +391,22 @@ func buildTrak(t *outTrack, mdatBase int64, co64 bool) ([]byte, uint32) {
 	if t.spec.text || t.isChapter {
 		mts = movieTimescale
 		tim = textTiming(t.samples.samples)
+	} else if t.spec.pcm {
+		tim = pcmTiming(t.samples.samples, pcmFrameBytes(&t.mkv))
 	} else {
 		grid := audioGridTS(t, mts)
 		if grid == 0 {
 			grid = laceGridTS(t, len(t.samples.samples), func(i int) int64 { return t.samples.samples[i].blockPts }, mts)
 			grid = settleStride(grid, nil, t, mts, 0, 0, 0)
 		}
-		tim = reconstructTiming(t.samples.samples, t.frameDurMs, mts, grid)
+		if grid == 0 && t.spec.fixedFrames && t.frameSamples > 0 && t.mkv.SampleRate != nil {
+			grid = int64(float64(t.frameSamples)*float64(mts)/(*t.mkv.SampleRate) + 0.5) // the frame its header states
+		}
+		if t.spec.fixedFrames && grid > 0 {
+			tim = fixedFrameTiming(t.samples.samples, mts, grid)
+		} else {
+			tim = reconstructTiming(t.samples.samples, t.frameDurMs, mts, grid)
+		}
 	}
 	if t.cadence != nil && t.spec.video {
 		if exact, ok := t.cadence.timing(t.samples.samples); ok {

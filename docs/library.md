@@ -209,13 +209,19 @@ err := mp4.RemuxToMP4(ctx, "in.mkv", "out.mp4")
 
 Each track's compressed samples are copied verbatim into MP4 sample tables. Supported codecs:
 
-- **Video:** H.264, HEVC, AV1, VP9 (`vp09`; the `vpcC` comes from the CodecPrivate or the first keyframe's header).
-- **Audio:** AAC, Opus, AC-3, E-AC-3, FLAC, MP3, DTS (incl. DTS-HD; carried as `mp4a`/`esds`).
+- **Video:** H.264, HEVC, AV1, VP9 (`vp09`; the `vpcC` comes from the CodecPrivate or the first keyframe's header),
+  MPEG-4 Part 2 (`V_MPEG4/ISO/ASP` as `mp4v`, the CodecPrivate its `esds` DecoderSpecificInfo).
+- **Audio:** AAC, Opus, AC-3, E-AC-3, FLAC, MP3, DTS (incl. DTS-HD; carried as `mp4a`/`esds`), ALAC (`alac`, the
+  24-byte ALACSpecificConfig), TrueHD (`mlpa`, its `dmlp` from the first access unit's major sync), PCM (`A_PCM/INT/LIT`
+  and `A_PCM/INT/BIG` as `ipcm`, `A_PCM/FLOAT/IEEE` as `fpcm`, the `pcmC` stating byte order and bit depth; 8-bit
+  PCM, unsigned in Matroska, and rates above 65535 Hz, which the entry cannot state, are refused). These last four are
+  the codecs `RemuxFromMP4` reads back as they were; HLS and DASH refuse them as before (`codec not supported for MP4`),
+  no player of a presentation decoding them. A PCM track is timed by its bytes, frame-exact.
 - **Subtitles:** SRT (`S_TEXT/UTF8`) is carried as `tx3g` timed text. Bitmap/styled formats (PGS, VOBSUB, ASS) are
   dropped.
 
-By default an unsupported audio/video codec (e.g. TrueHD) aborts the remux, so the output never silently omits content.
-Set `Options.SkipUnsupported` to drop such tracks instead; each dropped track is reported via `Options.OnDrop`:
+By default an unsupported audio/video codec (e.g. MLP, Vorbis) aborts the remux, so the output never silently omits
+content. Set `Options.SkipUnsupported` to drop such tracks instead; each dropped track is reported via `Options.OnDrop`:
 
 ```go
 err := mp4.RemuxToMP4(ctx, "in.mkv", "out.mp4", mp4.Options{
@@ -1665,17 +1671,18 @@ depth, their one-frame samples gathered into blocks of at most 1024 frames that 
 mainstream demuxer reads such a track in, so the remux is packet-identical. The one rule of every remux, in both
 directions: an audio or video track Matroska cannot carry - an encrypted one (`encv`/`enca`; `Track.Encryption` names
 the scheme), a sample entry with no Matroska form (MPEG-H, AC-4, IAMF, AMR, a PCM layout Matroska has no form for;
-MPEG-4 Part 2, TrueHD and ALAC are carried, as the mainstream muxer carries them), one whose configuration is not what
-its codec needs - fails the remux by name unless `Options.SkipUnsupported` drops it (reported via `OnDrop`); a subtitle
-track it cannot carry (TTML `stpp`, VobSub, an encrypted one) never fails the remux and is dropped with its reason, like
-`RemuxToMP4` drops ASS or PGS; non-audio/video/subtitle tracks and still pictures are dropped. A fragmented source's
-duration is its `mehd`'s, else the end of its latest track, a track ending where it starts plus what its fragments'
-samples last (one whose first sample carries a composition offset, without an edit list, starts that much after zero); a
-source without samples (an initialisation segment) is refused. An incomplete source (its `moov` intact, its sample
-tables placing media past the end of the file) remuxes what arrived and is reported once through `Options.OnTruncated`
-(`Truncation`: the file size, how far the media that arrived plays, the declared duration), so a caller can tell that
-output from the whole file's. `RemuxToMP4` and `RemuxToHLS` report the same way a Matroska that stops before the end its
-Segment declares (a Segment of unknown size declares none), and `RemuxToHLS` an MP4 cut short.
+MPEG-4 Part 2, TrueHD and ALAC are carried, as the mainstream muxer carries them, and `RemuxToMP4` writes them back),
+one whose configuration is not what its codec needs - fails the remux by name unless `Options.SkipUnsupported` drops it
+(reported via `OnDrop`); a subtitle track it cannot carry (TTML `stpp`, VobSub, an encrypted one) never fails the
+remux and is dropped with its reason, like `RemuxToMP4` drops ASS or PGS; non-audio/video/subtitle tracks and still
+pictures are dropped. A fragmented source's duration is its `mehd`'s, else the end of its latest track, a track ending
+where it starts plus what its fragments' samples last (one whose first sample carries a composition offset, without an
+edit list, starts that much after zero); a source without samples (an initialisation segment) is refused. An
+incomplete source (its `moov` intact, its sample tables placing media past the end of the file) remuxes what arrived and
+is reported once through `Options.OnTruncated` (`Truncation`: the file size, how far the media that arrived plays, the
+declared duration), so a caller can tell that output from the whole file's. `RemuxToMP4` and `RemuxToHLS` report the
+same way a Matroska that stops before the end its Segment declares (a Segment of unknown size declares none), and
+`RemuxToHLS` an MP4 cut short.
 
 #### Subtitles
 
@@ -1696,7 +1703,7 @@ call:
 ```go
 err := mp4.RemuxToMP4(ctx, "in.mkv", "out.mp4", mp4.Options{
     FastStart:       true, // moov before mdat (progressive HTTP)
-    SkipUnsupported: true, // drop e.g. TrueHD instead of failing
+    SkipUnsupported: true, // drop e.g. Vorbis instead of failing
     Progress: func(done, total int64) {
         fmt.Printf("\r%d / %d bytes", done, total)
     },

@@ -80,7 +80,7 @@ func applyFrameConverter(fc FrameConverter, ot *outTrack) (TrackConverter, error
 		return nil, nil
 	}
 	codec, codecPrivate := tc.OutputCodec()
-	spec, ok := lookupCodec(codec)
+	spec, ok := lookupFragmentCodec(codec)
 	if !ok {
 		return nil, errf("track %d: frame converter output codec %q is not packageable", ot.mkv.ID, codec)
 	}

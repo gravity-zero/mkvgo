@@ -104,10 +104,20 @@ func parseEntry(tr *inTrack, typ string, payload []byte) (bool, string, error) {
 			break
 		}
 		tr.codec, tr.codecPrivate = "A_ALAC", append([]byte(nil), cfg[4:28]...)
+		// An entry cannot state a rate above 65535 Hz and states 0 then: the config's own rate stands.
+		if rate := binary.BigEndian.Uint32(cfg[24:28]); tr.sampleRate == 0 && rate > 0 {
+			tr.sampleRate = float64(rate)
+		}
 	case "mlpa":
 		// TrueHD: A_TRUEHD, every frame self-describing, no private data.
 		parseAudioFields(tr, payload)
 		tr.codec = "truehd"
+		// The rate is a 32-bit integer there, as the mainstream muxer writes it; a 16.16 one has no fraction.
+		if audioHdr == 28 && len(payload) >= 28 {
+			if rate := binary.BigEndian.Uint32(payload[24:28]); rate&0xFFFF != 0 {
+				tr.sampleRate = float64(rate)
+			}
+		}
 	case "mp4v":
 		// MPEG-4 Visual: the esds DecoderSpecificInfo (the VOL headers) is the CodecPrivate, as the mainstream muxer
 		// writes V_MPEG4/ISO/ASP; any other object type behind an mp4v entry (JPEG, say) has no Matroska form.

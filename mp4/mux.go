@@ -326,7 +326,8 @@ func planTracks(c *mkv.Container, o Options) ([]*outTrack, []string, error) {
 }
 
 // planTracksFor is planTracks; with subs false the subtitle tracks are left to the caller, neither planned nor
-// reported (an HLS presentation carries them as WebVTT renditions, planSubTracks, under its own rules).
+// reported (an HLS presentation carries them as WebVTT renditions, planSubTracks, under its own rules), and the
+// codecs a progressive MP4 alone carries are not supported.
 func planTracksFor(c *mkv.Container, o Options, subs bool) ([]*outTrack, []string, error) {
 	var (
 		tracks []*outTrack
@@ -363,7 +364,11 @@ func planTracksFor(c *mkv.Container, o Options, subs bool) ([]*outTrack, []strin
 			}
 			spec = s
 		} else {
-			s, ok := lookupCodec(t.Codec)
+			lookup := lookupCodec
+			if !subs {
+				lookup = lookupFragmentCodec
+			}
+			s, ok := lookup(t.Codec)
 			if !ok {
 				if o.SkipUnsupported {
 					if err := o.drop(DroppedTrack{ID: t.ID, Type: t.Type, Codec: t.Codec, Reason: "codec not supported for MP4"}); err != nil {

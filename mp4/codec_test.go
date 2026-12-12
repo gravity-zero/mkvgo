@@ -98,7 +98,7 @@ func TestLookupCodec(t *testing.T) {
 			t.Errorf("lookupCodec(%q) ok=false, want true", short)
 		}
 	}
-	for _, short := range []string{"vp8", "vorbis", "truehd", "pgs", ""} {
+	for _, short := range []string{"vp8", "vorbis", "A_MLP", "pgs", ""} {
 		if _, ok := lookupCodec(short); ok {
 			t.Errorf("lookupCodec(%q) ok=true, want false", short)
 		}

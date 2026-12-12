@@ -2,6 +2,7 @@ package mp4
 
 import (
 	"encoding/binary"
+	"math"
 
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
@@ -11,8 +12,9 @@ import (
 // rate, as the track's configuration states it: AAC from its
 // AudioSpecificConfig (1024 or 960 core samples, doubled when the track runs
 // at the SBR output rate), MP3 from its sampling family, TrueHD by
-// specification (40 samples per access unit at 48 kHz), FLAC from a fixed
-// STREAMINFO block size. 0 when the header does not say.
+// specification (40 samples per access unit at 44.1 or 48 kHz, scaled with
+// the rate), FLAC from a fixed STREAMINFO block size, ALAC from its config's
+// frame length. 0 when the header does not say.
 func frameSamplesFromHeader(t *mkv.Track) int64 {
 	if t.Type != mkv.AudioTrack || t.SampleRate == nil || *t.SampleRate <= 0 {
 		return 0
@@ -35,7 +37,14 @@ func frameSamplesFromHeader(t *mkv.Track) int64 {
 		}
 		return 576
 	case "truehd":
+		if math.Mod(rate, 44100) == 0 {
+			return int64(40*rate/44100 + 0.5)
+		}
 		return int64(40*rate/48000 + 0.5)
+	case "A_ALAC":
+		if len(t.CodecPrivate) >= 4 {
+			return int64(binary.BigEndian.Uint32(t.CodecPrivate))
+		}
 	case "flac":
 		p := t.CodecPrivate
 		if len(p) >= 4 && string(p[:4]) == "fLaC" {

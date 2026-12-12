@@ -28,6 +28,14 @@ type codecSpec struct {
 	// from the elementary bitstream (AC-3/E-AC-3/DTS have no CodecPrivate). For
 	// those, sampleEntry is called with the track's first sample rather than nil.
 	needsFirstFrame bool
+	// progressiveOnly keeps the codec out of HLS/DASH: a progressive MP4 carries it, a presentation refuses or
+	// drops it as a codec it does not support.
+	progressiveOnly bool
+	// fixedFrames is set for a codec whose every frame but the last covers the frameSamples its header states: a
+	// source declaring no DefaultDuration is timed on that grid rather than on its millisecond timecodes.
+	fixedFrames bool
+	// pcm times the samples by their length: one tick per frame of channels times bit depth bytes.
+	pcm bool
 	// sampleEntry builds the stsd sample entry box for t, including its child
 	// configuration box. firstFrame holds the track's first sample when
 	// needsFirstFrame is set, and is nil otherwise. It returns an error when the
@@ -51,6 +59,12 @@ func lookupCodec(short string) (codecSpec, bool) {
 	return s, ok
 }
 
+// lookupFragmentCodec is lookupCodec for an HLS/DASH presentation, which carries no progressiveOnly codec.
+func lookupFragmentCodec(short string) (codecSpec, bool) {
+	s, ok := codecTable[short]
+	return s, ok && !s.progressiveOnly
+}
+
 // dvEntryTypes is the Dolby sample entry type of each codec a non-cross-compatible Dolby Vision stream rides on: the
 // init's entry and the manifests' codec string both take it from here.
 var dvEntryTypes = map[string]string{"h264": "dva1", "hevc": "dvh1", "av1": "dav1"}
@@ -72,6 +86,13 @@ var codecTable = map[string]codecSpec{
 	// MP3 in MKV (A_MPEG/L3) is left unmapped by the reader, so it arrives as the
 	// raw codec ID.
 	"A_MPEG/L3": {handler: "soun", video: false, sampleEntry: mp3Entry},
+	// The codecs the reader carries out of an MP4 that no HLS/DASH player decodes: a progressive MP4 only.
+	"V_MPEG4/ISO/ASP":  {handler: "vide", video: true, progressiveOnly: true, sampleEntry: mpeg4VisualEntry},
+	"A_ALAC":           {handler: "soun", progressiveOnly: true, fixedFrames: true, sampleEntry: alacEntry},
+	"truehd":           {handler: "soun", progressiveOnly: true, fixedFrames: true, needsFirstFrame: true, sampleEntry: trueHDEntry},
+	"pcm":              {handler: "soun", progressiveOnly: true, pcm: true, sampleEntry: pcmEntry},
+	"A_PCM/INT/BIG":    {handler: "soun", progressiveOnly: true, pcm: true, sampleEntry: pcmEntry},
+	"A_PCM/FLOAT/IEEE": {handler: "soun", progressiveOnly: true, pcm: true, sampleEntry: pcmEntry},
 	// SRT (S_TEXT/UTF8) becomes tx3g timed text. This entry is also the carriage
 	// used by default for WebVTT and for flattened ASS/SSA - tx3g is the only
 	// MP4 subtitle form universally read by players.
@@ -209,6 +230,12 @@ func vp9Entry(t *mkv.Track, firstFrame []byte) ([]byte, error) {
 	}
 	config := fullBox("vpcC", 1, 0, func(w *bw) { w.bytes(record) })
 	return visualSampleEntry("vp09", t, config), nil
+}
+
+// mpeg4VisualEntry builds an mp4v entry: the CodecPrivate (the VOS, VO and VOL headers) is the DecoderSpecificInfo
+// of its esds, object type 0x20 (MPEG-4 Visual), the way the mainstream muxer writes V_MPEG4/ISO/ASP.
+func mpeg4VisualEntry(t *mkv.Track, _ []byte) ([]byte, error) {
+	return visualSampleEntry("mp4v", t, esdsStreamBox(0x20, 0x11, t.CodecPrivate)), nil // streamType visual(4)<<2 | 1
 }
 
 // vp9Level is mkv.VP9Level narrowed to the vpcC's one-byte field: the level
@@ -415,23 +442,32 @@ func fixedU32(v, unitsPerOne float64) uint32 {
 // milliseconds, so the sample-exact edit-list guarantee degrades to ms
 // precision for that track.
 func audioSampleEntry(typ string, t *mkv.Track, config []byte) []byte {
+	return audioEntry(typ, t, 16, fixed16_16(entryRate(t)), config)
+}
+
+// entryRate is the sample rate an audio entry states: the track's, else 48000 Hz.
+func entryRate(t *mkv.Track) uint32 {
+	if t.SampleRate != nil && *t.SampleRate > 0 {
+		return uint32(*t.SampleRate)
+	}
+	return 48000
+}
+
+// audioEntry is audioSampleEntry with the samplesize and the samplerate field as given.
+func audioEntry(typ string, t *mkv.Track, sampleSize uint16, rateField uint32, config []byte) []byte {
 	channels := uint16(2)
 	if ch := announcedChannels(t); ch > 0 {
 		channels = uint16(ch)
-	}
-	rate := uint32(48000)
-	if t.SampleRate != nil && *t.SampleRate > 0 {
-		rate = uint32(*t.SampleRate)
 	}
 	return boxf(typ, func(w *bw) {
 		w.zeros(6) // SampleEntry: reserved
 		w.u16(1)   // data_reference_index
 		w.zeros(8) // reserved (version/revision/vendor in QT; 0 here)
 		w.u16(channels)
-		w.u16(16) // samplesize
-		w.u16(0)  // pre_defined
-		w.u16(0)  // reserved
-		w.u32(fixed16_16(rate))
+		w.u16(sampleSize)
+		w.u16(0) // pre_defined
+		w.u16(0) // reserved
+		w.u32(rateField)
 		w.bytes(config)
 	})
 }
@@ -478,12 +514,17 @@ func withStreamChannels(t *mkv.Track, ch uint8) *mkv.Track {
 // objectTypeIndication (0x40 = AAC, 0x6B = MPEG-1 Layer III). asc is the
 // DecoderSpecificInfo (AudioSpecificConfig) and may be empty (MP3 has none).
 func esdsBox(objType byte, asc []byte) []byte {
+	return esdsStreamBox(objType, 0x15, asc) // streamType=audio(5)<<2 | upStream(0)<<1 | reserved(1)
+}
+
+// esdsStreamBox is esdsBox for a stream of the given streamType byte (0x11 visual, 0x15 audio).
+func esdsStreamBox(objType, streamType byte, asc []byte) []byte {
 	var dc bw
 	dc.u8(objType) // objectTypeIndication
-	dc.u8(0x15)    // streamType=audio(5)<<2 | upStream(0)<<1 | reserved(1)
-	dc.u24(0)      // bufferSizeDB
-	dc.u32(0)      // maxBitrate
-	dc.u32(0)      // avgBitrate
+	dc.u8(streamType)
+	dc.u24(0) // bufferSizeDB
+	dc.u32(0) // maxBitrate
+	dc.u32(0) // avgBitrate
 	if len(asc) > 0 {
 		dc.bytes(descriptor(0x05, asc)) // embedded DecoderSpecificInfo
 	}

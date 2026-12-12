@@ -23,7 +23,8 @@ func eac3SyncFrame(numblkscod byte) []byte {
 
 // The frame size comes from the stream: the AAC config's frame length and
 // SBR rate, the E-AC-3 syncframe's block count, the DTS core header, the MP3
-// header's version, a fixed FLAC block size, TrueHD by specification.
+// header's version, a fixed FLAC block size, the ALAC config's frame length,
+// TrueHD by specification (40 samples at 44.1 or 48 kHz, scaled with the rate).
 func TestFrameSamplesFromStream(t *testing.T) {
 	heaac := []byte{0x2B, 0x11, 0x88} // AOT 5 (SBR), core 24 kHz, stereo, output 48 kHz, core AOT 2
 	for _, tc := range []struct {
@@ -39,6 +40,10 @@ func TestFrameSamplesFromStream(t *testing.T) {
 		{"MP3 MPEG-2 LSF", audioTrack("mp3", 24000, nil), 576},
 		{"TrueHD 48k", audioTrack("truehd", 48000, nil), 40},
 		{"TrueHD 96k", audioTrack("truehd", 96000, nil), 80},
+		{"TrueHD 44.1k", audioTrack("truehd", 44100, nil), 40},
+		{"TrueHD 176.4k", audioTrack("truehd", 176400, nil), 160},
+		{"ALAC 4096", audioTrack("A_ALAC", 44100, append([]byte{0, 0, 0x10, 0}, make([]byte, 20)...)), 4096},
+		{"ALAC without its config", audioTrack("A_ALAC", 44100, nil), 0},
 		{"FLAC fixed 4096", audioTrack("flac", 48000, append([]byte("fLaC"), 0x80, 0, 0, 34, 0x10, 0x00, 0x10, 0x00, 0, 0, 0, 0)), 4096},
 		{"FLAC variable", audioTrack("flac", 48000, append([]byte("fLaC"), 0x80, 0, 0, 34, 0x00, 0x10, 0x10, 0x00, 0, 0, 0, 0)), 0},
 		{"E-AC-3 header alone says nothing", audioTrack("eac3", 48000, nil), 0},

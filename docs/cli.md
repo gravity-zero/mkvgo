@@ -1099,7 +1099,7 @@ mkvgo rollback repaired.mkv damaged.rbd original-restored.mkv
 
 ### to-mp4
 
-Remux an MKV/WebM file to MP4 without transcoding. Compressed samples are copied verbatim. Supported codecs: H.264/HEVC/AV1/VP9 video; AAC/Opus/AC-3/E-AC-3/FLAC/MP3/DTS audio; SRT and WebVTT subtitles (→ tx3g; WebVTT can also be carried natively, see below). Colour/HDR, chapters and B-frame ordering are preserved, along with the movie title (`©nam`), the other global tags (ARTIST/ALBUM/GENRE/… → iTunes `ilst` atoms), per-track names (`hdlr`/`udta/name`) and language - the symmetric counterpart of `from-mp4`.
+Remux an MKV/WebM file to MP4 without transcoding. Compressed samples are copied verbatim. Supported codecs: H.264/HEVC/AV1/VP9/MPEG-4 Part 2 video; AAC/Opus/AC-3/E-AC-3/FLAC/MP3/DTS/ALAC/TrueHD audio and PCM (`ipcm`/`fpcm`, 16 to 64 bits, up to 65535 Hz; 8-bit PCM is refused); `to-hls` (HLS and DASH) refuses MPEG-4 Part 2, ALAC, TrueHD and PCM as before; SRT and WebVTT subtitles (→ tx3g; WebVTT can also be carried natively, see below). Colour/HDR, chapters and B-frame ordering are preserved, along with the movie title (`©nam`), the other global tags (ARTIST/ALBUM/GENRE/… → iTunes `ilst` atoms), per-track names (`hdlr`/`udta/name`) and language - the symmetric counterpart of `from-mp4`.
 
 ```
 mkvgo to-mp4 [--faststart] [--skip-unsupported] [--strict] [--flatten-subs] [--webvtt-native] [--mp3-container-delay] [--hash] <input.mkv> <output.mp4>
@@ -1108,7 +1108,7 @@ mkvgo to-mp4 [--faststart] [--skip-unsupported] [--strict] [--flatten-subs] [--w
 Every track the remux leaves out - an unsupported codec under `--skip-unsupported`, a subtitle MP4 has no form for, an encrypted track - is printed on stderr as `dropped track N (codec): reason`, the exit code staying 0 (from an MP4, `N` is the ID `tracks` lists, followed by `(file track M)` when the file's own track ID differs, and the file's own track ID for a track `tracks` does not list); `--strict` fails the remux by name on any of them, whatever `--skip-unsupported` says. `tracks -json` says ahead of time, per track, whether `to-mp4` carries it (`to_mp4`, `to_mp4_refusal`).
 
 - `--faststart` writes the `moov` box before `mdat`, for progressive HTTP playback. From a local source the output is written in one pass with no temporary file (a first read of the source sizes the `moov`, a second writes the file); a URL source is downloaded once, through a temporary file next to the output.
-- `--skip-unsupported` drops tracks whose codec MP4 cannot carry (e.g. TrueHD) and reports each, instead of failing the whole remux.
+- `--skip-unsupported` drops tracks whose codec MP4 cannot carry (e.g. MLP, Vorbis) and reports each, instead of failing the whole remux.
 - `--flatten-subs` carries ASS/SSA subtitles (which have no native MP4 form) as plain `tx3g` timed text. Lossy - all styling, positioning and karaoke is discarded.
 - `--webvtt-native` carries WebVTT as native `wvtt` (ISO/IEC 14496-30) instead of the default `tx3g`. `wvtt` is lossless and read by Apple/Safari/CMAF, but **not** by every mainstream demuxer; leave it off for the widest compatibility.
 - `--hash` computes each track's content SHA-256 while the samples stream (no extra I/O) and stores them as freeform `ilst` atoms - the MP4 becomes self-verifying via `mkvgo verify`.

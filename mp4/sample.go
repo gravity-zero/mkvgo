@@ -147,6 +147,41 @@ func textTiming(samples []sample) timing {
 	return t
 }
 
+// pcmTiming times PCM samples by their length: a sample of size bytes covers size/frame frames, one tick each in
+// the track's sample-rate timescale, so the duration is frame-exact whatever the millisecond timecodes say.
+func pcmTiming(samples []sample, frame uint32) timing {
+	t := timing{durations: make([]int64, len(samples)), ctts: make([]int32, len(samples))}
+	for i, s := range samples {
+		t.durations[i] = int64(max(s.size/frame, 1))
+		t.total += t.durations[i]
+	}
+	return t
+}
+
+// fixedFrameTiming times a track whose frames all cover gridTS ticks: frame after frame, the index moving further
+// only where a block's timecode lies past the next frame by more than the millisecond rounding allows (a real gap).
+// A frame shorter than a millisecond (TrueHD) is then never pushed off its slot by the rounding of its timecode.
+func fixedFrameTiming(samples []sample, mts uint32, gridTS int64) timing {
+	n := len(samples)
+	t := timing{durations: make([]int64, n), ctts: make([]int32, n)}
+	if n == 0 {
+		return t
+	}
+	scale := tsScale(mts)
+	anchor, slack := scale(samples[0].blockPts), scale(1)
+	k := int64(0)
+	for i := 1; i < n; i++ {
+		next := max(k+1, gridIndex(scale(samples[i].blockPts)-anchor-slack, gridTS))
+		t.durations[i-1] = (next - k) * gridTS
+		k = next
+	}
+	t.durations[n-1] = gridTS
+	for _, d := range t.durations {
+		t.total += d
+	}
+	return t
+}
+
 // reconstructTiming derives decode timestamps from presentation timestamps.
 //
 // Matroska stores only a presentation timestamp per block, in decode (storage)

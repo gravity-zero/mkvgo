@@ -283,8 +283,10 @@ Full library guide: **[docs/library.md](docs/library.md)**.
 - **No transcoding.** Every operation copies compressed samples verbatim; a
   codec the target cannot carry is rejected or dropped (and reported), never
   converted.
-- **Output codec sets.** MP4: H.264/HEVC/AV1/VP9 + AAC/Opus/AC-3/E-AC-3/FLAC/MP3/DTS
-  (VP8/Vorbis, TrueHD and bitmap subtitles PGS/VOBSUB cannot go to MP4). WebM:
+- **Output codec sets.** MP4: H.264/HEVC/AV1/VP9/MPEG-4 Part 2 +
+  AAC/Opus/AC-3/E-AC-3/FLAC/MP3/DTS/ALAC/TrueHD/PCM, the last four and MPEG-4
+  Part 2 in a progressive MP4 only (VP8/Vorbis, MLP and bitmap subtitles
+  PGS/VOBSUB cannot go to MP4). WebM:
   the WebM subset only (VP8/VP9/AV1, Vorbis/Opus, WebVTT).
 - **Encryption, packaging only.** HLS AES-128 (whole-segment, with mid-stream
   **key rotation**) and Common Encryption (**CENC** `cenc`/`cbcs`, for the

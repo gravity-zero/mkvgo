@@ -564,3 +564,87 @@ func mp3ObjectType(t *mkv.Track) byte {
 	}
 	return 0x6B
 }
+
+// --- ALAC (alac + alac) ------------------------------------------------------
+
+// alacEntry builds an alac entry: the CodecPrivate is the 24-byte ALACSpecificConfig, which the alac child holds
+// behind its version and flags. A rate above 65535 Hz is stated 0, as the mainstream muxer does: the config holds it.
+func alacEntry(t *mkv.Track, _ []byte) ([]byte, error) {
+	cfg := t.CodecPrivate
+	if len(cfg) != 24 {
+		return nil, errf("track %d (A_ALAC): CodecPrivate is %d bytes, not the 24-byte ALACSpecificConfig, so the MP4 cannot describe the stream to a player; remux the source with a muxer that writes one", t.ID, len(cfg))
+	}
+	rate := fixed16_16(entryRate(t))
+	if entryRate(t) > 0xFFFF {
+		rate = 0
+	}
+	return audioEntry("alac", t, uint16(cfg[5]), rate, fullBox("alac", 0, 0, func(w *bw) { w.bytes(cfg) })), nil
+}
+
+// --- TrueHD (mlpa + dmlp) ----------------------------------------------------
+
+// trueHDMajorSync is the sync word of a TrueHD major sync, four bytes into the access unit that carries one.
+const trueHDMajorSync = 0xF8726FBA
+
+// trueHDEntry builds an mlpa entry the way the mainstream muxer does: the rate as a 32-bit integer, and a dmlp box
+// holding the format_info and the peak data rate of the first access unit's major sync.
+func trueHDEntry(t *mkv.Track, firstFrame []byte) ([]byte, error) {
+	if len(firstFrame) < 20 || binary.BigEndian.Uint32(firstFrame[4:8]) != trueHDMajorSync {
+		return nil, errf("track %d (truehd): the first access unit holds no major sync, which the MP4 dmlp box is built from; cut the source at a major sync, or leave the track out of the MP4", t.ID)
+	}
+	dmlp := boxf("dmlp", func(w *bw) {
+		w.bytes(firstFrame[8:12])                                         // format_info
+		w.u16((binary.BigEndian.Uint16(firstFrame[18:20]) & 0x7FFF) << 1) // peak_data_rate, reserved
+		w.u32(0)                                                          // reserved
+	})
+	return audioEntry("mlpa", t, 16, entryRate(t), dmlp), nil
+}
+
+// --- PCM (ipcm/fpcm + pcmC) --------------------------------------------------
+
+// pcmEntry builds the ISO/IEC 23003-5 entry of a Matroska PCM track, the one the reader maps back to the same CodecID
+// and bit depth: ipcm for integer samples, fpcm for float, the pcmC stating the endianness and the bit depth.
+func pcmEntry(t *mkv.Track, _ []byte) ([]byte, error) {
+	bits, err := pcmBits(t)
+	if err != nil {
+		return nil, err
+	}
+	typ, little := "ipcm", byte(1)
+	switch t.Codec {
+	case "A_PCM/FLOAT/IEEE":
+		typ = "fpcm"
+	case "A_PCM/INT/BIG":
+		little = 0
+	}
+	pcmC := fullBox("pcmC", 0, 0, func(w *bw) {
+		w.u8(little) // format_flags: bit 0 set for little-endian samples
+		w.u8(bits)   // PCM_sample_size
+	})
+	return audioEntry(typ, t, uint16(bits), fixed16_16(entryRate(t)), pcmC), nil
+}
+
+// pcmBits is the bit depth of a PCM track an ipcm/fpcm entry can state, or why it cannot be carried.
+func pcmBits(t *mkv.Track) (uint8, error) {
+	var bits uint8
+	if t.BitDepth != nil {
+		bits = *t.BitDepth
+	}
+	float := t.Codec == "A_PCM/FLOAT/IEEE"
+	const keep = "keep the track in Matroska, or set Options.SkipUnsupported to drop it"
+	switch {
+	case bits == 8 && !float:
+		return 0, errf("track %d (%s): 8-bit PCM is unsigned in Matroska and the MP4 ipcm entry holds signed samples; %s", t.ID, t.Codec, keep)
+	case float && bits != 32 && bits != 64, bits == 0, bits%8 != 0, bits > 64:
+		return 0, errf("track %d (%s): PCM of %d bits per sample has no MP4 entry; %s", t.ID, t.Codec, bits, keep)
+	case t.Channels == nil || *t.Channels == 0 || t.SampleRate == nil || *t.SampleRate <= 0:
+		return 0, errf("track %d (%s): PCM states no channel count or no sample rate, so its frames have no size or no length; %s", t.ID, t.Codec, keep)
+	case entryRate(t) > 0xFFFF:
+		return 0, errf("track %d (%s): PCM at %d Hz is above the 65535 Hz an MP4 audio entry states; %s", t.ID, t.Codec, entryRate(t), keep)
+	}
+	return bits, nil
+}
+
+// pcmFrameBytes is the size of one frame of a PCM track the entry accepted: a sample of every channel.
+func pcmFrameBytes(t *mkv.Track) uint32 {
+	return uint32(*t.Channels) * uint32(*t.BitDepth) / 8
+}
