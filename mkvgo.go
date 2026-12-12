@@ -223,11 +223,19 @@ func Mux(ctx context.Context, opts matroska.MuxOptions, extra ...Options) error 
 
 // MuxOptionsFrom fills the options that mux srcPath again as it is, whatever its container, for the caller to edit
 // before Mux: matroska.MuxOptionsFrom for a Matroska/WebM, mp4.MuxOptionsFrom for an MP4/MOV, told by the content.
+// The source is read through one file system from its first byte on: Matroska.FS when set, MP4.FS otherwise, the
+// OS with neither. The engine the content picks reads through its own half's FS when both are set.
 func MuxOptionsFrom(ctx context.Context, srcPath string, extra ...Options) (matroska.MuxOptions, error) {
 	if err := oneopt.Check(extra); err != nil {
 		return matroska.MuxOptions{}, err
 	}
 	o := optionsOf(extra)
+	if o.Matroska.FS == nil {
+		o.Matroska.FS = o.MP4.FS
+	}
+	if o.MP4.FS == nil {
+		o.MP4.FS = o.Matroska.FS
+	}
 	format, err := sniffContainer(srcPath, &o.Matroska)
 	if err != nil {
 		return matroska.MuxOptions{}, err
@@ -235,11 +243,7 @@ func MuxOptionsFrom(ctx context.Context, srcPath string, extra ...Options) (matr
 	if format == "mkv" {
 		return matroska.MuxOptionsFrom(ctx, srcPath, o.Matroska)
 	}
-	mo := o.MP4
-	if mo.FS == nil {
-		mo.FS = o.Matroska.FS
-	}
-	return mp4.MuxOptionsFrom(ctx, srcPath, mo)
+	return mp4.MuxOptionsFrom(ctx, srcPath, o.MP4)
 }
 
 // sniffContainer classifies path from its first bytes: "mkv" for an EBML

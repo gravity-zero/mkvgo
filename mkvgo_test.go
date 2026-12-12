@@ -383,3 +383,50 @@ func TestSourceGapIsNamedAtTheRoot(t *testing.T) {
 		t.Fatalf("ErrSourceGap is not the engines' error, or does not hold ErrSourceTruncated")
 	}
 }
+
+// TestMuxOptionsFromReadsThroughEitherFS: a source only an FS reaches is read through it from the sniff on,
+// whichever half of the options carries the FS and whichever engine the content picks.
+func TestMuxOptionsFromReadsThroughEitherFS(t *testing.T) {
+	ctx := context.Background()
+	real := map[string]string{
+		"virtual.mp4": filepath.Join("internal", "testdata", "bframes_aac.mp4"),
+		"virtual.mkv": filepath.Join("internal", "testdata", "gop2s_aac.mkv"),
+	}
+	fs := &matroska.FS{
+		Open: func(p string) (mkv.ReadSeekCloser, error) {
+			if r, ok := real[p]; ok {
+				return os.Open(r)
+			}
+			return nil, os.ErrNotExist
+		},
+		Stat: func(p string) (os.FileInfo, error) {
+			if r, ok := real[p]; ok {
+				return os.Stat(r)
+			}
+			return nil, os.ErrNotExist
+		},
+	}
+	halves := map[string]Options{"Matroska.FS": {Matroska: matroska.Options{FS: fs}}, "MP4.FS": {MP4: mp4.Options{FS: fs}}}
+	for half, o := range halves {
+		for src := range real {
+			opts, err := MuxOptionsFrom(ctx, src, o)
+			if err != nil || len(opts.Tracks) != 2 {
+				t.Errorf("%s through %s: %d tracks, %v", src, half, len(opts.Tracks), err)
+			}
+		}
+	}
+	// With both set, the sniff reads through Matroska.FS and the engine picked through its own.
+	var sniffed, engine []string
+	note := func(into *[]string) *matroska.FS {
+		return &matroska.FS{Stat: fs.Stat, Open: func(p string) (mkv.ReadSeekCloser, error) {
+			*into = append(*into, p)
+			return fs.Open(p)
+		}}
+	}
+	if _, err := MuxOptionsFrom(ctx, "virtual.mp4", Options{Matroska: matroska.Options{FS: note(&sniffed)}, MP4: mp4.Options{FS: note(&engine)}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sniffed) != 1 || len(engine) == 0 {
+		t.Errorf("both set: %d opens through Matroska.FS, %d through MP4.FS, want the sniff alone through the first", len(sniffed), len(engine))
+	}
+}

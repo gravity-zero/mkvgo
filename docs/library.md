@@ -2729,7 +2729,9 @@ or an MP4/MOV, told by its content (`mp4.MuxOptionsFrom` for the latter, which l
 its one attachment, `cover.jpg` or `cover.png` as `OpenMeta` names it, its payload in memory: both engines keep it), and
 `mkvgo.Mux(ctx, opts, mkvgo.Options{Matroska: ..., MP4: ...})` picks the engine from the output's name: `.mp4`, `.m4v`,
 `.m4a`, `.m4b` and `.mov` go to `mp4.Mux`, any other name to `matroska.Mux` (a `.webm` is written as WebM).
-`mkvgo.WritesMP4(path)` is that rule. `mkvgo.Options.FlattenStyledSubs` and `SkipUnsupported` set those options
+`mkvgo.WritesMP4(path)` is that rule. `mkvgo.MuxOptionsFrom` reads its source through one file system from the
+first byte on: `Options.Matroska.FS` when set, `Options.MP4.FS` otherwise; with both set, the engine the content
+picks reads through its own. `mkvgo.Options.FlattenStyledSubs` and `SkipUnsupported` set those options
 once, for whichever engine writes the output, and `mkvgo.ErrSourceGap` is the error both return. A track answers to the same `TrackID` in both engines, and both take the same
 sources: a Matroska source goes to an MP4 output too.
 
