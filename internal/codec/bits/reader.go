@@ -33,6 +33,23 @@ func (r *Reader) Skip(n int) {
 	r.Pos += n
 }
 
+// U64 reads an n-bit unsigned value of up to 64 bits, as U reads one of up to 32.
+func (r *Reader) U64(n int) uint64 {
+	if n <= 32 {
+		return uint64(r.U(n))
+	}
+	if n > 64 || r.Pos+n > len(r.Data)*8 {
+		r.Err = true
+		r.Pos = len(r.Data) * 8
+		return 0
+	}
+	hi := uint64(r.U(n - 32))
+	return hi<<32 | uint64(r.U(32))
+}
+
+// Advance moves Pos n bits on without looking at the end: the read that follows tells whether it passed it.
+func (r *Reader) Advance(n int) { r.Pos += n }
+
 // Flag reads one bit as a bool.
 func (r *Reader) Flag() bool { return r.U(1) == 1 }
 

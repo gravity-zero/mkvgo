@@ -29,7 +29,7 @@ func ReorderDepth(t *mkv.Track) (depth int, declared bool) {
 	for _, nal := range sets {
 		switch {
 		case hevc && len(nal) > 2 && nal[0]>>1&0x3f == 33:
-			if _, sps, ok := parseHEVCSPS(newNALReader(nal[2:])); ok {
+			if _, sps, ok := parseHEVCSPS(nal[2:]); ok {
 				depth, declared = max(depth, sps.numReorderPics), true
 			}
 		case !hevc && len(nal) > 1 && nal[0]&0x1f == 7:
@@ -66,7 +66,7 @@ func ReorderDepthInBand(t *mkv.Track, frame []byte) (depth int, declared bool) {
 		frame = frame[n:]
 		switch {
 		case hevc && len(nal) > 2 && nal[0]>>1&0x3f == 33:
-			if _, sps, ok := parseHEVCSPS(newNALReader(nal[2:])); ok {
+			if _, sps, ok := parseHEVCSPS(nal[2:]); ok {
 				depth, declared = max(depth, sps.numReorderPics), true
 			}
 		case !hevc && len(nal) > 1 && nal[0]&0x1f == 7:

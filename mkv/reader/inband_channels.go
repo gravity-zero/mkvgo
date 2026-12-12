@@ -6,6 +6,7 @@ import (
 	"math/bits"
 
 	"github.com/gravity-zero/mkvgo/internal/codec/ac3"
+	codecbits "github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -61,19 +62,19 @@ func ac3FrameChannels(f []byte) (uint8, bool) {
 	bsid := f[5] >> 3
 	switch {
 	case bsid <= 10: // AC-3: acmod opens byte 6, then cmixlev, surmixlev, dsurmod as acmod calls for, then lfeon
-		r := &bitReader{data: f[6:]}
-		acmod := r.bits(3)
+		r := &codecbits.Reader{Data: f[6:]}
+		acmod := r.U(3)
 		if acmod&1 != 0 && acmod != 1 {
-			r.bits(2)
+			r.U(2)
 		}
 		if acmod&4 != 0 {
-			r.bits(2)
+			r.U(2)
 		}
 		if acmod == 2 {
-			r.bits(2)
+			r.U(2)
 		}
-		lfe := r.bit()
-		if r.err {
+		lfe := r.U(1)
+		if r.Err {
 			return 0, false
 		}
 		// An AC-3 frame can be an E-AC-3 track's core, its extra channels in the dependent substreams after it.
@@ -132,18 +133,18 @@ const eac3PairSpeakers = spkLcRc | spkLrsRrs | spkLsdRsd | spkLwRw | spkVhlVhr |
 func eac3Speakers(f []byte, independent bool) uint32 {
 	var speakers uint32
 	for off, first := 0, independent; off+8 <= len(f) && f[off] == 0x0B && f[off+1] == 0x77; first = false {
-		r := &bitReader{data: f[off+2:]}
-		strmtyp := r.bits(2)
-		substream := r.bits(3)
-		size := (int(r.bits(11)) + 1) * 2
-		if fscod := r.bits(2); fscod == 3 {
-			r.bits(2) // fscod2
+		r := &codecbits.Reader{Data: f[off+2:]}
+		strmtyp := r.U(2)
+		substream := r.U(3)
+		size := (int(r.U(11)) + 1) * 2
+		if fscod := r.U(2); fscod == 3 {
+			r.U(2) // fscod2
 		} else {
-			r.bits(2) // numblkscod
+			r.U(2) // numblkscod
 		}
-		acmod := r.bits(3)
-		lfe := r.bit()
-		if bsid := r.bits(5); bsid <= 10 || bsid > 16 || r.err {
+		acmod := r.U(3)
+		lfe := r.U(1)
+		if bsid := r.U(5); bsid <= 10 || bsid > 16 || r.Err {
 			break
 		}
 		if (strmtyp == 1) == first || substream != 0 {
@@ -154,18 +155,18 @@ func eac3Speakers(f []byte, independent bool) uint32 {
 			unit |= spkLFE
 		}
 		if strmtyp == 1 { // a dependent substream: its chanmap, when it has one, places its channels
-			r.bits(5) // dialnorm
-			if r.bit() == 1 {
-				r.bits(8) // compr
+			r.U(5) // dialnorm
+			if r.U(1) == 1 {
+				r.U(8) // compr
 			}
 			if acmod == 0 {
-				r.bits(5) // dialnorm2
-				if r.bit() == 1 {
-					r.bits(8) // compr2
+				r.U(5) // dialnorm2
+				if r.U(1) == 1 {
+					r.U(8) // compr2
 				}
 			}
-			if r.bit() == 1 { // chanmape
-				chanmap := r.bits(16)
+			if r.U(1) == 1 { // chanmape
+				chanmap := r.U(16)
 				unit = 0
 				for i, sp := range eac3ChanmapSpeakers {
 					if chanmap&(1<<(15-i)) != 0 {
@@ -173,7 +174,7 @@ func eac3Speakers(f []byte, independent bool) uint32 {
 					}
 				}
 			}
-			if r.err {
+			if r.Err {
 				break
 			}
 		}

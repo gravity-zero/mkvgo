@@ -7,6 +7,7 @@ package reader
 import (
 	"bytes"
 	"context"
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"io"
 	"testing"
 
@@ -60,12 +61,12 @@ func TestCicpOrNilBoundary(t *testing.T) {
 // TestSpsRangeBothValues kills the fullRangeFlag == 1 condition.
 func TestSpsRangeBothValues(t *testing.T) {
 	// flag=0 → limited (Matroska range 1)
-	if got := spsRange(0); got == nil || *got != 1 {
-		t.Errorf("spsRange(0) = %v, want 1 (limited)", got)
+	if got := spsRange(false); got == nil || *got != 1 {
+		t.Errorf("spsRange(false) = %v, want 1 (limited)", got)
 	}
 	// flag=1 → full (Matroska range 2)
-	if got := spsRange(1); got == nil || *got != 2 {
-		t.Errorf("spsRange(1) = %v, want 2 (full)", got)
+	if got := spsRange(true); got == nil || *got != 2 {
+		t.Errorf("spsRange(true) = %v, want 2 (full)", got)
 	}
 }
 
@@ -375,9 +376,9 @@ func TestAV1BitDepthSeqProfile(t *testing.T) {
 // TestBitReaderBits32Boundary kills n > 32 guard in bitReader.bits.
 func TestBitReaderBits32Boundary(t *testing.T) {
 	// bits(32) must succeed and return the exact 32-bit value.
-	r := &bitReader{data: []byte{0xAB, 0xCD, 0xEF, 0x12}}
-	v := r.bits(32)
-	if r.err {
+	r := &bits.Reader{Data: []byte{0xAB, 0xCD, 0xEF, 0x12}}
+	v := r.U(32)
+	if r.Err {
 		t.Fatal("bits(32) set err, must not for n=32")
 	}
 	if v != 0xABCDEF12 {
@@ -385,9 +386,9 @@ func TestBitReaderBits32Boundary(t *testing.T) {
 	}
 
 	// bits(33) must set err.
-	r2 := &bitReader{data: []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF}}
-	r2.bits(33)
-	if !r2.err {
+	r2 := &bits.Reader{Data: []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF}}
+	r2.U(33)
+	if !r2.Err {
 		t.Fatal("bits(33) must set err (exceeds 32)")
 	}
 }
@@ -399,18 +400,18 @@ func TestBitReaderUELeadingZerosGuard(t *testing.T) {
 	// bit 31 = LSB of byte 3 (index 3).
 	data31 := make([]byte, 8)
 	data31[3] |= 0x01 // bit 31 = 1
-	r31 := &bitReader{data: data31}
-	_ = r31.ue()
-	if r31.err {
+	r31 := &bits.Reader{Data: data31}
+	_ = r31.UE()
+	if r31.Err {
 		t.Error("ue with 31 leading zeros must not set err (limit is >31)")
 	}
 
 	// 32 leading zeros → must set err.
 	data32 := make([]byte, 8)
 	data32[4] |= 0x80 // bit 32 = MSB of byte 4
-	r32 := &bitReader{data: data32}
-	r32.ue()
-	if !r32.err {
+	r32 := &bits.Reader{Data: data32}
+	r32.UE()
+	if !r32.Err {
 		t.Error("ue with 32 leading zeros must set err")
 	}
 }
@@ -418,10 +419,10 @@ func TestBitReaderUELeadingZerosGuard(t *testing.T) {
 // TestBitReaderBitsExactValue kills ARITHMETIC mutations in bits() accumulation.
 func TestBitReaderBitsExactValue(t *testing.T) {
 	// Read 4 bits at a time and verify exact values.
-	r := &bitReader{data: []byte{0xA5}} // 1010 0101
-	n0 := r.bits(4)                     // 1010 = 10
-	n1 := r.bits(4)                     // 0101 = 5
-	if r.err {
+	r := &bits.Reader{Data: []byte{0xA5}} // 1010 0101
+	n0 := r.U(4)                          // 1010 = 10
+	n1 := r.U(4)                          // 0101 = 5
+	if r.Err {
 		t.Fatal("unexpected err reading 8 bits from 1-byte buffer")
 	}
 	if n0 != 10 {

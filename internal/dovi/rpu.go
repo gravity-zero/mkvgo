@@ -7,6 +7,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 )
 
 // EL is what a profile 7 enhancement layer carries, read from the RPU's residual quantizer.
@@ -120,7 +122,7 @@ func readHeader(r *bitReader) (*rpuHeader, error) {
 	h.blDepth, h.elDepth, h.vdrDepth = r.ue(), r.ue()&0xFF, r.ue()
 	r.bits(1) // spatial_resampling_filter_flag
 	h.compressedDM = r.bits(3) == 1
-	h.flagsAt = r.pos
+	h.flagsAt = r.Pos
 	h.elFilter, h.noResidual = r.flag(), r.flag()
 	h.dm, h.usePrev = r.flag(), r.flag()
 	if h.usePrev {
@@ -144,12 +146,12 @@ type mapping struct {
 }
 
 func readMapping(r *bitReader, h *rpuHeader) (*mapping, error) {
-	m := &mapping{start: r.pos}
+	m := &mapping{start: r.Pos}
 	r.ue() // vdr_rpu_id
 	if space, chroma := r.ue(), r.ue(); space != 0 || chroma != 0 {
 		return nil, errors.New("the mapping colour space or chroma format is not 0")
 	}
-	m.pivots = r.pos
+	m.pivots = r.Pos
 	var pieces [3]int
 	for c := range pieces {
 		n := r.ue()
@@ -159,17 +161,17 @@ func readMapping(r *bitReader, h *rpuHeader) (*mapping, error) {
 		pieces[c] = int(n) + 1
 		r.bits((int(n) + 2) * int(h.blDepth+8))
 	}
-	m.nlqPivots = r.pos
+	m.nlqPivots = r.Pos
 	if !h.noResidual {
 		if r.bits(3) != 0 {
 			return nil, errors.New("the residual quantizer method is not known")
 		}
 		r.bits(2 * int(h.blDepth+8))
 	}
-	m.partitions = r.pos
+	m.partitions = r.Pos
 	r.ue()
 	r.ue()
-	m.curves = r.pos
+	m.curves = r.Pos
 	for _, n := range pieces {
 		for ; n > 0; n-- {
 			if err := skipPiece(r, h); err != nil {
@@ -177,11 +179,11 @@ func readMapping(r *bitReader, h *rpuHeader) (*mapping, error) {
 			}
 		}
 	}
-	m.nlq = r.pos
+	m.nlq = r.Pos
 	if !h.noResidual {
 		m.el = readNLQ(r, h)
 	}
-	m.end = r.pos
+	m.end = r.Pos
 	return m, r.err
 }
 
@@ -251,18 +253,18 @@ type dmLayout struct {
 
 // readDM reads past the display management data: its fixed part, then its extension blocks.
 func readDM(r *bitReader, h *rpuHeader) (*dmLayout, error) {
-	d := &dmLayout{start: r.pos, fixed: !h.compressedDM}
+	d := &dmLayout{start: r.Pos, fixed: !h.compressedDM}
 	if r.ue() > 15 { // affected_dm_metadata_id
 		return nil, errors.New("the display management id is past 15")
 	}
 	r.ue() // current_dm_metadata_id
 	r.ue() // scene_refresh_flag
 	if d.fixed {
-		d.matrices = r.pos
+		d.matrices = r.Pos
 		r.bits(matrixBits)
 		eotf, p0, p1, p2 := r.bits(16), r.bits(16), r.bits(16), r.bits(32)
 		depth := r.bits(5)
-		d.colourSpace = r.pos
+		d.colourSpace = r.Pos
 		r.bits(2 + 2 + 2 + 12 + 12 + 10)
 		if r.err == nil && (depth < 8 || depth > 16 || (p0 == 0 && p1 == 0 && p2 == 0 && eotf != 0xFFFF)) {
 			return nil, errors.New("the display management signal is out of its range")
@@ -272,7 +274,7 @@ func readDM(r *bitReader, h *rpuHeader) (*dmLayout, error) {
 	if r.left() >= 16 {
 		skipBlocks(r)
 	}
-	d.end = r.pos
+	d.end = r.Pos
 	return d, r.err
 }
 
@@ -280,11 +282,11 @@ func readDM(r *bitReader, h *rpuHeader) (*dmLayout, error) {
 // and where the blocks, byte-aligned, begin.
 func skipBlocks(r *bitReader) (counted, aligned int) {
 	n := r.ue()
-	counted = r.pos
+	counted = r.Pos
 	if !r.align() && r.err == nil {
 		r.err = errors.New("the padding before the extension blocks is not zero")
 	}
-	aligned = r.pos
+	aligned = r.Pos
 	for ; n > 0 && r.err == nil; n-- {
 		size := r.ue()
 		r.bits(8)
@@ -292,7 +294,7 @@ func skipBlocks(r *bitReader) (counted, aligned int) {
 			r.err = errShort
 			break
 		}
-		r.pos += int(size) * 8
+		r.Pos += int(size) * 8
 	}
 	return counted, aligned
 }
@@ -303,7 +305,7 @@ func Read(rpu []byte) (RPU, error) {
 	if err != nil {
 		return RPU{}, err
 	}
-	r := &bitReader{b: body, pos: 8}
+	r := &bitReader{Reader: bits.Reader{Data: body, Pos: 8}}
 	h, err := readHeader(r)
 	if err != nil {
 		return RPU{}, err
@@ -327,7 +329,7 @@ func To81(rpu []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &bitReader{b: body, pos: 8}
+	r := &bitReader{Reader: bits.Reader{Data: body, Pos: 8}}
 	h, err := readHeader(r)
 	if err != nil {
 		return nil, err
@@ -338,7 +340,7 @@ func To81(rpu []byte) ([]byte, error) {
 	w := &bitWriter{b: make([]byte, 0, len(rpu))}
 	w.copyBits(body, 0, h.flagsAt)
 	w.bits(0b01, 2) // el_spatial_resampling_filter_flag off, disable_residual_flag on
-	w.copyBits(body, h.flagsAt+2, r.pos)
+	w.copyBits(body, h.flagsAt+2, r.Pos)
 	if !h.usePrev {
 		m, err := readMapping(r, h)
 		if err != nil {
@@ -362,7 +364,7 @@ func To81(rpu []byte) ([]byte, error) {
 		return nil, r.err
 	}
 	w.align()
-	w.b = append(w.b, body[r.pos>>3:]...)
+	w.b = append(w.b, body[r.Pos>>3:]...)
 	w.b = binary.BigEndian.AppendUint32(w.b, crc32MPEG2(w.b[1:]))
 	return append(w.b, rpuFinal), nil
 }

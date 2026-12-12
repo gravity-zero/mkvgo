@@ -3,6 +3,7 @@ package reader
 import (
 	"bytes"
 	"context"
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/ebml"
@@ -130,14 +131,14 @@ func TestGetAudioObjectTypeEscape(t *testing.T) {
 	var bw bitWriter
 	bw.write(31, 5) // escape: 5 bits all-ones
 	bw.write(0, 6)  // extension: 0 → aot = 32
-	r := &bitReader{data: bw.bytes()}
+	r := &bits.Reader{Data: bw.bytes()}
 	if got := getAudioObjectType(r); got != 32 {
 		t.Errorf("escape aot = %d, want 32", got)
 	}
 	// Without escape: 5 bits is the final value.
 	var bw2 bitWriter
 	bw2.write(2, 5) // AAC-LC
-	r2 := &bitReader{data: bw2.bytes()}
+	r2 := &bits.Reader{Data: bw2.bytes()}
 	if got := getAudioObjectType(r2); got != 2 {
 		t.Errorf("non-escape aot = %d, want 2", got)
 	}
@@ -150,7 +151,7 @@ func TestReadSamplingFrequencyExplicit(t *testing.T) {
 	var bw bitWriter
 	bw.write(0xF, 4)    // explicit indicator
 	bw.write(44100, 24) // frequency in Hz
-	r := &bitReader{data: bw.bytes()}
+	r := &bits.Reader{Data: bw.bytes()}
 	if got := readSamplingFrequency(r); got != 44100 {
 		t.Errorf("explicit freq = %v, want 44100", got)
 	}
@@ -164,7 +165,7 @@ func TestReadSamplingFrequencyExplicit(t *testing.T) {
 func TestSkipGASpecificConfigPaths(t *testing.T) {
 	// cc=0 on an empty buffer → false: the program_config_element runs out.
 	{
-		r := &bitReader{data: []byte{}}
+		r := &bits.Reader{Data: []byte{}}
 		if got := skipGASpecificConfig(r, 2, 0, new(uint32), new(uint8)); got {
 			t.Error("cc=0: want false")
 		}
@@ -176,7 +177,7 @@ func TestSkipGASpecificConfigPaths(t *testing.T) {
 		bw.write(1, 1)  // dependsOnCoreCoder=1
 		bw.write(0, 14) // coreCoderDelay
 		bw.write(0, 1)  // extensionFlag=0
-		r := &bitReader{data: bw.bytes()}
+		r := &bits.Reader{Data: bw.bytes()}
 		if got := skipGASpecificConfig(r, 2, 2, new(uint32), new(uint8)); !got {
 			t.Error("dependsOnCoreCoder=1: want true")
 		}
@@ -188,7 +189,7 @@ func TestSkipGASpecificConfigPaths(t *testing.T) {
 		bw.write(0, 1) // dependsOnCoreCoder=0
 		bw.write(0, 1) // extensionFlag=0
 		bw.write(0, 3) // layerNr
-		r := &bitReader{data: bw.bytes()}
+		r := &bits.Reader{Data: bw.bytes()}
 		if got := skipGASpecificConfig(r, 6, 2, new(uint32), new(uint8)); !got {
 			t.Error("aot=6 (layerNr): want true")
 		}
@@ -202,7 +203,7 @@ func TestSkipGASpecificConfigPaths(t *testing.T) {
 		bw.write(0, 5)  // numOfSubFrame
 		bw.write(0, 11) // layer_length
 		bw.write(0, 1)  // extensionFlag3
-		r := &bitReader{data: bw.bytes()}
+		r := &bits.Reader{Data: bw.bytes()}
 		if got := skipGASpecificConfig(r, 22, 2, new(uint32), new(uint8)); !got {
 			t.Error("aot=22 extensionFlag=1: want true")
 		}
@@ -215,7 +216,7 @@ func TestSkipGASpecificConfigPaths(t *testing.T) {
 		bw.write(1, 1) // extensionFlag=1
 		bw.write(0, 3) // section/scalefactor/spectral data resilience flags
 		bw.write(0, 1) // extensionFlag3
-		r := &bitReader{data: bw.bytes()}
+		r := &bits.Reader{Data: bw.bytes()}
 		if got := skipGASpecificConfig(r, 17, 2, new(uint32), new(uint8)); !got {
 			t.Error("aot=17 extensionFlag=1: want true")
 		}
@@ -231,7 +232,7 @@ func TestSkipGASpecificConfigPaths(t *testing.T) {
 		bw.write(0, 3) // layerNr
 		bw.write(0, 3) // resilience flags
 		bw.write(0, 1) // extensionFlag3
-		r := &bitReader{data: bw.bytes()}
+		r := &bits.Reader{Data: bw.bytes()}
 		if got := skipGASpecificConfig(r, 20, 2, new(uint32), new(uint8)); !got {
 			t.Error("aot=20 extensionFlag=1: want true")
 		}
@@ -325,17 +326,17 @@ func TestAACChannelsFromBoundary(t *testing.T) {
 // TestBitsLeftArithmetic kills ARITHMETIC_BASE mutants on len(data)*8 - pos.
 func TestBitsLeftArithmetic(t *testing.T) {
 	// 5 bytes × 8 bits − 8 consumed = 32.
-	r := &bitReader{data: make([]byte, 5), pos: 8}
+	r := &bits.Reader{Data: make([]byte, 5), Pos: 8}
 	if got := bitsLeft(r); got != 32 {
 		t.Errorf("5B pos=8: bitsLeft = %d, want 32", got)
 	}
 	// 3 bytes × 8 − 0 = 24.
-	r2 := &bitReader{data: make([]byte, 3), pos: 0}
+	r2 := &bits.Reader{Data: make([]byte, 3), Pos: 0}
 	if got := bitsLeft(r2); got != 24 {
 		t.Errorf("3B pos=0: bitsLeft = %d, want 24", got)
 	}
 	// exactly exhausted: 2 bytes − 16 bits = 0.
-	r3 := &bitReader{data: make([]byte, 2), pos: 16}
+	r3 := &bits.Reader{Data: make([]byte, 2), Pos: 16}
 	if got := bitsLeft(r3); got != 0 {
 		t.Errorf("2B pos=16: bitsLeft = %d, want 0", got)
 	}

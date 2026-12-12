@@ -36,15 +36,33 @@ type AVCSPS struct {
 	PicWidthInMbsMinus1               uint32
 	PicHeightInMapUnitsMinus1         uint32
 	FrameMbsOnly                      bool
+	MBAFF                             bool
 	FrameCropping                     bool
 	CropLeft, CropRight               uint32
 	CropTop, CropBottom               uint32
 	VUI                               bool
-	TimingInfo                        bool
-	NumUnitsInTick, TimeScale         uint32
-	FixedFrameRate                    bool
-	BitstreamRestriction              bool
-	MaxNumReorderFrames               uint32
+	AspectRatioIDC                    uint32 // 0 when the VUI states none
+	SARWidth, SARHeight               uint32 // of an Extended_SAR
+	VideoSignalType                   bool
+	FullRange                         bool
+	ColourDescription                 bool
+	ColourPrimaries                   uint32
+	TransferCharacteristics           uint32
+	MatrixCoefficients                uint32
+	// ColourRead is whether the read had not failed once the VUI's video signal type was read.
+	ColourRead                bool
+	TimingInfo                bool
+	NumUnitsInTick, TimeScale uint32
+	FixedFrameRate            bool
+	NalHRD, VclHRD            bool
+	// CpbRemovalDelayLength and DpbOutputDelayLength are the widths the first HRD read gives the two delays of a
+	// picture timing SEI.
+	CpbRemovalDelayLength, DpbOutputDelayLength int
+	PicStruct                                   bool
+	// PicStructRead is whether the read had not failed once pic_struct_present_flag was read.
+	PicStructRead        bool
+	BitstreamRestriction bool
+	MaxNumReorderFrames  uint32
 	// Failed is the first stage the read failed in, 0 when it never did; a failed read is never undone.
 	Failed AVCStage
 }
@@ -52,8 +70,8 @@ type AVCSPS struct {
 // Through reports whether every field up to the end of stage st read without failing.
 func (s *AVCSPS) Through(st AVCStage) bool { return s.Failed == 0 || s.Failed > st }
 
-// avcHighProfile reports whether profile_idc carries the chroma format, bit depths and scaling lists.
-func avcHighProfile(p uint32) bool {
+// AVCHighProfile reports whether profile_idc carries the chroma format, bit depths and scaling lists.
+func AVCHighProfile(p uint32) bool {
 	switch p {
 	case 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135:
 		return true
@@ -80,7 +98,7 @@ func ParseAVCSPS(rbsp []byte, bounded bool) AVCSPS {
 	}
 	s.ProfileIDC, s.Constraints, s.LevelIDC = r.U(8), r.U(8), r.U(8)
 	s.ID = ue(31)
-	if avcHighProfile(s.ProfileIDC) {
+	if AVCHighProfile(s.ProfileIDC) {
 		s.ChromaFormatIDC = ue(3)
 		if s.ChromaFormatIDC == 3 {
 			s.SeparateColourPlane = r.Flag()
@@ -123,7 +141,7 @@ func ParseAVCSPS(rbsp []byte, bounded bool) AVCSPS {
 	s.FrameMbsOnly = r.Flag()
 	stage(AVCSequence)
 	if !s.FrameMbsOnly {
-		r.U(1) // mb_adaptive_frame_field_flag
+		s.MBAFF = r.Flag()
 	}
 	r.U(1) // direct_8x8_inference_flag
 	if s.FrameCropping = r.Flag(); s.FrameCropping {
@@ -139,19 +157,21 @@ func ParseAVCSPS(rbsp []byte, bounded bool) AVCSPS {
 // readAVCVUI reads the VUI (E.1.1) through max_dec_frame_buffering.
 func readAVCVUI(r *bits.Reader, s *AVCSPS, stage func(AVCStage)) {
 	if r.Flag() { // aspect_ratio_info_present_flag
-		if r.U(8) == 255 { // Extended_SAR
-			r.U(32)
+		if s.AspectRatioIDC = r.U(8); s.AspectRatioIDC == 255 { // Extended_SAR
+			s.SARWidth, s.SARHeight = r.U(16), r.U(16)
 		}
 	}
 	if r.Flag() { // overscan_info_present_flag
 		r.U(1)
 	}
-	if r.Flag() { // video_signal_type_present_flag
-		r.U(4)
-		if r.Flag() { // colour_description_present_flag
-			r.U(24)
+	if s.VideoSignalType = r.Flag(); s.VideoSignalType {
+		r.U(3) // video_format
+		s.FullRange = r.Flag()
+		if s.ColourDescription = r.Flag(); s.ColourDescription {
+			s.ColourPrimaries, s.TransferCharacteristics, s.MatrixCoefficients = r.U(8), r.U(8), r.U(8)
 		}
 	}
+	s.ColourRead = !r.Err
 	if r.Flag() { // chroma_loc_info_present_flag
 		r.UE()
 		r.UE()
@@ -161,18 +181,19 @@ func readAVCVUI(r *bits.Reader, s *AVCSPS, stage func(AVCStage)) {
 		s.FixedFrameRate = r.Flag()
 	}
 	stage(AVCTiming)
-	nal := r.Flag()
-	if nal {
-		skipAVCHRD(r)
+	if s.NalHRD = r.Flag(); s.NalHRD {
+		s.CpbRemovalDelayLength, s.DpbOutputDelayLength = readAVCHRD(r)
 	}
-	vcl := r.Flag()
-	if vcl {
-		skipAVCHRD(r)
+	if s.VclHRD = r.Flag(); s.VclHRD {
+		if cpb, dpb := readAVCHRD(r); !s.NalHRD {
+			s.CpbRemovalDelayLength, s.DpbOutputDelayLength = cpb, dpb
+		}
 	}
-	if nal || vcl {
+	if s.NalHRD || s.VclHRD {
 		r.U(1) // low_delay_hrd_flag
 	}
-	r.U(1) // pic_struct_present_flag
+	s.PicStruct = r.Flag()
+	s.PicStructRead = !r.Err
 	if s.BitstreamRestriction = r.Flag(); s.BitstreamRestriction {
 		r.U(1) // motion_vectors_over_pic_boundaries_flag
 		r.UE() // max_bytes_per_pic_denom
@@ -185,8 +206,8 @@ func readAVCVUI(r *bits.Reader, s *AVCSPS, stage func(AVCStage)) {
 	}
 }
 
-// skipAVCHRD skips hrd_parameters() (E.1.2).
-func skipAVCHRD(r *bits.Reader) {
+// readAVCHRD reads hrd_parameters() (E.1.2) for the widths of cpb_removal_delay and dpb_output_delay.
+func readAVCHRD(r *bits.Reader) (cpb, dpb int) {
 	n := r.UEMax(31) + 1 // cpb_cnt_minus1
 	r.U(8)               // bit_rate_scale, cpb_size_scale
 	for i := uint32(0); i < n && !r.Err; i++ {
@@ -194,7 +215,10 @@ func skipAVCHRD(r *bits.Reader) {
 		r.UE() // cpb_size_value_minus1
 		r.U(1) // cbr_flag
 	}
-	r.U(20) // the delay and offset lengths
+	r.U(5) // initial_cpb_removal_delay_length_minus1
+	cpb, dpb = int(r.U(5))+1, int(r.U(5))+1
+	r.U(5) // time_offset_length
+	return cpb, dpb
 }
 
 // skipAVCScalingList skips a scaling_list() of size coefficients (7.3.2.1.1.1).

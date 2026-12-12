@@ -3,6 +3,7 @@ package mp4
 import (
 	"bytes"
 	"encoding/binary"
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"testing"
 )
 
@@ -251,7 +252,7 @@ func TestSTRPSDeltaIdxPastAnIntIsRefused(t *testing.T) {
 	w.ue(0xFFFFFFFE) // delta_idx_minus1
 	w.write(0, 1)    // delta_rps_sign
 	w.ue(0)          // abs_delta_rps_minus1
-	if _, ok := parseSTRPS(newNALReader(w.trailing()), []stRPS{{}}, 1, 1); ok {
+	if _, ok := h26x.ParseSTRPS(newNALReader(w.trailing()), []stRPS{{}}, 1, 1); ok {
 		t.Error("a delta_idx past the sets was accepted")
 	}
 }

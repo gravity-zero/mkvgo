@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"github.com/gravity-zero/mkvgo/internal/codec/ac3"
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 )
@@ -15,31 +16,7 @@ import (
 // elementary bitstream, since Matroska carries no CodecPrivate for them), plus
 // FLAC and MP3.
 
-// --- bit reader / writer (MSB-first) -----------------------------------------
-
-type bitReader struct {
-	data []byte
-	pos  uint // in bits
-	err  bool
-}
-
-// bits reads n (<=32) bits big-endian. On overrun it sets err and returns 0.
-func (r *bitReader) bits(n int) uint32 {
-	var v uint32
-	for i := 0; i < n; i++ {
-		bytePos := r.pos >> 3
-		if int(bytePos) >= len(r.data) {
-			r.err = true
-			return 0
-		}
-		bit := (r.data[bytePos] >> (7 - (r.pos & 7))) & 1
-		v = v<<1 | uint32(bit)
-		r.pos++
-	}
-	return v
-}
-
-func (r *bitReader) skip(n int) { r.pos += uint(n) }
+// --- bit writer (MSB-first) -----------------------------------------
 
 type bitWriter struct {
 	b     []byte
@@ -115,11 +92,11 @@ func aacChannels(asc []byte) uint8 {
 
 // ac3Channels reads acmod + lfeon from a dac3 (AC3SpecificBox) payload.
 func ac3Channels(dac3 []byte) uint8 {
-	r := &bitReader{data: dac3}
-	r.skip(2 + 5 + 3) // fscod, bsid, bsmod
-	acmod := r.bits(3)
-	lfeon := r.bits(1)
-	if r.err {
+	r := &bits.Reader{Data: dac3}
+	r.Advance(2 + 5 + 3) // fscod, bsid, bsmod
+	acmod := r.U(3)
+	lfeon := r.U(1)
+	if r.Err {
 		return 0
 	}
 	return ac3.AcmodChannels[acmod] + uint8(lfeon)
@@ -132,25 +109,25 @@ var eac3ChanLocChannels = [9]uint8{2, 2, 1, 1, 2, 2, 2, 1, 1}
 // eac3Channels reads the channel count of the first independent substream from a
 // dec3 (EC3SpecificBox) payload, including any dependent-substream channels.
 func eac3Channels(dec3 []byte) uint8 {
-	r := &bitReader{data: dec3}
-	r.skip(13)        // data_rate
-	r.skip(3)         // num_ind_sub - 1
-	r.skip(2 + 5)     // fscod, bsid
-	r.skip(1 + 1 + 3) // reserved, asvc, bsmod
-	acmod := r.bits(3)
-	lfeon := r.bits(1)
-	r.skip(3) // reserved
-	numDepSub := r.bits(4)
+	r := &bits.Reader{Data: dec3}
+	r.Advance(13)        // data_rate
+	r.Advance(3)         // num_ind_sub - 1
+	r.Advance(2 + 5)     // fscod, bsid
+	r.Advance(1 + 1 + 3) // reserved, asvc, bsmod
+	acmod := r.U(3)
+	lfeon := r.U(1)
+	r.Advance(3) // reserved
+	numDepSub := r.U(4)
 	ch := ac3.AcmodChannels[acmod] + uint8(lfeon)
 	if numDepSub > 0 {
-		chanLoc := r.bits(9)
+		chanLoc := r.U(9)
 		for i := 0; i < 9; i++ {
 			if chanLoc&(1<<uint(i)) != 0 {
 				ch += eac3ChanLocChannels[i]
 			}
 		}
 	}
-	if r.err {
+	if r.Err {
 		return 0
 	}
 	return ch
@@ -173,28 +150,28 @@ func parseAC3(frame []byte) ([]byte, error) {
 	if off < 0 {
 		return nil, errf("no AC-3 syncword")
 	}
-	r := &bitReader{data: frame[off:]}
-	r.skip(16) // syncword
-	r.skip(16) // crc1
-	fscod := r.bits(2)
-	frmsizecod := r.bits(6)
-	bsid := r.bits(5)
+	r := &bits.Reader{Data: frame[off:]}
+	r.Advance(16) // syncword
+	r.Advance(16) // crc1
+	fscod := r.U(2)
+	frmsizecod := r.U(6)
+	bsid := r.U(5)
 	if bsid > 8 {
 		return nil, errf("bsid %d is not AC-3 (use E-AC-3)", bsid)
 	}
-	bsmod := r.bits(3)
-	acmod := r.bits(3)
+	bsmod := r.U(3)
+	acmod := r.U(3)
 	if acmod&0x1 != 0 && acmod != 0x1 {
-		r.skip(2) // cmixlev
+		r.Advance(2) // cmixlev
 	}
 	if acmod&0x4 != 0 {
-		r.skip(2) // surmixlev
+		r.Advance(2) // surmixlev
 	}
 	if acmod == 0x2 {
-		r.skip(2) // dsurmod
+		r.Advance(2) // dsurmod
 	}
-	lfeon := r.bits(1)
-	if r.err || fscod == 3 {
+	lfeon := r.U(1)
+	if r.Err || fscod == 3 {
 		return nil, errf("malformed AC-3 syncframe")
 	}
 	bitRateCode := frmsizecod >> 1
@@ -230,157 +207,157 @@ type eac3Substream struct {
 // eac3Header reads an E-AC-3 syncframe's header at f: strmtyp, substreamid, the substream fields, and, for a
 // dependent substream, its chanmap (chanmape false when it has none).
 func eac3Header(f []byte) (strmtyp, substream uint32, s eac3Substream, chanmap uint32, chanmape bool, ok bool) {
-	r := &bitReader{data: f}
-	r.skip(16) // syncword
-	strmtyp, substream = r.bits(2), r.bits(3)
-	frmsiz := r.bits(11)
-	s.fscod = r.bits(2)
+	r := &bits.Reader{Data: f}
+	r.Advance(16) // syncword
+	strmtyp, substream = r.U(2), r.U(3)
+	frmsiz := r.U(11)
+	s.fscod = r.U(2)
 	numblkscod := uint32(3)
 	if s.fscod == 3 {
-		r.skip(2) // fscod2
+		r.Advance(2) // fscod2
 	} else {
-		numblkscod = r.bits(2)
+		numblkscod = r.U(2)
 	}
-	s.acmod, s.lfeon, s.bsid = r.bits(3), r.bits(1), r.bits(5)
+	s.acmod, s.lfeon, s.bsid = r.U(3), r.U(1), r.U(5)
 	s.size = int(frmsiz+1) * 2
 	if s.fscod < 3 {
 		s.kbps = uint32(s.size) * 8 * uint32(ac3.SampleRates[s.fscod]) / (uint32(ac3.EAC3Blocks[numblkscod]) * 256 * 1000)
 	}
 	if strmtyp == 1 {
-		r.skip(5) // dialnorm
-		if r.bits(1) == 1 {
-			r.skip(8) // compr
+		r.Advance(5) // dialnorm
+		if r.U(1) == 1 {
+			r.Advance(8) // compr
 		}
 		if s.acmod == 0 {
-			r.skip(5) // dialnorm2
-			if r.bits(1) == 1 {
-				r.skip(8) // compr2
+			r.Advance(5) // dialnorm2
+			if r.U(1) == 1 {
+				r.Advance(8) // compr2
 			}
 		}
-		if chanmape = r.bits(1) == 1; chanmape {
-			chanmap = r.bits(16)
+		if chanmape = r.U(1) == 1; chanmape {
+			chanmap = r.U(16)
 		}
 	}
-	return strmtyp, substream, s, chanmap, chanmape, !r.err && s.bsid > 10 && s.bsid <= 16
+	return strmtyp, substream, s, chanmap, chanmape, !r.Err && s.bsid > 10 && s.bsid <= 16
 }
 
 // eac3JOC reads the Dolby Atmos signalling of an independent E-AC-3 syncframe at f: the complexity index of its
 // joint object coding (flag_ec3_extension_type_a in addbsi, ETSI TS 102 366 E.1.2.2), 0 for none. The BSI is walked
 // field by field to reach addbsi.
 func eac3JOC(f []byte) uint8 {
-	r := &bitReader{data: f}
-	r.skip(16)
-	strmtyp := r.bits(2)
-	r.skip(3 + 11) // substreamid, frmsiz
-	fscod := r.bits(2)
+	r := &bits.Reader{Data: f}
+	r.Advance(16)
+	strmtyp := r.U(2)
+	r.Advance(3 + 11) // substreamid, frmsiz
+	fscod := r.U(2)
 	numblkscod := uint32(3)
 	if fscod == 3 {
-		r.skip(2)
+		r.Advance(2)
 	} else {
-		numblkscod = r.bits(2)
+		numblkscod = r.U(2)
 	}
-	acmod, lfeon := r.bits(3), r.bits(1)
-	r.skip(5 + 5) // bsid, dialnorm
-	if r.bits(1) == 1 {
-		r.skip(8) // compr
+	acmod, lfeon := r.U(3), r.U(1)
+	r.Advance(5 + 5) // bsid, dialnorm
+	if r.U(1) == 1 {
+		r.Advance(8) // compr
 	}
 	if acmod == 0 {
-		r.skip(5)
-		if r.bits(1) == 1 {
-			r.skip(8)
+		r.Advance(5)
+		if r.U(1) == 1 {
+			r.Advance(8)
 		}
 	}
-	if strmtyp == 1 && r.bits(1) == 1 {
-		r.skip(16) // chanmap
+	if strmtyp == 1 && r.U(1) == 1 {
+		r.Advance(16) // chanmap
 	}
-	if r.bits(1) == 1 { // mixmdate
+	if r.U(1) == 1 { // mixmdate
 		if acmod > 2 {
-			r.skip(2) // dmixmod
+			r.Advance(2) // dmixmod
 		}
 		if acmod&1 != 0 && acmod > 2 {
-			r.skip(6) // ltrtcmixlev, lorocmixlev
+			r.Advance(6) // ltrtcmixlev, lorocmixlev
 		}
 		if acmod&4 != 0 {
-			r.skip(6) // ltrtsurmixlev, lorosurmixlev
+			r.Advance(6) // ltrtsurmixlev, lorosurmixlev
 		}
-		if lfeon == 1 && r.bits(1) == 1 {
-			r.skip(5) // lfemixlevcod
+		if lfeon == 1 && r.U(1) == 1 {
+			r.Advance(5) // lfemixlevcod
 		}
 		if strmtyp == 0 {
-			if r.bits(1) == 1 {
-				r.skip(6) // pgmscl
+			if r.U(1) == 1 {
+				r.Advance(6) // pgmscl
 			}
-			if acmod == 0 && r.bits(1) == 1 {
-				r.skip(6) // pgmscl2
+			if acmod == 0 && r.U(1) == 1 {
+				r.Advance(6) // pgmscl2
 			}
-			if r.bits(1) == 1 {
-				r.skip(6) // extpgmscl
+			if r.U(1) == 1 {
+				r.Advance(6) // extpgmscl
 			}
-			switch r.bits(2) { // mixdef
+			switch r.U(2) { // mixdef
 			case 1:
-				r.skip(5)
+				r.Advance(5)
 			case 2:
-				r.skip(12)
+				r.Advance(12)
 			case 3:
-				r.skip(int(r.bits(5)+2) * 8)
+				r.Advance(int(r.U(5)+2) * 8)
 			}
 			if acmod < 2 {
-				if r.bits(1) == 1 {
-					r.skip(14) // panmean, paninfo
+				if r.U(1) == 1 {
+					r.Advance(14) // panmean, paninfo
 				}
-				if acmod == 0 && r.bits(1) == 1 {
-					r.skip(14)
+				if acmod == 0 && r.U(1) == 1 {
+					r.Advance(14)
 				}
 			}
-			if r.bits(1) == 1 { // frmmixcfginfoe
+			if r.U(1) == 1 { // frmmixcfginfoe
 				if numblkscod == 0 {
-					r.skip(5)
+					r.Advance(5)
 				} else {
 					for range ac3.EAC3Blocks[numblkscod] {
-						if r.bits(1) == 1 {
-							r.skip(5)
+						if r.U(1) == 1 {
+							r.Advance(5)
 						}
 					}
 				}
 			}
 		}
 	}
-	if r.bits(1) == 1 { // infomdate
-		r.skip(3 + 1 + 1) // bsmod, copyrightb, origbs
+	if r.U(1) == 1 { // infomdate
+		r.Advance(3 + 1 + 1) // bsmod, copyrightb, origbs
 		if acmod == 2 {
-			r.skip(4)
+			r.Advance(4)
 		}
 		if acmod >= 6 {
-			r.skip(2)
+			r.Advance(2)
 		}
-		if r.bits(1) == 1 {
-			r.skip(8)
+		if r.U(1) == 1 {
+			r.Advance(8)
 		}
-		if acmod == 0 && r.bits(1) == 1 {
-			r.skip(8)
+		if acmod == 0 && r.U(1) == 1 {
+			r.Advance(8)
 		}
 		if fscod < 3 {
-			r.skip(1)
+			r.Advance(1)
 		}
 	}
 	if strmtyp == 0 && numblkscod != 3 {
-		r.skip(1) // convsync
+		r.Advance(1) // convsync
 	}
 	if strmtyp == 2 {
-		if numblkscod == 3 || r.bits(1) == 1 {
-			r.skip(6) // frmsizecod
+		if numblkscod == 3 || r.U(1) == 1 {
+			r.Advance(6) // frmsizecod
 		}
 	}
-	if r.bits(1) == 0 { // addbsie
+	if r.U(1) == 0 { // addbsie
 		return 0
 	}
-	addbsil := r.bits(6)
-	r.skip(7)
-	if r.bits(1) == 0 || addbsil < 1 { // flag_ec3_extension_type_a, then its complexity index
+	addbsil := r.U(6)
+	r.Advance(7)
+	if r.U(1) == 0 || addbsil < 1 { // flag_ec3_extension_type_a, then its complexity index
 		return 0
 	}
-	c := r.bits(8)
-	if r.err {
+	c := r.U(8)
+	if r.Err {
 		return 0
 	}
 	return uint8(c)
@@ -415,23 +392,23 @@ func entryJOC(entry []byte) uint8 {
 
 // ac3Core reads the BSI of an AC-3 syncframe opening an E-AC-3 access unit (bsid 10 or less).
 func ac3Core(f []byte) (eac3Substream, bool) {
-	r := &bitReader{data: f}
-	r.skip(16 + 16) // syncword, crc1
+	r := &bits.Reader{Data: f}
+	r.Advance(16 + 16) // syncword, crc1
 	var s eac3Substream
-	s.fscod = r.bits(2)
-	frmsizecod := r.bits(6)
-	s.bsid, s.bsmod, s.acmod = r.bits(5), r.bits(3), r.bits(3)
+	s.fscod = r.U(2)
+	frmsizecod := r.U(6)
+	s.bsid, s.bsmod, s.acmod = r.U(5), r.U(3), r.U(3)
 	if s.acmod&0x1 != 0 && s.acmod != 0x1 {
-		r.skip(2) // cmixlev
+		r.Advance(2) // cmixlev
 	}
 	if s.acmod&0x4 != 0 {
-		r.skip(2) // surmixlev
+		r.Advance(2) // surmixlev
 	}
 	if s.acmod == 0x2 {
-		r.skip(2) // dsurmod
+		r.Advance(2) // dsurmod
 	}
-	s.lfeon = r.bits(1)
-	if r.err || s.fscod == 3 || frmsizecod>>1 >= uint32(len(ac3.Bitrates)) {
+	s.lfeon = r.U(1)
+	if r.Err || s.fscod == 3 || frmsizecod>>1 >= uint32(len(ac3.Bitrates)) {
 		return s, false
 	}
 	s.kbps = uint32(ac3.Bitrates[frmsizecod>>1])

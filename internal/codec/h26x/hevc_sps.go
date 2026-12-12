@@ -6,13 +6,21 @@ import "github.com/gravity-zero/mkvgo/internal/codec/bits"
 type HEVCStage uint8
 
 const (
-	// HEVCCodingBlock runs from sps_video_parameter_set_id through log2_diff_max_min_luma_coding_block_size.
-	HEVCCodingBlock HEVCStage = iota + 1
+	// HEVCBitDepth runs from sps_video_parameter_set_id through bit_depth_luma_minus8.
+	HEVCBitDepth HEVCStage = iota + 1
+	// HEVCCodingBlock runs through log2_diff_max_min_luma_coding_block_size.
+	HEVCCodingBlock
 	// HEVCTransform runs through max_transform_hierarchy_depth_intra.
 	HEVCTransform
 	// HEVCSequence runs through strong_intra_smoothing_enabled_flag; vui_parameters_present_flag is read only after
 	// a sequence read whole.
 	HEVCSequence
+	// HEVCAspect runs through the VUI's aspect ratio.
+	HEVCAspect
+	// HEVCColour runs through the VUI's video signal type.
+	HEVCColour
+	// HEVCFieldInfo runs through frame_field_info_present_flag.
+	HEVCFieldInfo
 	// HEVCDisplay runs through the VUI's default display window.
 	HEVCDisplay
 	// HEVCTiming runs through vui_time_scale, the last field read.
@@ -24,6 +32,9 @@ const (
 type HEVCSPS struct {
 	VPSID, MaxSubLayersMinus1         uint32
 	TemporalIDNesting                 bool
+	GeneralProfileIDC                 uint32
+	GeneralProfileCompatibility       uint32
+	GeneralLevelIDC                   uint32
 	ID                                uint32
 	ChromaFormatIDC                   uint32
 	SeparateColourPlane               bool
@@ -35,14 +46,162 @@ type HEVCSPS struct {
 	BitDepthChromaMinus8              uint32
 	Log2MaxPicOrderCntLsbMinus4       uint32
 	MaxNumReorderPics                 uint32 // of the last sub-layer read
+	SubLayerReorderPics               []uint32
+	SAO                               bool
 	Log2MinLumaCodingBlockSizeMinus3  uint32
 	Log2DiffMaxMinLumaCodingBlockSize uint32
 	VUI                               bool
-	FieldSeq                          bool
+	AspectRatioIDC                    uint32 // 0 when the VUI states none
+	SARWidth, SARHeight               uint32 // of an EXTENDED_SAR
+	VideoSignalType                   bool
+	FullRange                         bool
+	ColourDescription                 bool
+	ColourPrimaries                   uint32
+	TransferCharacteristics           uint32
+	MatrixCoefficients                uint32
+	FieldSeq, FrameFieldInfo          bool
 	TimingInfo                        bool
 	NumUnitsInTick, TimeScale         uint32
+	// Sets, LongTermRefs, LongTermUsed and TemporalMVP are what a slice header needs of the fields from the
+	// short-term reference picture sets on, read as 7.4.8 derives the sets; SetsRead is whether that read, and
+	// every field before it, came through whole. The fields after the sets are placed by counting them instead, as
+	// every reader of the VUI had them, the two differing on a set that predicts a delta of zero.
+	Sets         []STRPS
+	LongTermRefs bool
+	LongTermUsed []bool
+	TemporalMVP  bool
+	SetsRead     bool
 	// Failed is the first stage the read failed in, 0 when it never did; a failed read is never undone.
 	Failed HEVCStage
+}
+
+// STRPS is a short-term reference picture set (7.4.8): the delta POCs before (S0) and after (S1) the picture, and
+// which of them it uses.
+type STRPS struct {
+	S0, S1       []int32
+	Used0, Used1 []bool
+}
+
+// NumDeltaPocs is the number of pictures in the set.
+func (r STRPS) NumDeltaPocs() int { return len(r.S0) + len(r.S1) }
+
+// SetReader is the bit source ParseSTRPS reads a set from: an SPS's or a slice header's.
+type SetReader interface {
+	Flag() bool
+	UE() uint32
+	UEMax(max uint32) uint32
+	Failed() bool
+}
+
+type spsSets struct{ *bits.Reader }
+
+func (r spsSets) Failed() bool { return r.Err }
+
+// ParseSTRPS reads st_ref_pic_set(idx) (7.3.7) against the sets before it; idx == num is a slice header's own set.
+// It reports false for a set out of the syntax's bounds or cut short.
+func ParseSTRPS(r SetReader, sets []STRPS, idx, num int) (STRPS, bool) {
+	var out STRPS
+	if idx != 0 && r.Flag() { // inter_ref_pic_set_prediction_flag
+		delta := 1
+		if idx == num {
+			d := r.UE() // delta_idx_minus1, kept unsigned: int(d)+1 went negative on 32 bits
+			if d >= uint32(idx) {
+				return out, false
+			}
+			delta = int(d) + 1
+		}
+		ref := sets[idx-delta]
+		sign := r.Flag()
+		abs := int32(r.UEMax(1<<15-1)) + 1 // abs_delta_rps_minus1, in 0..2^15-1
+		if r.Failed() || abs > 1<<15 {
+			return out, false
+		}
+		deltaRps := abs
+		if sign {
+			deltaRps = -abs
+		}
+		n := ref.NumDeltaPocs()
+		used := make([]bool, n+1)
+		use := make([]bool, n+1)
+		for j := 0; j <= n; j++ {
+			used[j] = r.Flag()
+			use[j] = true
+			if !used[j] {
+				use[j] = r.Flag()
+			}
+		}
+		neg := len(ref.S0)
+		for j := len(ref.S1) - 1; j >= 0; j-- {
+			if d := ref.S1[j] + deltaRps; d < 0 && use[neg+j] {
+				out.S0, out.Used0 = append(out.S0, d), append(out.Used0, used[neg+j])
+			}
+		}
+		if deltaRps < 0 && use[n] {
+			out.S0, out.Used0 = append(out.S0, deltaRps), append(out.Used0, used[n])
+		}
+		for j := 0; j < neg; j++ {
+			if d := ref.S0[j] + deltaRps; d < 0 && use[j] {
+				out.S0, out.Used0 = append(out.S0, d), append(out.Used0, used[j])
+			}
+		}
+		for j := neg - 1; j >= 0; j-- {
+			if d := ref.S0[j] + deltaRps; d > 0 && use[j] {
+				out.S1, out.Used1 = append(out.S1, d), append(out.Used1, used[j])
+			}
+		}
+		if deltaRps > 0 && use[n] {
+			out.S1, out.Used1 = append(out.S1, deltaRps), append(out.Used1, used[n])
+		}
+		for j := 0; j < len(ref.S1); j++ {
+			if d := ref.S1[j] + deltaRps; d > 0 && use[neg+j] {
+				out.S1, out.Used1 = append(out.S1, d), append(out.Used1, used[neg+j])
+			}
+		}
+		return out, !r.Failed() && out.NumDeltaPocs() <= 32
+	}
+	neg, pos := r.UE(), r.UE()
+	if neg > 16 || pos > 16 {
+		return out, false
+	}
+	var poc int32
+	for j := uint32(0); j < neg; j++ {
+		poc -= int32(r.UEMax(1<<15-1)) + 1 // delta_poc_s0_minus1
+		out.S0, out.Used0 = append(out.S0, poc), append(out.Used0, r.Flag())
+	}
+	poc = 0
+	for j := uint32(0); j < pos; j++ {
+		poc += int32(r.UEMax(1<<15-1)) + 1 // delta_poc_s1_minus1
+		out.S1, out.Used1 = append(out.S1, poc), append(out.Used1, r.Flag())
+	}
+	return out, !r.Failed()
+}
+
+// readSets reads, on r, the short-term sets, the long-term pictures and sps_temporal_mvp_enabled_flag for a slice
+// header.
+func (s *HEVCSPS) readSets(r *bits.Reader) {
+	n := r.UE() // num_short_term_ref_pic_sets
+	if r.Err || n > 64 {
+		return
+	}
+	for i := 0; i < int(n); i++ {
+		set, ok := ParseSTRPS(spsSets{r}, s.Sets, i, int(n))
+		if !ok {
+			return
+		}
+		s.Sets = append(s.Sets, set)
+	}
+	if s.LongTermRefs = r.Flag(); s.LongTermRefs {
+		lt := r.UE()
+		if lt > 32 {
+			return
+		}
+		for i := uint32(0); i < lt && !r.Err; i++ {
+			r.U(int(s.Log2MaxPicOrderCntLsbMinus4) + 4)
+			s.LongTermUsed = append(s.LongTermUsed, r.Flag())
+		}
+	}
+	s.TemporalMVP = r.Flag()
+	s.SetsRead = !r.Err
 }
 
 // Through reports whether every field up to the end of stage st read without failing.
@@ -88,9 +247,10 @@ func ParseHEVCSPS(rbsp []byte, bounded bool) HEVCSPS {
 		}
 	}
 	s.VPSID, s.MaxSubLayersMinus1, s.TemporalIDNesting = r.U(4), r.U(3), r.Flag()
-	r.U(32) // general profile_tier_level
-	r.U(32)
-	r.U(32)
+	head, compat := r.U(32), r.U(32) // general profile_tier_level
+	s.GeneralProfileIDC, s.GeneralProfileCompatibility = head>>24&0x1F, head<<8|compat>>24
+	r.U(24)
+	s.GeneralLevelIDC = r.U(8)
 	SkipSubLayers(r, s.MaxSubLayersMinus1)
 	s.ID = ue(15)
 	s.ChromaFormatIDC = ue(3)
@@ -101,7 +261,9 @@ func ParseHEVCSPS(rbsp []byte, bounded bool) HEVCSPS {
 	if s.ConformanceWindow = r.Flag(); s.ConformanceWindow {
 		s.ConfLeft, s.ConfRight, s.ConfTop, s.ConfBottom = r.UE(), r.UE(), r.UE(), r.UE()
 	}
-	s.BitDepthLumaMinus8, s.BitDepthChromaMinus8 = ue(8), ue(8)
+	s.BitDepthLumaMinus8 = ue(8)
+	stage(HEVCBitDepth)
+	s.BitDepthChromaMinus8 = ue(8)
 	s.Log2MaxPicOrderCntLsbMinus4 = ue(12)
 	from := s.MaxSubLayersMinus1
 	if r.Flag() { // sps_sub_layer_ordering_info_present_flag
@@ -110,6 +272,7 @@ func ParseHEVCSPS(rbsp []byte, bounded bool) HEVCSPS {
 	for i := from; i <= s.MaxSubLayersMinus1 && !r.Err; i++ {
 		r.UE() // sps_max_dec_pic_buffering_minus1
 		s.MaxNumReorderPics = r.UE()
+		s.SubLayerReorderPics = append(s.SubLayerReorderPics, s.MaxNumReorderPics)
 		r.UE() // sps_max_latency_increase_plus1
 	}
 	s.Log2MinLumaCodingBlockSizeMinus3 = ue(3)
@@ -125,14 +288,16 @@ func ParseHEVCSPS(rbsp []byte, bounded bool) HEVCSPS {
 			skipHEVCScalingLists(r)
 		}
 	}
-	r.U(1)        // amp_enabled_flag
-	r.U(1)        // sample_adaptive_offset_enabled_flag
+	r.U(1) // amp_enabled_flag
+	s.SAO = r.Flag()
 	if r.Flag() { // pcm_enabled_flag
 		r.U(8)
 		r.UE()
 		r.UE()
 		r.U(1)
 	}
+	sets := *r
+	s.readSets(&sets)
 	skipHEVCShortTermRPS(r, r.UEMax(64))
 	if r.Flag() { // long_term_ref_pics_present_flag
 		for n := r.UEMax(32); n > 0 && !r.Err; n-- {
@@ -205,26 +370,29 @@ func skipHEVCShortTermRPS(r *bits.Reader, num uint32) {
 // readHEVCVUI reads the VUI (E.2.1) through its timing.
 func readHEVCVUI(r *bits.Reader, s *HEVCSPS, stage func(HEVCStage)) {
 	if r.Flag() { // aspect_ratio_info_present_flag
-		if r.U(8) == 255 { // EXTENDED_SAR
-			r.U(32)
+		if s.AspectRatioIDC = r.U(8); s.AspectRatioIDC == 255 { // EXTENDED_SAR
+			s.SARWidth, s.SARHeight = r.U(16), r.U(16)
 		}
 	}
+	stage(HEVCAspect)
 	if r.Flag() { // overscan_info_present_flag
 		r.U(1)
 	}
-	if r.Flag() { // video_signal_type_present_flag
-		r.U(4)
-		if r.Flag() { // colour_description_present_flag
-			r.U(24)
+	if s.VideoSignalType = r.Flag(); s.VideoSignalType {
+		r.U(3) // video_format
+		s.FullRange = r.Flag()
+		if s.ColourDescription = r.Flag(); s.ColourDescription {
+			s.ColourPrimaries, s.TransferCharacteristics, s.MatrixCoefficients = r.U(8), r.U(8), r.U(8)
 		}
 	}
+	stage(HEVCColour)
 	if r.Flag() { // chroma_loc_info_present_flag
 		r.UE()
 		r.UE()
 	}
 	r.U(1) // neutral_chroma_indication_flag
-	s.FieldSeq = r.Flag()
-	r.U(1)        // frame_field_info_present_flag
+	s.FieldSeq, s.FrameFieldInfo = r.Flag(), r.Flag()
+	stage(HEVCFieldInfo)
 	if r.Flag() { // default_display_window_flag
 		r.UE()
 		r.UE()

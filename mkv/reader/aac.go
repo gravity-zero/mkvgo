@@ -2,6 +2,7 @@ package reader
 
 import (
 	"github.com/gravity-zero/mkvgo/internal/codec/aac"
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -53,11 +54,11 @@ var aacConfigChannels = [8]uint8{0, 1, 2, 3, 4, 5, 6, 8}
 // data is in no header; a probe that decodes a frame sees more. Safe on any
 // input: a truncated config yields its trustworthy front fields.
 func ParseAACConfig(asc []byte) AACConfig {
-	r := &bitReader{data: asc}
+	r := &bits.Reader{Data: asc}
 	aot := getAudioObjectType(r)
 	c := AACConfig{ObjectType: aot, CoreObjectType: aot, FrameLength: 1024}
 	baseRate := readSamplingFrequency(r)
-	cc := r.bits(4)
+	cc := r.U(4)
 
 	outputRate := float64(0)
 	explicitExt := false
@@ -68,7 +69,7 @@ func ParseAACConfig(asc []byte) AACConfig {
 		outputRate = readSamplingFrequency(r) // extensionSamplingFrequency
 		c.CoreObjectType = getAudioObjectType(r)
 		if c.CoreObjectType == 22 { // ER BSAC carries an extension channel config
-			r.bits(4)
+			r.U(4)
 		}
 	}
 
@@ -78,25 +79,25 @@ func ParseAACConfig(asc []byte) AACConfig {
 	// reader, then probe.
 	var pceChannels uint8
 	if !explicitExt && isGAObjectType(aot) && skipGASpecificConfig(r, aot, cc, &c.FrameLength, &pceChannels) {
-		if bitsLeft(r) >= 16 && r.bits(11) == 0x2b7 { // syncExtensionType: SBR
-			if getAudioObjectType(r) == 5 && r.bits(1) == 1 { // ext AOT SBR + sbrPresentFlag
+		if bitsLeft(r) >= 16 && r.U(11) == 0x2b7 { // syncExtensionType: SBR
+			if getAudioObjectType(r) == 5 && r.U(1) == 1 { // ext AOT SBR + sbrPresentFlag
 				c.SBR = true
-				outputRate = readSamplingFrequency(r)         // extensionSamplingFrequency
-				if bitsLeft(r) >= 12 && r.bits(11) == 0x548 { // syncExtensionType: PS
-					c.PS = r.bits(1) == 1 // psPresentFlag
+				outputRate = readSamplingFrequency(r)      // extensionSamplingFrequency
+				if bitsLeft(r) >= 12 && r.U(11) == 0x548 { // syncExtensionType: PS
+					c.PS = r.U(1) == 1 // psPresentFlag
 				}
 			}
 		}
 	}
 
-	if r.err || !c.SBR {
+	if r.Err || !c.SBR {
 		// A short/partial parse still yields the trustworthy front fields.
 		outputRate = 0
 	}
 	c.SampleRate = baseRate
 	c.OutputRate = outputRate
 	c.Channels = aacChannelsFrom(cc, c.PS)
-	if cc == 0 && !r.err {
+	if cc == 0 && !r.Err {
 		c.Channels = pceChannels
 		if c.PS && c.Channels == 1 {
 			c.Channels = 2
@@ -134,10 +135,10 @@ func aacProfileName(core uint32, sbr, ps bool) string {
 
 // readSamplingFrequency reads a 4-bit samplingFrequencyIndex (or the explicit
 // 24-bit rate when the index is 0xF) and returns the rate in Hz, 0 if reserved.
-func readSamplingFrequency(r *bitReader) float64 {
-	idx := r.bits(4)
+func readSamplingFrequency(r *bits.Reader) float64 {
+	idx := r.U(4)
 	if idx == 0xF {
-		return float64(r.bits(24))
+		return float64(r.U(24))
 	}
 	if idx >= uint32(len(aac.SampleRates)) {
 		return 0 // reserved
@@ -160,17 +161,17 @@ func aacChannelsFrom(cc uint32, ps bool) uint8 {
 
 // getAudioObjectType reads an AAC audioObjectType: 5 bits, or 5+6 (escape) when
 // the first five are all ones.
-func getAudioObjectType(r *bitReader) uint32 {
-	aot := r.bits(5)
+func getAudioObjectType(r *bits.Reader) uint32 {
+	aot := r.U(5)
 	if aot == 31 {
-		aot = 32 + r.bits(6)
+		aot = 32 + r.U(6)
 	}
 	return aot
 }
 
 // bitsLeft reports how many bits remain unread in r.
-func bitsLeft(r *bitReader) int {
-	return len(r.data)*8 - r.pos
+func bitsLeft(r *bits.Reader) int {
+	return len(r.Data)*8 - r.Pos
 }
 
 // isGAObjectType reports whether aot uses a GASpecificConfig (the General Audio
@@ -188,66 +189,66 @@ func isGAObjectType(aot uint32) bool {
 // channels of a channelConfiguration 0 counted from its program_config_element
 // into pceChannels. It returns false - and leaves the position unusable - when
 // the buffer runs out.
-func skipGASpecificConfig(r *bitReader, aot, cc uint32, frameLength *uint32, pceChannels *uint8) bool {
-	if r.bits(1) == 1 { // frameLengthFlag: 960-sample frames
+func skipGASpecificConfig(r *bits.Reader, aot, cc uint32, frameLength *uint32, pceChannels *uint8) bool {
+	if r.U(1) == 1 { // frameLengthFlag: 960-sample frames
 		*frameLength = 960
 	}
-	if r.bits(1) == 1 { // dependsOnCoreCoder
-		r.bits(14) // coreCoderDelay
+	if r.U(1) == 1 { // dependsOnCoreCoder
+		r.U(14) // coreCoderDelay
 	}
-	extensionFlag := r.bits(1)
+	extensionFlag := r.U(1)
 	if cc == 0 {
 		*pceChannels = pceChannelCount(r)
 	}
 	if aot == 6 || aot == 20 {
-		r.bits(3) // layerNr
+		r.U(3) // layerNr
 	}
 	if extensionFlag == 1 {
 		if aot == 22 {
-			r.bits(5 + 11) // numOfSubFrame + layer_length
+			r.U(5 + 11) // numOfSubFrame + layer_length
 		}
 		if aot == 17 || aot == 19 || aot == 20 || aot == 23 {
-			r.bits(3) // section/scalefactor/spectral data resilience flags
+			r.U(3) // section/scalefactor/spectral data resilience flags
 		}
-		r.bits(1) // extensionFlag3
+		r.U(1) // extensionFlag3
 	}
-	return !r.err
+	return !r.Err
 }
 
 // pceChannelCount walks a program_config_element (ISO/IEC 14496-3 §4.4.1.1)
 // and counts its channels: one per single channel or LFE element, two per
 // channel pair. Its byte alignment is relative to the AudioSpecificConfig's start.
-func pceChannelCount(r *bitReader) uint8 {
-	r.bits(4 + 2 + 4) // element_instance_tag, object_type, sampling_frequency_index
-	front, side, back := r.bits(4), r.bits(4), r.bits(4)
-	lfe, assoc, cc := r.bits(2), r.bits(3), r.bits(4)
+func pceChannelCount(r *bits.Reader) uint8 {
+	r.U(4 + 2 + 4) // element_instance_tag, object_type, sampling_frequency_index
+	front, side, back := r.U(4), r.U(4), r.U(4)
+	lfe, assoc, cc := r.U(2), r.U(3), r.U(4)
 	for range 2 { // mono, then stereo mixdown
-		if r.bits(1) == 1 {
-			r.bits(4)
+		if r.U(1) == 1 {
+			r.U(4)
 		}
 	}
-	if r.bits(1) == 1 { // matrix_mixdown_idx_present
-		r.bits(2 + 1)
+	if r.U(1) == 1 { // matrix_mixdown_idx_present
+		r.U(2 + 1)
 	}
 	ch := lfe
 	for range front + side + back {
-		ch += 1 + r.bits(1) // is_cpe
-		r.bits(4)           // element_tag_select
+		ch += 1 + r.U(1) // is_cpe
+		r.U(4)           // element_tag_select
 	}
 	skipBits(r, int(4*lfe+4*assoc+5*cc)) // tag selects; cc_element_is_ind_sw
-	skipBits(r, (8-r.pos%8)%8)           // byte_alignment
-	skipBits(r, 8*int(r.bits(8)))        // comment_field_bytes, then the comment
-	if r.err || ch > 255 {
+	skipBits(r, (8-r.Pos%8)%8)           // byte_alignment
+	skipBits(r, 8*int(r.U(8)))           // comment_field_bytes, then the comment
+	if r.Err || ch > 255 {
 		return 0
 	}
 	return uint8(ch)
 }
 
 // skipBits advances r by n bits, flagging a read past the end.
-func skipBits(r *bitReader, n int) {
-	r.pos += n
-	if r.pos > len(r.data)*8 {
-		r.err = true
+func skipBits(r *bits.Reader, n int) {
+	r.Pos += n
+	if r.Pos > len(r.Data)*8 {
+		r.Err = true
 	}
 }
 

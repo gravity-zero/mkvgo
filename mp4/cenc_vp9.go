@@ -16,7 +16,11 @@ package mp4
 // A frame with show_existing_frame==1 carries no compressed data at all
 // (it just repeats a previously decoded frame): the whole frame is clear.
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
+)
 
 // vp9Splitter is the stateful VP9 subsample splitter. It carries the last
 // frame width across a segment's samples, so an inter frame that reuses a
@@ -135,73 +139,73 @@ func vp9FrameSubsample(frame []byte, knownWidth int) (cencSubsample, int, error)
 	if len(frame) == 0 {
 		return cencSubsample{}, 0, errf("VP9 CENC: empty frame in sample")
 	}
-	r := &bitReader{data: frame}
-	if r.bits(2) != 2 {
+	r := &bits.Reader{Data: frame}
+	if r.U(2) != 2 {
 		return cencSubsample{}, 0, errf("VP9 CENC: bad frame_marker")
 	}
-	profile := byte(r.bits(1)) | byte(r.bits(1))<<1
+	profile := byte(r.U(1)) | byte(r.U(1))<<1
 	if profile == 3 {
-		r.bits(1) // reserved_zero
+		r.U(1) // reserved_zero
 	}
-	if r.bits(1) == 1 { // show_existing_frame: no compressed data at all
-		if r.err {
+	if r.U(1) == 1 { // show_existing_frame: no compressed data at all
+		if r.Err {
 			return cencSubsample{}, 0, errf("VP9 CENC: truncated frame header")
 		}
 		return vp9ClampSubsample(len(frame), len(frame)), 0, nil
 	}
-	frameType := r.bits(1)
-	showFrame := r.bits(1)
-	errorResilient := r.bits(1)
+	frameType := r.U(1)
+	showFrame := r.U(1)
+	errorResilient := r.U(1)
 
 	var newWidth int
 	if frameType == 0 { // KEY_FRAME
-		if r.bits(24) != 0x498342 {
+		if r.U(24) != 0x498342 {
 			return cencSubsample{}, 0, errf("VP9 CENC: bad frame sync code")
 		}
 		vp9ColorConfig(r, profile)
-		newWidth = int(r.bits(16)) + 1
-		r.bits(16) // frame_height_minus_1
+		newWidth = int(r.U(16)) + 1
+		r.U(16) // frame_height_minus_1
 		vp9RenderSize(r)
 	} else {
 		intraOnly := uint32(0)
 		if showFrame == 0 {
-			intraOnly = r.bits(1)
+			intraOnly = r.U(1)
 		}
 		if errorResilient == 0 {
-			r.bits(2) // reset_frame_context
+			r.U(2) // reset_frame_context
 		}
 		if intraOnly == 1 {
-			if r.bits(24) != 0x498342 {
+			if r.U(24) != 0x498342 {
 				return cencSubsample{}, 0, errf("VP9 CENC: bad frame sync code")
 			}
 			if profile > 0 {
 				vp9ColorConfig(r, profile)
 			}
-			r.bits(8) // refresh_frame_flags
-			newWidth = int(r.bits(16)) + 1
-			r.bits(16) // frame_height_minus_1
+			r.U(8) // refresh_frame_flags
+			newWidth = int(r.U(16)) + 1
+			r.U(16) // frame_height_minus_1
 			vp9RenderSize(r)
 		} else {
-			r.bits(8) // refresh_frame_flags
+			r.U(8) // refresh_frame_flags
 			for i := 0; i < 3; i++ {
-				r.bits(3) // ref_frame_idx
-				r.bits(1) // ref_frame_sign_bias
+				r.U(3) // ref_frame_idx
+				r.U(1) // ref_frame_sign_bias
 			}
 			w, err := vp9FrameSizeWithRefs(r, knownWidth)
 			if err != nil {
 				return cencSubsample{}, 0, err
 			}
 			newWidth = w
-			r.bits(1) // allow_high_precision_mv
+			r.U(1) // allow_high_precision_mv
 			vp9ReadInterpolationFilter(r)
 		}
 	}
 
 	if errorResilient == 0 {
-		r.bits(1) // refresh_frame_context
-		r.bits(1) // frame_parallel_decoding_mode
+		r.U(1) // refresh_frame_context
+		r.U(1) // frame_parallel_decoding_mode
 	}
-	r.bits(2) // frame_context_idx
+	r.U(2) // frame_context_idx
 
 	vp9LoopFilterParams(r)
 	vp9QuantizationParams(r)
@@ -209,12 +213,12 @@ func vp9FrameSubsample(frame []byte, knownWidth int) (cencSubsample, int, error)
 	if err := vp9TileInfo(r, newWidth); err != nil {
 		return cencSubsample{}, 0, err
 	}
-	r.bits(16) // header_size_in_bytes
+	r.U(16) // header_size_in_bytes
 
-	if r.err {
+	if r.Err {
 		return cencSubsample{}, 0, errf("VP9 CENC: truncated uncompressed header")
 	}
-	headerBytes := (int(r.pos) + 7) / 8
+	headerBytes := (r.Pos + 7) / 8
 	return vp9ClampSubsample(headerBytes, len(frame)), newWidth, nil
 }
 
@@ -241,28 +245,28 @@ func vp9ClampSubsample(clearLen, total int) cencSubsample {
 // vp9ColorConfig consumes color_config()'s bits (profile determines whether
 // ten_or_twelve_bit and the chroma subsampling flags are present); the
 // decoded values themselves are not needed here, only their bit width.
-func vp9ColorConfig(r *bitReader, profile byte) {
+func vp9ColorConfig(r *bits.Reader, profile byte) {
 	if profile >= 2 {
-		r.bits(1) // ten_or_twelve_bit
+		r.U(1) // ten_or_twelve_bit
 	}
 	const csRGB = 7
-	colorSpace := r.bits(3)
+	colorSpace := r.U(3)
 	if colorSpace != csRGB {
-		r.bits(1) // color_range
+		r.U(1) // color_range
 		if profile == 1 || profile == 3 {
-			r.bits(2) // subsampling_x, subsampling_y
-			r.bits(1) // reserved_zero
+			r.U(2) // subsampling_x, subsampling_y
+			r.U(1) // reserved_zero
 		}
 	} else if profile == 1 || profile == 3 {
-		r.bits(1) // reserved_zero
+		r.U(1) // reserved_zero
 	}
 }
 
 // vp9RenderSize consumes render_size()'s bits.
-func vp9RenderSize(r *bitReader) {
-	if r.bits(1) == 1 { // render_and_frame_size_different
-		r.bits(16) // render_width_minus_1
-		r.bits(16) // render_height_minus_1
+func vp9RenderSize(r *bits.Reader) {
+	if r.U(1) == 1 { // render_and_frame_size_different
+		r.U(16) // render_width_minus_1
+		r.U(16) // render_height_minus_1
 	}
 }
 
@@ -276,10 +280,10 @@ func vp9RenderSize(r *bitReader) {
 // none exists. A caller processing a full track in order and wanting exact
 // correctness across every sample would need to thread the last known width
 // through successive calls itself.
-func vp9FrameSizeWithRefs(r *bitReader, knownWidth int) (int, error) {
+func vp9FrameSizeWithRefs(r *bits.Reader, knownWidth int) (int, error) {
 	foundRef := false
 	for i := 0; i < 3; i++ {
-		if r.bits(1) == 1 {
+		if r.U(1) == 1 {
 			foundRef = true
 			break
 		}
@@ -291,39 +295,39 @@ func vp9FrameSizeWithRefs(r *bitReader, knownWidth int) (int, error) {
 		}
 		width = knownWidth
 	} else {
-		width = int(r.bits(16)) + 1
-		r.bits(16) // frame_height_minus_1
+		width = int(r.U(16)) + 1
+		r.U(16) // frame_height_minus_1
 	}
 	vp9RenderSize(r)
 	return width, nil
 }
 
 // vp9ReadInterpolationFilter consumes read_interpolation_filter()'s bits.
-func vp9ReadInterpolationFilter(r *bitReader) {
-	if r.bits(1) == 0 { // is_filter_switchable == 0
-		r.bits(2) // raw_interpolation_filter
+func vp9ReadInterpolationFilter(r *bits.Reader) {
+	if r.U(1) == 0 { // is_filter_switchable == 0
+		r.U(2) // raw_interpolation_filter
 	}
 }
 
 // vp9SignedValue consumes an su(n) value: n magnitude bits plus one sign bit.
-func vp9SignedValue(r *bitReader, n int) {
-	r.bits(n)
-	r.bits(1)
+func vp9SignedValue(r *bits.Reader, n int) {
+	r.U(n)
+	r.U(1)
 }
 
 // vp9LoopFilterParams consumes loop_filter_params()'s bits.
-func vp9LoopFilterParams(r *bitReader) {
-	r.bits(6)           // loop_filter_level
-	r.bits(3)           // loop_filter_sharpness
-	if r.bits(1) == 1 { // loop_filter_delta_enabled
-		if r.bits(1) == 1 { // loop_filter_delta_update
+func vp9LoopFilterParams(r *bits.Reader) {
+	r.U(6)           // loop_filter_level
+	r.U(3)           // loop_filter_sharpness
+	if r.U(1) == 1 { // loop_filter_delta_enabled
+		if r.U(1) == 1 { // loop_filter_delta_update
 			for i := 0; i < 4; i++ {
-				if r.bits(1) == 1 { // update_ref_delta
+				if r.U(1) == 1 { // update_ref_delta
 					vp9SignedValue(r, 6)
 				}
 			}
 			for i := 0; i < 2; i++ {
-				if r.bits(1) == 1 { // update_mode_delta
+				if r.U(1) == 1 { // update_mode_delta
 					vp9SignedValue(r, 6)
 				}
 			}
@@ -332,55 +336,55 @@ func vp9LoopFilterParams(r *bitReader) {
 }
 
 // vp9ReadDeltaQ consumes one read_delta_q()'s bits.
-func vp9ReadDeltaQ(r *bitReader) {
-	if r.bits(1) == 1 { // delta_coded
+func vp9ReadDeltaQ(r *bits.Reader) {
+	if r.U(1) == 1 { // delta_coded
 		vp9SignedValue(r, 4)
 	}
 }
 
 // vp9QuantizationParams consumes quantization_params()'s bits.
-func vp9QuantizationParams(r *bitReader) {
-	r.bits(8)        // base_q_idx
+func vp9QuantizationParams(r *bits.Reader) {
+	r.U(8)           // base_q_idx
 	vp9ReadDeltaQ(r) // delta_q_y_dc
 	vp9ReadDeltaQ(r) // delta_q_uv_dc
 	vp9ReadDeltaQ(r) // delta_q_uv_ac
 }
 
 // vp9ReadProb consumes one read_prob()'s bits.
-func vp9ReadProb(r *bitReader) {
-	if r.bits(1) == 1 { // prob_coded
-		r.bits(8)
+func vp9ReadProb(r *bits.Reader) {
+	if r.U(1) == 1 { // prob_coded
+		r.U(8)
 	}
 }
 
 // vp9SegmentationParams consumes segmentation_params()'s bits.
-func vp9SegmentationParams(r *bitReader) {
-	if r.bits(1) == 0 { // segmentation_enabled
+func vp9SegmentationParams(r *bits.Reader) {
+	if r.U(1) == 0 { // segmentation_enabled
 		return
 	}
-	if r.bits(1) == 1 { // segmentation_update_map
+	if r.U(1) == 1 { // segmentation_update_map
 		for i := 0; i < 7; i++ {
 			vp9ReadProb(r)
 		}
-		temporalUpdate := r.bits(1)
+		temporalUpdate := r.U(1)
 		for i := 0; i < 3; i++ {
 			if temporalUpdate == 1 {
 				vp9ReadProb(r)
 			}
 		}
 	}
-	if r.bits(1) == 1 { // segmentation_update_data
-		r.bits(1) // segmentation_abs_or_delta_update
+	if r.U(1) == 1 { // segmentation_update_data
+		r.U(1) // segmentation_abs_or_delta_update
 		featureBits := [4]int{8, 6, 2, 0}
 		featureSigned := [4]bool{true, true, false, false}
 		for i := 0; i < 8; i++ { // MAX_SEGMENTS
 			for j := 0; j < 4; j++ { // SEG_LVL_MAX
-				if r.bits(1) == 1 { // feature_enabled
+				if r.U(1) == 1 { // feature_enabled
 					if featureBits[j] > 0 {
-						r.bits(featureBits[j])
+						r.U(featureBits[j])
 					}
 					if featureSigned[j] {
-						r.bits(1) // feature_sign
+						r.U(1) // feature_sign
 					}
 				}
 			}
@@ -392,7 +396,7 @@ func vp9SegmentationParams(r *bitReader) {
 // earlier in uncompressed_header() by frame_size()/frame_size_with_refs())
 // to compute Sb64Cols, the same value the encoder used to bound
 // tile_cols_log2's range.
-func vp9TileInfo(r *bitReader, frameWidth int) error {
+func vp9TileInfo(r *bits.Reader, frameWidth int) error {
 	if frameWidth <= 0 {
 		return errf("VP9 CENC: tile_info needs a known frame width")
 	}
@@ -411,14 +415,14 @@ func vp9TileInfo(r *bitReader, frameWidth int) error {
 	maxLog2--
 	tileColsLog2 := minLog2
 	for tileColsLog2 < maxLog2 {
-		if r.bits(1) == 1 { // increment_tile_cols_log2
+		if r.U(1) == 1 { // increment_tile_cols_log2
 			tileColsLog2++
 		} else {
 			break
 		}
 	}
-	if r.bits(1) == 1 { // tile_rows_log2
-		r.bits(1) // increment_tile_rows_log2
+	if r.U(1) == 1 { // tile_rows_log2
+		r.U(1) // increment_tile_rows_log2
 	}
 	return nil
 }

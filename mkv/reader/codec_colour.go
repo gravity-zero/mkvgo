@@ -15,6 +15,7 @@ package reader
 
 import (
 	"github.com/gravity-zero/mkvgo/internal/codec/av1"
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
@@ -126,8 +127,8 @@ func cicpOrNil(v uint32) *uint16 {
 
 // spsRange converts an SPS/AV1 video_full_range_flag (0=limited, 1=full) to the
 // Matroska Range value (1=limited, 2=full) the colour mappers expect.
-func spsRange(fullRangeFlag uint32) *uint16 {
-	if fullRangeFlag == 1 {
+func spsRange(full bool) *uint16 {
+	if full {
 		return u16p(2)
 	}
 	return u16p(1)
@@ -246,8 +247,8 @@ func mpeg2Colour(cp []byte) *bitstreamColour {
 		if cp[i] != 0 || cp[i+1] != 0 || cp[i+2] != 1 || cp[i+3] != 0xB5 {
 			continue
 		}
-		r := &bitReader{data: cp[i+4:]}
-		switch r.bits(4) { // extension_start_code_identifier
+		r := &bits.Reader{Data: cp[i+4:]}
+		switch r.U(4) { // extension_start_code_identifier
 		case 1: // sequence extension: progressive_sequence 1 makes every frame progressive
 			if mpeg2SequenceExtension(r, bc) && bc.scanType == "" {
 				bc.scanType = "progressive"
@@ -256,9 +257,9 @@ func mpeg2Colour(cp []byte) *bitstreamColour {
 			if bc.determined {
 				continue
 			}
-			r.bits(3) // video_format
+			r.U(3) // video_format
 			p, t, m := readColourDescription(r)
-			if !r.err {
+			if !r.Err {
 				bc.primaries, bc.transfer, bc.matrix, bc.determined = p, t, m, true
 			}
 		}
@@ -272,11 +273,11 @@ func mpeg2Colour(cp []byte) *bitstreamColour {
 // mpeg2SequenceExtension reads the head of a sequence extension past its id: the
 // profile and level, then progressive_sequence, which it returns, then the chroma
 // format. The first extension read names the stream; MPEG-2 video is 8 bits.
-func mpeg2SequenceExtension(r *bitReader, bc *bitstreamColour) (progressive bool) {
-	pl := r.bits(8) // profile_and_level_indication
-	progressive = r.bit() == 1 && !r.err
-	chroma := r.bits(2)
-	if r.err || bc.profile != "" {
+func mpeg2SequenceExtension(r *bits.Reader, bc *bitstreamColour) (progressive bool) {
+	pl := r.U(8) // profile_and_level_indication
+	progressive = r.U(1) == 1 && !r.Err
+	chroma := r.U(2)
+	if r.Err || bc.profile != "" {
 		return progressive
 	}
 	bc.profile, bc.level = mpeg2ProfileLevel(pl)
@@ -314,79 +315,6 @@ func mpeg2ProfileLevel(pl uint32) (string, *uint16) {
 		return "High", level
 	}
 	return "", nil
-}
-
-// --- bit reader (MSB-first) with Exp-Golomb, over-read tracked in err ----------
-
-type bitReader struct {
-	data []byte
-	pos  int // bit position
-	err  bool
-}
-
-func (r *bitReader) bit() uint32 {
-	if r.pos >= len(r.data)*8 {
-		r.err = true
-		return 0
-	}
-	b := r.data[r.pos>>3]
-	v := uint32((b >> (7 - uint(r.pos&7))) & 1)
-	r.pos++
-	return v
-}
-
-func (r *bitReader) bits(n int) uint32 {
-	// A value never needs more than 32 bits; a larger n only ever comes from a
-	// forged length field, where looping n times would hang. Reject it.
-	if n < 0 || n > 32 {
-		r.err = true
-		return 0
-	}
-	var v uint32
-	for i := 0; i < n; i++ {
-		v = (v << 1) | r.bit()
-	}
-	return v
-}
-
-// ue reads an unsigned Exp-Golomb value (H.264/H.265 ue(v)).
-func (r *bitReader) ue() uint32 {
-	zeros := 0
-	for r.bit() == 0 {
-		if r.err {
-			return 0
-		}
-		zeros++
-		if zeros > 31 { // malformed: bail
-			r.err = true
-			return 0
-		}
-	}
-	if zeros == 0 {
-		return 0
-	}
-	return (1 << uint(zeros)) - 1 + r.bits(zeros)
-}
-
-// ueMax reads a ue(v) and flags err (returning 0) when it exceeds max. Loop
-// counts read from the bitstream go through this so a forged huge value cannot
-// make a parse loop spin billions of times - the classic bitstream hang/DoS.
-func (r *bitReader) ueMax(max uint32) uint32 {
-	v := r.ue()
-	if v > max {
-		r.err = true
-		return 0
-	}
-	return v
-}
-
-// se reads a signed Exp-Golomb value (se(v)).
-func (r *bitReader) se() int32 {
-	k := r.ue()
-	if k&1 == 1 {
-		return int32((k + 1) / 2)
-	}
-	return -int32(k / 2)
 }
 
 // nonEmpty reports whether bc carries at least one value worth returning.
@@ -484,237 +412,82 @@ func PictureSizeFromCodecPrivate(codec string, cp []byte) (width, height uint32,
 	return bc.width, bc.height, true
 }
 
+// parseAVCSPS is what the reader keeps of an H.264 SPS, read by the shared parser: nil unless every field through
+// the VUI's colour (the whole SPS when it has no VUI) read whole, the colour and bit depth coming from here alone.
 func parseAVCSPS(rbsp []byte) *bitstreamColour {
-	r := &bitReader{data: rbsp}
-	bc := &bitstreamColour{}
-	profileIDC := r.bits(8)
-	constraints := r.bits(8)       // constraint_set0..5 flags (bits 7..2) + reserved
-	bc.level = avcLevel(r.bits(8)) // level_idc (conventional level)
-	bc.avc.id = r.ue()             // seq_parameter_set_id
-	bc.profile = avcProfileName(profileIDC, constraints)
-
+	p := h26x.ParseAVCSPS(rbsp, false)
+	if (p.VUI && !p.ColourRead) || (!p.VUI && p.Failed != 0) || len(p.OffsetForRefFrame) > 255 {
+		return nil
+	}
+	bc := &bitstreamColour{level: avcLevel(p.LevelIDC), profile: avcProfileName(p.ProfileIDC, p.Constraints)}
 	bc.chroma = u16p(1) // Baseline/Main/Extended are always 4:2:0
-
-	high := false
-	switch profileIDC {
-	case 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135:
-		high = true
+	if p.ChromaFormatIDC <= 3 {
+		bc.chroma = u16p(uint16(p.ChromaFormatIDC))
 	}
-	if high {
-		cf := r.ue() // chroma_format_idc
-		if cf <= 3 {
-			bc.chroma = u16p(uint16(cf))
-		}
-		if cf == 3 {
-			bc.avc.separatePlanes = r.bit() == 1
-		}
-		bdl := r.ue() // bit_depth_luma_minus8
-		r.ue()        // bit_depth_chroma_minus8
-		bc.bitDepth = validBitDepth(bdl + 8)
-		r.bit() // qpprime_y_zero_transform_bypass_flag
-		if r.bit() == 1 {
-			n := 8
-			if cf == 3 {
-				n = 12
-			}
-			for i := 0; i < n; i++ {
-				if r.bit() == 1 {
-					size := 16
-					if i >= 6 {
-						size = 64
-					}
-					skipAVCScalingList(r, size)
-				}
-			}
-		}
+	if h26x.AVCHighProfile(p.ProfileIDC) {
+		bc.bitDepth = validBitDepth(p.BitDepthLumaMinus8 + 8)
 	}
-	bc.avc.frameNumBits = int(r.ue()) + 4 // log2_max_frame_num_minus4; the slice side bounds it
-	pocType := r.ue()
-	bc.avc.pocType = int(pocType)
-	switch pocType {
-	case 0:
-		bc.avc.pocLsbBits = int(r.ue()) + 4 // log2_max_pic_order_cnt_lsb_minus4
-	case 1:
-		bc.avc.deltaAlwaysZero = r.bit() == 1
-		r.se() // offset_for_non_ref_pic
-		bc.avc.offsetTopBottom = r.se()
-		for n := r.ueMax(255); n > 0; n-- {
-			r.se() // num_ref_frames_in_pic_order_cnt_cycle (≤255)
-		}
+	bc.avc = avcSPSInfo{
+		id: p.ID, separatePlanes: p.SeparateColourPlane, mbaff: p.MBAFF, fieldCoding: !p.FrameMbsOnly,
+		frameNumBits: int(p.Log2MaxFrameNumMinus4) + 4, pocType: int(p.PicOrderCntType), // the slice side bounds them
+		deltaAlwaysZero: p.DeltaPicOrderAlwaysZero, offsetTopBottom: p.OffsetForTopToBottomField,
 	}
-	r.ue()                       // max_num_ref_frames
-	r.bit()                      // gaps_in_frame_num_value_allowed_flag
-	widthMbs := r.ue() + 1       // pic_width_in_mbs_minus1
-	heightMapUnits := r.ue() + 1 // pic_height_in_map_units_minus1
-	frameMbsOnly := r.bit() == 1 // 1 → progressive
-	if frameMbsOnly {
-		bc.scanType = "progressive"
-	} else {
-		bc.avc.fieldCoding = true // allowed only: the slices say whether a picture is a field
-		bc.avc.mbaff = r.bit() == 1
+	if p.PicOrderCntType == 0 {
+		bc.avc.pocLsbBits = int(p.Log2MaxPicOrderCntLsbMinus4) + 4
 	}
-	r.bit() // direct_8x8_inference_flag
-	heightUnits := uint32(2)
-	if frameMbsOnly {
-		heightUnits = 1
+	heightUnits := uint32(2) // a field-coded SPS counts its height in field map units
+	if p.FrameMbsOnly {
+		bc.scanType, heightUnits = "progressive", 1
 	}
-	bc.width, bc.height = widthMbs*16, heightUnits*heightMapUnits*16
-	if r.bit() == 1 { // frame_cropping_flag: the crop is counted in chroma units
-		left, right, top, bottom := r.ue(), r.ue(), r.ue(), r.ue()
+	bc.width, bc.height = (p.PicWidthInMbsMinus1+1)*16, heightUnits*(p.PicHeightInMapUnitsMinus1+1)*16
+	if p.FrameCropping { // the crop is counted in chroma units
 		cropX, cropY := chromaSubsampling(bc.chroma)
-		bc.width, bc.height = croppedPicture(bc.width, bc.height, cropX*(left+right), cropY*heightUnits*(top+bottom))
+		bc.width, bc.height = croppedPicture(bc.width, bc.height, cropX*(p.CropLeft+p.CropRight), cropY*heightUnits*(p.CropTop+p.CropBottom))
 	}
-	if r.bit() == 1 { // vui_parameters_present_flag
-		parseAVCVUI(r, bc)
+	if p.VUI {
+		avcVUI(&p, bc)
 	}
-	// AVC colour and bit depth come from the bitstream itself, so a parse error
-	// makes the whole result untrustworthy - discard it and fall back to nil.
-	if r.err || !bc.nonEmpty() {
+	if !bc.nonEmpty() {
 		return nil
 	}
 	return bc
 }
 
-func parseAVCVUI(r *bitReader, bc *bitstreamColour) {
-	if r.bit() == 1 { // aspect_ratio_info_present_flag
-		readVUIAspectRatio(r, bc)
-	}
-	if r.bit() == 1 { // overscan_info_present_flag
-		r.bit()
-	}
-	if r.bit() == 1 { // video_signal_type_present_flag
-		r.bits(3) // video_format
-		full := r.bit()
-		p, t, m := readColourDescription(r)
-		if r.err {
-			return // do not commit partially-read colour
-		}
-		bc.rng = spsRange(full)
-		bc.primaries, bc.transfer, bc.matrix = p, t, m
-	}
-	if !r.err {
-		bc.determined = true // VUI colour signalling parsed (explicit, or confirmed unspecified)
-	}
-	vuiTiming(*r, bc, false)
-}
-
-// avcVUIPicTiming reads, after the VUI timing, what a picture timing SEI needs:
-// the HRD delay lengths and pic_struct_present_flag. A VUI cut short leaves
-// picStruct false.
-func avcVUIPicTiming(r *bitReader, bc *bitstreamColour) {
-	nal := r.bit() == 1
-	if nal {
-		bc.avc.cpbLen, bc.avc.dpbLen = avcHRDDelayLengths(r)
-	}
-	vcl := r.bit() == 1
-	if vcl {
-		c, d := avcHRDDelayLengths(r)
-		if !nal {
-			bc.avc.cpbLen, bc.avc.dpbLen = c, d
-		}
-	}
-	if nal || vcl {
-		r.bit() // low_delay_hrd_flag
-	}
-	ps := r.bit() == 1
-	if !r.err {
-		bc.avc.cpbDpbDelays = nal || vcl
-		bc.avc.picStruct = ps
-	}
-}
-
-// avcHRDDelayLengths reads hrd_parameters() and returns the widths of
-// cpb_removal_delay and dpb_output_delay.
-func avcHRDDelayLengths(r *bitReader) (cpb, dpb int) {
-	n := r.ueMax(31) + 1 // cpb_cnt_minus1
-	r.bits(8)            // bit_rate_scale, cpb_size_scale
-	for i := uint32(0); i < n && !r.err; i++ {
-		r.ue()  // bit_rate_value_minus1
-		r.ue()  // cpb_size_value_minus1
-		r.bit() // cbr_flag
-	}
-	r.bits(5) // initial_cpb_removal_delay_length_minus1
-	cpb = int(r.bits(5)) + 1
-	dpb = int(r.bits(5)) + 1
-	r.bits(5) // time_offset_length
-	return cpb, dpb
-}
-
-// vuiTiming reads the VUI timing after the colour on a copy of r, so a VUI cut short there loses nothing read before; hevc says which layout.
-func vuiTiming(r bitReader, bc *bitstreamColour, hevc bool) {
-	if r.err {
-		return
-	}
-	if r.bit() == 1 { // chroma_loc_info_present_flag
-		r.ue()
-		r.ue()
-	}
-	if hevc {
-		r.bit() // neutral_chroma_indication_flag
-		fieldSeq, ffi := r.bit() == 1, r.bit() == 1
-		if !r.err {
-			bc.hevcFieldSeq, bc.hevcFrameFieldInfo = fieldSeq, ffi
-		}
-		if r.bit() == 1 { // default_display_window_flag
-			r.ue()
-			r.ue()
-			r.ue()
-			r.ue()
-		}
-	}
-	if r.bit() == 1 { // timing_info_present_flag: an H.264 frame lasts 2 ticks, an HEVC picture 1
-		units, scale := r.bits(32), r.bits(32)
-		bc.fpsFixed = hevc || r.bit() == 1 // fixed_frame_rate_flag: without it an H.264 timing may be a mere clock
-		if !r.err && units > 0 && scale > 0 {
-			bc.fpsNum, bc.fpsDen = scale, units
-			if !hevc {
-				bc.fpsDen = 2 * units
-			}
-		}
-	}
-	if !hevc && !r.err {
-		avcVUIPicTiming(&r, bc)
-	}
-}
-
-// readVUIAspectRatio reads aspect_ratio_idc (after aspect_ratio_info_present_flag)
-// and records the sample aspect ratio: Table E-1 for idc 1-16, or the inline
-// sar_width:sar_height for Extended_SAR (255). This is the most common way H.264
-// signals SAR, and it lives in the avcC's SPS, so it is read head-only.
-func readVUIAspectRatio(r *bitReader, bc *bitstreamColour) {
-	idc := r.bits(8)
+// avcVUI keeps the VUI of p: the aspect ratio and the colour, read whole, then the timing and what a picture
+// timing SEI needs, each kept only when the read reached its end.
+func avcVUI(p *h26x.AVCSPS, bc *bitstreamColour) {
 	switch {
-	case idc == 255: // Extended_SAR
-		w := r.bits(16)
-		h := r.bits(16)
-		if !r.err {
-			bc.sarWidth, bc.sarHeight = w, h
+	case p.AspectRatioIDC == 255: // Extended_SAR
+		bc.sarWidth, bc.sarHeight = p.SARWidth, p.SARHeight
+	case p.AspectRatioIDC >= 1 && p.AspectRatioIDC <= 16: // Table E-1
+		bc.sarWidth, bc.sarHeight = uint32(avcSAR[p.AspectRatioIDC][0]), uint32(avcSAR[p.AspectRatioIDC][1])
+	}
+	if p.VideoSignalType {
+		bc.rng = spsRange(p.FullRange)
+		if p.ColourDescription {
+			bc.primaries, bc.transfer, bc.matrix = cicpOrNil(p.ColourPrimaries), cicpOrNil(p.TransferCharacteristics), cicpOrNil(p.MatrixCoefficients)
 		}
-	case idc >= 1 && idc <= 16:
-		bc.sarWidth = uint32(avcSAR[idc][0])
-		bc.sarHeight = uint32(avcSAR[idc][1])
+	}
+	bc.determined = true // VUI colour signalling parsed (explicit, or confirmed unspecified)
+	if p.TimingInfo {    // an H.264 frame lasts 2 ticks
+		bc.fpsFixed = p.FixedFrameRate // without it the timing may be a mere clock
+		if p.Through(h26x.AVCTiming) && p.NumUnitsInTick > 0 && p.TimeScale > 0 {
+			bc.fpsNum, bc.fpsDen = p.TimeScale, 2*p.NumUnitsInTick
+		}
+	}
+	if p.PicStructRead { // a VUI cut short before leaves picStruct false
+		bc.avc.cpbDpbDelays, bc.avc.picStruct = p.NalHRD || p.VclHRD, p.PicStruct
+		bc.avc.cpbLen, bc.avc.dpbLen = p.CpbRemovalDelayLength, p.DpbOutputDelayLength
 	}
 }
 
 // readColourDescription reads colour_primaries/transfer/matrix when
 // colour_description_present_flag is set, returning nil pointers otherwise.
-func readColourDescription(r *bitReader) (primaries, transfer, matrix *uint16) {
-	if r.bit() != 1 { // colour_description_present_flag
+func readColourDescription(r *bits.Reader) (primaries, transfer, matrix *uint16) {
+	if r.U(1) != 1 { // colour_description_present_flag
 		return nil, nil, nil
 	}
-	return cicpOrNil(r.bits(8)), cicpOrNil(r.bits(8)), cicpOrNil(r.bits(8))
-}
-
-func skipAVCScalingList(r *bitReader, size int) {
-	last, next := 8, 8
-	for j := 0; j < size; j++ {
-		if next != 0 {
-			next = (last + int(r.se()) + 256) % 256
-		}
-		if next != 0 {
-			last = next
-		}
-	}
+	return cicpOrNil(r.U(8)), cicpOrNil(r.U(8)), cicpOrNil(r.U(8))
 }
 
 // avcProfileName is the conventional prober spelling of an H.264 profile.
@@ -839,205 +612,55 @@ func hevcScanType(constraint0 byte) string {
 	return ""
 }
 
+// parseHEVCSPS completes bc from an HEVC SPS read by the shared parser. It keeps each field the read reached: the
+// level, the chroma format and the picture size as read, the bit depth, the VUI's aspect ratio, colour, field
+// flags and timing each only when the read had not failed by its end.
 func parseHEVCSPS(rbsp []byte, bc *bitstreamColour) {
-	r := &bitReader{data: rbsp}
-	r.bits(4) // sps_video_parameter_set_id
-	maxSub := r.bits(3)
-	r.bit() // sps_temporal_id_nesting_flag
-	skipHEVCProfileTierLevel(r, maxSub, bc)
-	r.ue() // sps_seq_parameter_set_id
-	cf := r.ue()
-	if cf <= 3 {
-		bc.chroma = u16p(uint16(cf))
+	p := h26x.ParseHEVCSPS(rbsp, false)
+	bc.level = hevcLevel(p.GeneralLevelIDC) // conventional level, 30×level
+	if p.ChromaFormatIDC <= 3 {
+		bc.chroma = u16p(uint16(p.ChromaFormatIDC))
 	}
-	if cf == 3 {
-		r.bit() // separate_colour_plane_flag
-	}
-	bc.width = r.ue()  // pic_width_in_luma_samples
-	bc.height = r.ue() // pic_height_in_luma_samples
-	if r.bit() == 1 {  // conformance_window_flag: the window is counted in chroma units
-		left, right, top, bottom := r.ue(), r.ue(), r.ue(), r.ue()
+	bc.width, bc.height = p.PicWidth, p.PicHeight
+	if p.ConformanceWindow { // the window is counted in chroma units
 		cropX, cropY := chromaSubsampling(bc.chroma)
-		bc.width, bc.height = croppedPicture(bc.width, bc.height, cropX*(left+right), cropY*(top+bottom))
+		bc.width, bc.height = croppedPicture(bc.width, bc.height, cropX*(p.ConfLeft+p.ConfRight), cropY*(p.ConfTop+p.ConfBottom))
 	}
-	if d := r.ue(); !r.err { // bit_depth_luma_minus8: the stream's own, over the hvcC header's
-		bc.bitDepth, bc.spsDepth = validBitDepth(d+8), true
+	if p.Through(h26x.HEVCBitDepth) { // the stream's own, over the hvcC header's
+		bc.bitDepth, bc.spsDepth = validBitDepth(p.BitDepthLumaMinus8+8), true
 	}
-	r.ue() // bit_depth_chroma_minus8
-	log2PocLsb := r.ue() + 4
-	subOrdering := r.bit()
-	start := maxSub
-	if subOrdering == 1 {
-		start = 0
-	}
-	for i := start; i <= maxSub; i++ {
-		r.ue()
-		r.ue()
-		r.ue()
-	}
-	r.ue()            // log2_min_luma_coding_block_size_minus3
-	r.ue()            // log2_diff_max_min_luma_coding_block_size
-	r.ue()            // log2_min_luma_transform_block_size_minus2
-	r.ue()            // log2_diff_max_min_luma_transform_block_size
-	r.ue()            // max_transform_hierarchy_depth_inter
-	r.ue()            // max_transform_hierarchy_depth_intra
-	if r.bit() == 1 { // scaling_list_enabled_flag
-		if r.bit() == 1 { // sps_scaling_list_data_present_flag
-			skipHEVCScalingListData(r)
-		}
-	}
-	r.bit()           // amp_enabled_flag
-	r.bit()           // sample_adaptive_offset_enabled_flag
-	if r.bit() == 1 { // pcm_enabled_flag
-		r.bits(4)
-		r.bits(4)
-		r.ue()
-		r.ue()
-		r.bit()
-	}
-	skipHEVCShortTermRPS(r, r.ue())
-	if r.bit() == 1 { // long_term_ref_pics_present_flag
-		for n := r.ueMax(64); n > 0; n-- { // num_long_term_ref_pics_sps (≤32)
-			r.bits(int(log2PocLsb)) // lt_ref_pic_poc_lsb_sps (log2PocLsb ≤ 16; bits() guards)
-			r.bit()                 // used_by_curr_pic_lt_sps_flag
-		}
-	}
-	r.bit()           // sps_temporal_mvp_enabled_flag
-	r.bit()           // strong_intra_smoothing_enabled_flag
-	if r.bit() == 1 { // vui_parameters_present_flag
-		parseHEVCVUI(r, bc)
-	}
-}
-
-func skipHEVCProfileTierLevel(r *bitReader, maxSub uint32, bc *bitstreamColour) {
-	// general profile/tier/level: 2+1+5 +32 +4 +44 +8 = 96 bits.
-	r.bits(8)                       // profile_space(2) tier(1) profile_idc(5)
-	r.bits(32)                      // general_profile_compatibility_flags
-	r.bits(32)                      // 4 source flags + 28 of the 44 reserved
-	r.bits(16)                      // remaining 16 of reserved (4+44 = 48 total -> 32+16)
-	bc.level = hevcLevel(r.bits(8)) // general_level_idc (conventional level, 30×level)
-	prof := make([]uint32, maxSub)
-	lvl := make([]uint32, maxSub)
-	for i := uint32(0); i < maxSub; i++ {
-		prof[i] = r.bit()
-		lvl[i] = r.bit()
-	}
-	if maxSub > 0 {
-		for i := maxSub; i < 8; i++ {
-			r.bits(2) // reserved_zero_2bits
-		}
-	}
-	for i := uint32(0); i < maxSub; i++ {
-		if prof[i] == 1 {
-			r.bits(32)
-			r.bits(32)
-			r.bits(24) // 88-bit sub-layer profile block (32+32+24)
-		}
-		if lvl[i] == 1 {
-			r.bits(8)
-		}
-	}
-}
-
-func skipHEVCScalingListData(r *bitReader) {
-	for sizeID := 0; sizeID < 4; sizeID++ {
-		step := 1
-		if sizeID == 3 {
-			step = 3
-		}
-		for matrixID := 0; matrixID < 6; matrixID += step {
-			if r.bit() == 0 { // scaling_list_pred_mode_flag == 0
-				r.ue() // scaling_list_pred_matrix_id_delta
-				continue
-			}
-			coef := 64
-			if c := 1 << uint(4+(sizeID<<1)); c < 64 {
-				coef = c
-			}
-			if sizeID > 1 {
-				r.se() // scaling_list_dc_coef_minus8
-			}
-			for i := 0; i < coef; i++ {
-				r.se() // scaling_list_delta_coef
-			}
-			if r.err {
-				return
-			}
-		}
-	}
-}
-
-func skipHEVCShortTermRPS(r *bitReader, num uint32) {
-	if num > 64 { // SPS allows up to 64 short-term RPS
-		r.err = true
+	if !p.VUI {
 		return
 	}
-	numDelta := make([]uint32, num)
-	for idx := uint32(0); idx < num; idx++ {
-		inter := uint32(0)
-		if idx != 0 {
-			inter = r.bit()
+	switch {
+	case p.AspectRatioIDC == 255: // EXTENDED_SAR
+		if p.Through(h26x.HEVCAspect) {
+			bc.sarWidth, bc.sarHeight = p.SARWidth, p.SARHeight
 		}
-		if inter == 1 {
-			r.bit() // delta_rps_sign
-			r.ue()  // abs_delta_rps_minus1
-			ref := numDelta[idx-1]
-			var keep uint32
-			for j := uint32(0); j <= ref; j++ {
-				used := r.bit()
-				useDelta := uint32(1)
-				if used == 0 {
-					useDelta = r.bit()
-				}
-				if used == 1 || useDelta == 1 {
-					keep++
-				}
-			}
-			numDelta[idx] = keep
+	case p.AspectRatioIDC >= 1 && p.AspectRatioIDC <= 16: // Table E-1
+		bc.sarWidth, bc.sarHeight = uint32(avcSAR[p.AspectRatioIDC][0]), uint32(avcSAR[p.AspectRatioIDC][1])
+	}
+	if !p.Through(h26x.HEVCColour) {
+		return // do not commit partially-read colour
+	}
+	if p.VideoSignalType {
+		bc.rng = spsRange(p.FullRange)
+		if p.ColourDescription {
+			bc.primaries, bc.transfer, bc.matrix = cicpOrNil(p.ColourPrimaries), cicpOrNil(p.TransferCharacteristics), cicpOrNil(p.MatrixCoefficients)
 		} else {
-			neg := r.ue()
-			pos := r.ue()
-			if neg > 1024 || pos > 1024 {
-				r.err = true
-				return
-			}
-			numDelta[idx] = neg + pos
-			for i := uint32(0); i < neg; i++ {
-				r.ue()
-				r.bit()
-			}
-			for i := uint32(0); i < pos; i++ {
-				r.ue()
-				r.bit()
-			}
-		}
-		if r.err {
-			return
+			bc.primaries, bc.transfer, bc.matrix = nil, nil, nil
 		}
 	}
-}
-
-func parseHEVCVUI(r *bitReader, bc *bitstreamColour) {
-	if r.bit() == 1 { // aspect_ratio_info_present_flag
-		readVUIAspectRatio(r, bc)
+	bc.determined = true // VUI colour signalling parsed (explicit, or confirmed unspecified)
+	if p.Through(h26x.HEVCFieldInfo) {
+		bc.hevcFieldSeq, bc.hevcFrameFieldInfo = p.FieldSeq, p.FrameFieldInfo
 	}
-	if r.bit() == 1 { // overscan_info_present_flag
-		r.bit()
-	}
-	if r.bit() == 1 { // video_signal_type_present_flag
-		r.bits(3) // video_format
-		full := r.bit()
-		p, t, m := readColourDescription(r)
-		if r.err {
-			return // do not commit partially-read colour
+	if p.TimingInfo { // an HEVC picture lasts 1 tick, at a fixed rate
+		bc.fpsFixed = true
+		if p.Through(h26x.HEVCTiming) && p.NumUnitsInTick > 0 && p.TimeScale > 0 {
+			bc.fpsNum, bc.fpsDen = p.TimeScale, p.NumUnitsInTick
 		}
-		bc.rng = spsRange(full)
-		bc.primaries, bc.transfer, bc.matrix = p, t, m
 	}
-	if !r.err {
-		bc.determined = true // VUI colour signalling parsed (explicit, or confirmed unspecified)
-	}
-	vuiTiming(*r, bc, true)
 }
 
 func hevcProfileName(profileIDC byte) string {
@@ -1117,109 +740,109 @@ func parseAV1OBUs(b []byte, seqProfile uint32, bc *bitstreamColour) {
 }
 
 func parseAV1SeqHeader(payload []byte, seqProfile uint32, bc *bitstreamColour) {
-	r := &bitReader{data: payload}
-	r.bits(3) // seq_profile
-	r.bit()   // still_picture
-	reduced := r.bit()
+	r := &bits.Reader{Data: payload}
+	r.U(3) // seq_profile
+	r.U(1) // still_picture
+	reduced := r.U(1)
 	if reduced == 1 {
-		bc.level = av1Level(r.bits(5)) // seq_level_idx[0]
+		bc.level = av1Level(r.U(5)) // seq_level_idx[0]
 	} else {
-		timing := r.bit()
+		timing := r.U(1)
 		decoderModel := uint32(0)
 		bufDelayLen := uint32(0) // buffer_delay_length_minus_1 + 1: sizes each operating point's decoder parameters
 		if timing == 1 {
-			r.bits(32)        // num_units_in_display_tick
-			r.bits(32)        // time_scale
-			if r.bit() == 1 { // equal_picture_interval
-				r.uvlc() // num_ticks_per_picture_minus_1
+			r.U(32)          // num_units_in_display_tick
+			r.U(32)          // time_scale
+			if r.U(1) == 1 { // equal_picture_interval
+				r.UVLC() // num_ticks_per_picture_minus_1
 			}
-			decoderModel = r.bit()
+			decoderModel = r.U(1)
 			if decoderModel == 1 {
-				bufDelayLen = r.bits(5) + 1
-				r.bits(32) // num_units_in_decoding_tick
-				r.bits(5)  // buffer_removal_time_length_minus_1
-				r.bits(5)  // frame_presentation_time_length_minus_1
+				bufDelayLen = r.U(5) + 1
+				r.U(32) // num_units_in_decoding_tick
+				r.U(5)  // buffer_removal_time_length_minus_1
+				r.U(5)  // frame_presentation_time_length_minus_1
 			}
 		}
-		initialDisplayDelay := r.bit()
-		opCnt := r.bits(5) + 1
+		initialDisplayDelay := r.U(1)
+		opCnt := r.U(5) + 1
 		for i := uint32(0); i < opCnt; i++ {
-			r.bits(12) // operating_point_idc
-			levelIdx := r.bits(5)
+			r.U(12) // operating_point_idc
+			levelIdx := r.U(5)
 			if i == 0 {
 				bc.level = av1Level(levelIdx) // seq_level_idx[0] (conventional level)
 			}
 			if levelIdx > 7 {
-				r.bit() // seq_tier
+				r.U(1) // seq_tier
 			}
 			if decoderModel == 1 {
-				if r.bit() == 1 { // decoder_model_present_for_this_op
+				if r.U(1) == 1 { // decoder_model_present_for_this_op
 					// operating_parameters_info: decoder_buffer_delay, encoder_buffer_delay (bufDelayLen bits each),
 					// low_delay_mode_flag. The colour config follows the operating points: bailing here lost it.
-					r.bits(int(bufDelayLen))
-					r.bits(int(bufDelayLen))
-					r.bit()
+					r.U(int(bufDelayLen))
+					r.U(int(bufDelayLen))
+					r.U(1)
 				}
 			}
 			if initialDisplayDelay == 1 {
-				if r.bit() == 1 { // initial_display_delay_present_for_this_op
-					r.bits(4) // initial_display_delay_minus_1
+				if r.U(1) == 1 { // initial_display_delay_present_for_this_op
+					r.U(4) // initial_display_delay_minus_1
 				}
 			}
-			if r.err {
+			if r.Err {
 				return
 			}
 		}
 	}
-	fwBits := r.bits(4) + 1
-	fhBits := r.bits(4) + 1
-	r.bits(int(fwBits)) // max_frame_width_minus_1
-	r.bits(int(fhBits)) // max_frame_height_minus_1
+	fwBits := r.U(4) + 1
+	fhBits := r.U(4) + 1
+	r.U(int(fwBits)) // max_frame_width_minus_1
+	r.U(int(fhBits)) // max_frame_height_minus_1
 	frameIDs := uint32(0)
 	if reduced == 0 {
-		frameIDs = r.bit()
+		frameIDs = r.U(1)
 	}
 	if frameIDs == 1 {
-		r.bits(4) // delta_frame_id_length_minus_2
-		r.bits(3) // additional_frame_id_length_minus_1
+		r.U(4) // delta_frame_id_length_minus_2
+		r.U(3) // additional_frame_id_length_minus_1
 	}
-	r.bit() // use_128x128_superblock
-	r.bit() // enable_filter_intra
-	r.bit() // enable_intra_edge_filter
+	r.U(1) // use_128x128_superblock
+	r.U(1) // enable_filter_intra
+	r.U(1) // enable_intra_edge_filter
 	if reduced == 0 {
-		r.bit() // enable_interintra_compound
-		r.bit() // enable_masked_compound
-		r.bit() // enable_warped_motion
-		r.bit() // enable_dual_filter
-		enableOrderHint := r.bit()
+		r.U(1) // enable_interintra_compound
+		r.U(1) // enable_masked_compound
+		r.U(1) // enable_warped_motion
+		r.U(1) // enable_dual_filter
+		enableOrderHint := r.U(1)
 		if enableOrderHint == 1 {
-			r.bit() // enable_jnt_comp
-			r.bit() // enable_ref_frame_mvs
+			r.U(1) // enable_jnt_comp
+			r.U(1) // enable_ref_frame_mvs
 		}
 		var forceScreen uint32 = 2 // SELECT_SCREEN_CONTENT_TOOLS
-		if r.bit() == 0 {          // seq_choose_screen_content_tools == 0
-			forceScreen = r.bit()
+		if r.U(1) == 0 {           // seq_choose_screen_content_tools == 0
+			forceScreen = r.U(1)
 		}
 		if forceScreen > 0 {
-			if r.bit() == 0 { // seq_choose_integer_mv == 0
-				r.bit() // seq_force_integer_mv
+			if r.U(1) == 0 { // seq_choose_integer_mv == 0
+				r.U(1) // seq_force_integer_mv
 			}
 		}
 		if enableOrderHint == 1 {
-			r.bits(3) // order_hint_bits_minus_1
+			r.U(3) // order_hint_bits_minus_1
 		}
 	}
-	r.bit() // enable_superres
-	r.bit() // enable_cdef
-	r.bit() // enable_restoration
+	r.U(1) // enable_superres
+	r.U(1) // enable_cdef
+	r.U(1) // enable_restoration
 	parseAV1ColorConfig(r, seqProfile, bc)
 }
 
-func parseAV1ColorConfig(r *bitReader, seqProfile uint32, bc *bitstreamColour) {
-	highBitDepth := r.bit()
+func parseAV1ColorConfig(r *bits.Reader, seqProfile uint32, bc *bitstreamColour) {
+	highBitDepth := r.U(1)
 	var bitDepth uint32 = 8
 	if seqProfile == 2 && highBitDepth == 1 {
-		if r.bit() == 1 { // twelve_bit
+		if r.U(1) == 1 { // twelve_bit
 			bitDepth = 12
 		} else {
 			bitDepth = 10
@@ -1229,15 +852,15 @@ func parseAV1ColorConfig(r *bitReader, seqProfile uint32, bc *bitstreamColour) {
 	}
 	mono := uint32(0)
 	if seqProfile != 1 {
-		mono = r.bit()
+		mono = r.U(1)
 	}
 	var cp, tc, mc uint32 = 2, 2, 2 // UNSPECIFIED
-	if r.bit() == 1 {               // color_description_present_flag
-		cp = r.bits(8)
-		tc = r.bits(8)
-		mc = r.bits(8)
+	if r.U(1) == 1 {                // color_description_present_flag
+		cp = r.U(8)
+		tc = r.U(8)
+		mc = r.U(8)
 	}
-	if r.err {
+	if r.Err {
 		return
 	}
 	bc.determined = true // AV1 always carries color_config; it has now been read
@@ -1247,7 +870,7 @@ func parseAV1ColorConfig(r *bitReader, seqProfile uint32, bc *bitstreamColour) {
 	bc.matrix = cicpOrNil(mc)
 	if mono == 1 {
 		bc.chroma = u16p(0) // monochrome
-		bc.rng = spsRange(r.bit())
+		bc.rng = spsRange(r.Flag())
 		return
 	}
 	if cp == 1 && tc == 13 && mc == 0 {
@@ -1255,7 +878,7 @@ func parseAV1ColorConfig(r *bitReader, seqProfile uint32, bc *bitstreamColour) {
 		bc.rng = u16p(2)    // full range implied
 		return
 	}
-	bc.rng = spsRange(r.bit()) // color_range
+	bc.rng = spsRange(r.Flag()) // color_range
 	// Chroma subsampling per seq_profile (AV1 spec 5.5.2): profile 0 is always
 	// 4:2:0, profile 1 always 4:4:4; profile 2 carries it (4:2:2, or explicit at
 	// 12-bit).
@@ -1266,10 +889,10 @@ func parseAV1ColorConfig(r *bitReader, seqProfile uint32, bc *bitstreamColour) {
 		bc.chroma = u16p(3)
 	default: // profile 2
 		if bitDepth == 12 {
-			sx := r.bit()
+			sx := r.U(1)
 			sy := uint32(0)
 			if sx == 1 {
-				sy = r.bit()
+				sy = r.U(1)
 			}
 			switch {
 			case sx == 1 && sy == 1:
@@ -1283,23 +906,6 @@ func parseAV1ColorConfig(r *bitReader, seqProfile uint32, bc *bitstreamColour) {
 			bc.chroma = u16p(2) // 4:2:2
 		}
 	}
-}
-
-func (r *bitReader) uvlc() uint32 {
-	zeros := 0
-	for r.bit() == 0 {
-		if r.err {
-			return 0
-		}
-		zeros++
-		if zeros >= 32 {
-			return 0xffffffff
-		}
-	}
-	if zeros == 0 {
-		return 0
-	}
-	return r.bits(zeros) + (1 << uint(zeros)) - 1
 }
 
 func av1ProfileName(p uint32) string {
@@ -1356,7 +962,7 @@ func vp9Colour(cp []byte) *bitstreamColour {
 	bc.primaries = u16p(uint16(b[3]))
 	bc.transfer = u16p(uint16(b[4]))
 	bc.matrix = u16p(uint16(b[5]))
-	bc.rng = spsRange(uint32(fullRange))
+	bc.rng = spsRange(fullRange == 1)
 	switch (b[2] >> 1) & 0x7 { // chromaSubsampling: 0/1=4:2:0, 2=4:2:2, 3=4:4:4
 	case 0, 1:
 		bc.chroma = u16p(1)

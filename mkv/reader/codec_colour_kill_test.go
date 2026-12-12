@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -16,21 +17,21 @@ import (
 // se/ueMax arithmetic and boundary mutations.
 func TestBitReaderPrimitives(t *testing.T) {
 	// bit(): 0x80 = 1000_0000
-	r := &bitReader{data: []byte{0x80}}
-	if r.bit() != 1 || r.bit() != 0 {
+	r := &bits.Reader{Data: []byte{0x80}}
+	if r.U(1) != 1 || r.U(1) != 0 {
 		t.Error("bit() should read MSB-first 1 then 0")
 	}
 	// bits(): 0xA5 = 1010_0101 → bits(4)=0xA, bits(4)=0x5; bits(8)=0xA5
-	if v := (&bitReader{data: []byte{0xA5}}).bits(8); v != 0xA5 {
+	if v := (&bits.Reader{Data: []byte{0xA5}}).U(8); v != 0xA5 {
 		t.Errorf("bits(8) = %#x, want 0xA5", v)
 	}
-	r2 := &bitReader{data: []byte{0xA5}}
-	if r2.bits(4) != 0xA || r2.bits(4) != 0x5 {
+	r2 := &bits.Reader{Data: []byte{0xA5}}
+	if r2.U(4) != 0xA || r2.U(4) != 0x5 {
 		t.Error("bits(4)+bits(4) should split 0xA5 into 0xA,0x5")
 	}
 	// bits(n) with n>32 must flag err and return 0.
-	rbad := &bitReader{data: []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF}}
-	if rbad.bits(33) != 0 || !rbad.err {
+	rbad := &bits.Reader{Data: []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF}}
+	if rbad.U(33) != 0 || !rbad.Err {
 		t.Error("bits(33) must set err and return 0")
 	}
 
@@ -43,7 +44,7 @@ func TestBitReaderPrimitives(t *testing.T) {
 		{[]byte{0x50}, 1}, // 010 1...
 		{[]byte{0x20}, 3}, // 00100...
 	} {
-		if v := (&bitReader{data: c.data}).ue(); v != c.want {
+		if v := (&bits.Reader{Data: c.data}).UE(); v != c.want {
 			t.Errorf("ue(%08b) = %d, want %d", c.data[0], v, c.want)
 		}
 	}
@@ -58,17 +59,17 @@ func TestBitReaderPrimitives(t *testing.T) {
 		{[]byte{0x60}, -1}, // ue 2 → -1
 		{[]byte{0x20}, 2},  // ue 3 → +2
 	} {
-		if v := (&bitReader{data: c.data}).se(); v != c.want {
+		if v := (&bits.Reader{Data: c.data}).SE(); v != c.want {
 			t.Errorf("se(%08b) = %d, want %d", c.data[0], v, c.want)
 		}
 	}
 
 	// ueMax boundary: ue value 3, max 3 → 3 (v>max is false at equality); max 2 → err,0.
-	if v := (&bitReader{data: []byte{0x20}}).ueMax(3); v != 3 {
+	if v := (&bits.Reader{Data: []byte{0x20}}).UEMax(3); v != 3 {
 		t.Errorf("ueMax(3) on ue=3 = %d, want 3 (equality allowed)", v)
 	}
-	rm := &bitReader{data: []byte{0x20}}
-	if v := rm.ueMax(2); v != 0 || !rm.err {
+	rm := &bits.Reader{Data: []byte{0x20}}
+	if v := rm.UEMax(2); v != 0 || !rm.Err {
 		t.Error("ueMax(2) on ue=3 must err and return 0")
 	}
 }

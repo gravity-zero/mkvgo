@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/ebml"
+	codecbits "github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/writer"
 )
@@ -234,185 +235,26 @@ func TestCoverSkipAVCScalingList(t *testing.T) {
 	// The key assertion is that we didn't panic.
 }
 
-// TestCoverSkipAVCScalingListDirect calls skipAVCScalingList directly so the
-// test does not depend on the avcC wrapper framing.
-func TestCoverSkipAVCScalingListDirect(t *testing.T) {
-	b := &tbwCov{}
-	// 16 entries, covering all branches:
-	b.se(0)  // entry 0: outer true, read delta=0 → next=8, inner true
-	b.se(-8) // entry 1: outer true, read delta=-8 → next=0, inner false
-	// entries 2-15: outer false (next==0), no bits consumed
-	r := &bitReader{data: b.bytes()}
-	skipAVCScalingList(r, 16)
-	if r.err {
-		t.Error("skipAVCScalingList: unexpected error with valid bitstream")
-	}
-
-	// size=64 path (hit the different size branch)
-	b2 := &tbwCov{}
-	b2.se(0)  // entry 0
-	b2.se(-8) // entry 1 → next=0
-	r2 := &bitReader{data: b2.bytes()}
-	skipAVCScalingList(r2, 64)
-}
-
-// ---------------------------------------------------------------------------
-// skipHEVCScalingListData - was 0%
-// ---------------------------------------------------------------------------
-
-func TestCoverSkipHEVCScalingListDataDirect(t *testing.T) {
-	b := &tbwCov{}
-	// sizeID=0 (coef=16), 6 matrix entries, step=1:
-	//   entry 0: pred_mode_flag=1 → no dc_coef (sizeID<=1), 16 se(0) coefs
-	//   entries 1-5: pred_mode_flag=0 → ue(0) (pred_matrix_id_delta=0)
-	// sizeID=1 (coef=64), 6 entries, step=1:
-	//   entry 0: pred_mode_flag=1 → 64 se(0) coefs
-	//   entries 1-5: pred_mode_flag=0 → ue(0)
-	// sizeID=2 (coef=64, sizeID>1 → dc_coef), 6 entries, step=1:
-	//   entry 0: pred_mode_flag=1 → se(0) dc_coef, 64 se(0) coefs
-	//   entries 1-5: pred_mode_flag=0 → ue(0)
-	// sizeID=3 (coef=64, sizeID>1 → dc_coef), 2 entries, step=3:
-	//   entry 0: pred_mode_flag=1 → se(0) dc_coef, 64 se(0) coefs
-	//   entry 1: pred_mode_flag=0 → ue(0)
-
-	for sizeID := 0; sizeID < 4; sizeID++ {
-		step := 1
-		if sizeID == 3 {
-			step = 3
-		}
-		coef := 64
-		if c2 := 1 << uint(4+(sizeID<<1)); c2 < 64 {
-			coef = c2
-		}
-		first := true
-		for matrixID := 0; matrixID < 6; matrixID += step {
-			_ = matrixID
-			if first {
-				b.u(1, 1) // pred_mode_flag=1 (explicit)
-				if sizeID > 1 {
-					b.se(0) // dc_coef
-				}
-				for i := 0; i < coef; i++ {
-					b.se(0) // coef delta
-				}
-				first = false
-			} else {
-				b.u(0, 1) // pred_mode_flag=0 (pred)
-				b.ue(0)   // pred_matrix_id_delta=0
-			}
-		}
-	}
-
-	r := &bitReader{data: b.bytes()}
-	skipHEVCScalingListData(r)
-	if r.err {
-		t.Errorf("skipHEVCScalingListData: unexpected error")
-	}
-}
-
-// TestCoverSkipHEVCScalingListDataError covers the r.err early-exit branch.
-func TestCoverSkipHEVCScalingListDataError(t *testing.T) {
-	// Empty data → first bit() call sets r.err, function returns early
-	r := &bitReader{data: []byte{}}
-	skipHEVCScalingListData(r)
-	// Just verify no panic.
-}
-
-// ---------------------------------------------------------------------------
-// skipHEVCShortTermRPS - was 0%
-// ---------------------------------------------------------------------------
-
-func TestCoverSkipHEVCShortTermRPSDirect(t *testing.T) {
-	b := &tbwCov{}
-	// num=3 entries, covering:
-	//   idx=0: inter forced 0 (no inter bit)
-	//     neg=1, pos=1, read pos, neg delta_poc and use flag
-	//   idx=1: inter bit=1 (inter RPS)
-	//     delta_rps_sign=0, abs_delta_rps_minus1=0
-	//     ref = numDelta[0] = 2 (neg+pos from idx=0)
-	//     read ref+1 = 3 entries: (used, maybe useDelta)
-	//   idx=2: inter bit=0
-	//     neg=0, pos=0
-
-	// idx=0: neg=1, pos=1, no inter bit
-	b.ue(1) // neg = 1
-	b.ue(1) // pos = 1
-	// 1 neg entry: poc, use_flag=1
-	b.ue(0)   // delta_poc_s0_minus1[0] = 0
-	b.u(1, 1) // used_by_curr_pic_s0_flag[0] = 1
-	// 1 pos entry: poc, use_flag=1
-	b.ue(0)   // delta_poc_s1_minus1[0] = 0
-	b.u(1, 1) // used_by_curr_pic_s1_flag[0] = 1
-
-	// idx=1: inter=1
-	b.u(1, 1) // inter=1
-	b.u(0, 1) // delta_rps_sign=0
-	b.ue(0)   // abs_delta_rps_minus1=0
-	// ref = numDelta[0] = 2, so read ref+1=3 entries of (used, useDelta if !used)
-	// entry 0: used=1
-	b.u(1, 1) // used=1
-	// entry 1: used=0, useDelta=1 → keep++
-	b.u(0, 1) // used=0
-	b.u(1, 1) // useDelta=1 → keep++
-	// entry 2: used=0, useDelta=0 → no keep
-	b.u(0, 1) // used=0
-	b.u(0, 1) // useDelta=0
-
-	// idx=2: inter=0 (read inter bit for idx>0)
-	b.u(0, 1) // inter=0
-	b.ue(0)   // neg=0
-	b.ue(0)   // pos=0
-	// no pos/neg entries to read
-
-	r := &bitReader{data: b.bytes()}
-	skipHEVCShortTermRPS(r, 3)
-	if r.err {
-		t.Errorf("skipHEVCShortTermRPS(3): unexpected error")
-	}
-}
-
-// TestCoverSkipHEVCShortTermRPSOverflow covers the num>64 error path.
-func TestCoverSkipHEVCShortTermRPSOverflow(t *testing.T) {
-	r := &bitReader{data: bytes.Repeat([]byte{0xFF}, 16)}
-	skipHEVCShortTermRPS(r, 65) // exceeds the 64-entry limit
-	if !r.err {
-		t.Error("skipHEVCShortTermRPS: expected err=true when num>64")
-	}
-}
-
-// TestCoverSkipHEVCShortTermRPSNegOverflow covers the neg>1024 overflow path.
-func TestCoverSkipHEVCShortTermRPSNegOverflow(t *testing.T) {
-	b := &tbwCov{}
-	// idx=0: neg > 1024 → should set r.err
-	b.ue(1025) // neg = 1025 > 1024
-	b.ue(0)    // pos = 0
-	r := &bitReader{data: b.bytes()}
-	skipHEVCShortTermRPS(r, 1)
-	if !r.err {
-		t.Error("skipHEVCShortTermRPS: expected err=true when neg>1024")
-	}
-}
-
 // ---------------------------------------------------------------------------
 // uvlc - was 0%
 // ---------------------------------------------------------------------------
 
 func TestCoverUvlc(t *testing.T) {
 	// uvlc=0: leading bit is 1 → zeros=0 → return 0
-	r0 := &bitReader{data: []byte{0b10000000}}
-	if v := r0.uvlc(); v != 0 {
+	r0 := &codecbits.Reader{Data: []byte{0b10000000}}
+	if v := r0.UVLC(); v != 0 {
 		t.Errorf("uvlc(1...) = %d, want 0", v)
 	}
 
 	// uvlc=1: bits "010" → zeros=1, bits(1)=0 → (1<<1)-1+0 = 1
-	r1 := &bitReader{data: []byte{0b01000000}}
-	if v := r1.uvlc(); v != 1 {
+	r1 := &codecbits.Reader{Data: []byte{0b01000000}}
+	if v := r1.UVLC(); v != 1 {
 		t.Errorf("uvlc(010...) = %d, want 1", v)
 	}
 
 	// uvlc=2: bits "011" → zeros=1, bits(1)=1 → 1+1=2
-	r2 := &bitReader{data: []byte{0b01100000}}
-	if v := r2.uvlc(); v != 2 {
+	r2 := &codecbits.Reader{Data: []byte{0b01100000}}
+	if v := r2.UVLC(); v != 2 {
 		t.Errorf("uvlc(011...) = %d, want 2", v)
 	}
 
@@ -423,16 +265,16 @@ func TestCoverUvlc(t *testing.T) {
 	var loopData [5]byte
 	// Build 32 zero bits then a 1 bit
 	loopData[4] = 0b10000000 // bit 32 = 1
-	r3 := &bitReader{data: loopData[:]}
-	if v := r3.uvlc(); v != 0xffffffff {
+	r3 := &codecbits.Reader{Data: loopData[:]}
+	if v := r3.UVLC(); v != 0xffffffff {
 		t.Errorf("uvlc with 32 leading zeros = 0x%x, want 0xffffffff", v)
 	}
 	_ = zeroBytes
 
-	// r.err case: empty data → bit() sets err → uvlc returns 0
-	r4 := &bitReader{data: []byte{}}
-	v4 := r4.uvlc()
-	// bit() will set r.err=true immediately, uvlc should return 0
+	// r.Err case: empty data → bit() sets err → uvlc returns 0
+	r4 := &codecbits.Reader{Data: []byte{}}
+	v4 := r4.UVLC()
+	// bit() will set r.Err=true immediately, uvlc should return 0
 	if v4 != 0 {
 		t.Errorf("uvlc on empty data = %d, want 0", v4)
 	}
@@ -1014,7 +856,7 @@ func TestCoverAV1ReducedSeqHeader(t *testing.T) {
 
 func TestCoverAV1TimingWithUvlc(t *testing.T) {
 	// Build AV1 sequence header with timing_info_present_flag=1 and
-	// equal_picture_interval=1 to exercise the r.uvlc() path.
+	// equal_picture_interval=1 to exercise the r.UVLC() path.
 	b := &tbwCov{}
 	b.u(0, 3) // seq_profile=0
 	b.u(0, 1) // still_picture=0
@@ -1249,48 +1091,6 @@ func TestCoverAVCOverscanPresentFlag(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// skipHEVCProfileTierLevel with maxSub > 0 and sub-layer profile/level flags
-// (lines 626-644 were 50% - the sub-layer loop was never executed)
-// ---------------------------------------------------------------------------
-
-func TestCoverSkipHEVCProfileTierLevelSubLayers(t *testing.T) {
-	b := &tbwCov{}
-	// general_profile_tier_level: 8+32+32+16+8 = 96 bits
-	b.u(0x02, 8) // profile_space(2)+tier(1)+profile_idc(5)
-	b.u(0, 32)   // general_profile_compatibility_flags
-	b.u(0, 32)   // constraint flags (4) + 28 reserved
-	b.u(0, 16)   // remaining 16 reserved
-	b.u(150, 8)  // general_level_idc = 150
-
-	// maxSub=1: one sub-layer
-	// Loop i=0..0: prof[0]=1, lvl[0]=1
-	b.u(1, 1) // prof[0] = 1
-	b.u(1, 1) // lvl[0] = 1
-
-	// maxSub > 0: reserved_zero_2bits for i=1..7 (7 pairs)
-	for i := 1; i < 8; i++ {
-		b.u(0, 2)
-	}
-
-	// sub-layer profile block for i=0 (prof[0]==1): 32+32+24 bits
-	b.u(0, 32)
-	b.u(0, 32)
-	b.u(0, 24)
-	// sub-layer level block for i=0 (lvl[0]==1): 8 bits
-	b.u(0, 8)
-
-	bc := &bitstreamColour{}
-	r := &bitReader{data: b.bytes()}
-	skipHEVCProfileTierLevel(r, 1, bc)
-	if r.err {
-		t.Error("skipHEVCProfileTierLevel with maxSub=1: unexpected error")
-	}
-	if bc.level == nil || *bc.level != 150 {
-		t.Errorf("level = %v, want 150", bc.level)
-	}
-}
-
-// ---------------------------------------------------------------------------
 // parseAV1ColorConfig: monochrome, sRGB, profile 1 (4:4:4), profile 2 non-12-bit
 // These were at 52.3% - most branch paths uncovered.
 // ---------------------------------------------------------------------------
@@ -1304,9 +1104,9 @@ func TestCoverAV1ColorConfigMonochrome(t *testing.T) {
 	b.u(0, 1) // color_range=0 (read when mono==1)
 
 	bc := &bitstreamColour{}
-	r := &bitReader{data: b.bytes()}
+	r := &codecbits.Reader{Data: b.bytes()}
 	parseAV1ColorConfig(r, 0, bc)
-	if r.err {
+	if r.Err {
 		t.Error("AV1 mono color_config: unexpected error")
 	}
 	if bc.chroma == nil || *bc.chroma != 0 {
@@ -1326,9 +1126,9 @@ func TestCoverAV1ColorConfigSRGB(t *testing.T) {
 	// cp==1 && tc==13 && mc==0 → sRGB path → return early (no color_range bit)
 
 	bc := &bitstreamColour{}
-	r := &bitReader{data: b.bytes()}
+	r := &codecbits.Reader{Data: b.bytes()}
 	parseAV1ColorConfig(r, 0, bc)
-	if r.err {
+	if r.Err {
 		t.Error("AV1 sRGB color_config: unexpected error")
 	}
 	if bc.chroma == nil || *bc.chroma != 3 {
@@ -1348,9 +1148,9 @@ func TestCoverAV1ColorConfigProfile1(t *testing.T) {
 	b.u(0, 1) // color_range bit (not sRGB, not mono)
 
 	bc := &bitstreamColour{}
-	r := &bitReader{data: b.bytes()}
+	r := &codecbits.Reader{Data: b.bytes()}
 	parseAV1ColorConfig(r, 1, bc)
-	if r.err {
+	if r.Err {
 		t.Error("AV1 profile 1 color_config: unexpected error")
 	}
 	if bc.chroma == nil || *bc.chroma != 3 {
@@ -1369,9 +1169,9 @@ func TestCoverAV1ColorConfigProfile2NonTwelveBit(t *testing.T) {
 	// seqProfile=2, bitDepth=10 (not 12) → chroma=2 (4:2:2)
 
 	bc := &bitstreamColour{}
-	r := &bitReader{data: b.bytes()}
+	r := &codecbits.Reader{Data: b.bytes()}
 	parseAV1ColorConfig(r, 2, bc)
-	if r.err {
+	if r.Err {
 		t.Error("AV1 profile 2 10-bit color_config: unexpected error")
 	}
 	if bc.chroma == nil || *bc.chroma != 2 {
@@ -1423,7 +1223,7 @@ func TestCoverScanFromVideoTable(t *testing.T) {
 
 func TestCoverReadColourDescriptionFlagZero(t *testing.T) {
 	// bit=0 → colour_description_present_flag=0 → return nil,nil,nil
-	r := &bitReader{data: []byte{0x00}} // first bit is 0
+	r := &codecbits.Reader{Data: []byte{0x00}} // first bit is 0
 	p, tr, m := readColourDescription(r)
 	if p != nil || tr != nil || m != nil {
 		t.Errorf("readColourDescription(0): want nil,nil,nil got %v,%v,%v", p, tr, m)

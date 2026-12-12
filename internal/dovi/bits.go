@@ -1,21 +1,26 @@
 package dovi
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
+)
 
 var (
 	errShort    = errors.New("the RPU ends inside a field")
 	errExpGolom = errors.New("an Exp-Golomb value runs past 32 bits")
 )
 
-// bitReader reads an RPU most significant bit first; its first error sticks.
+// bitReader reads an RPU through bits.Reader, most significant bit first; its first error sticks, the position
+// staying where the read that failed began.
 type bitReader struct {
-	b   []byte
-	pos int
+	bits.Reader
 	err error
 }
 
-func (r *bitReader) left() int { return len(r.b)*8 - r.pos }
+func (r *bitReader) left() int { return len(r.Data)*8 - r.Pos }
 
+// bits reads n bits; of more than 64, the last 64 are the value.
 func (r *bitReader) bits(n int) uint64 {
 	if r.err != nil {
 		return 0
@@ -24,12 +29,14 @@ func (r *bitReader) bits(n int) uint64 {
 		r.err = errShort
 		return 0
 	}
-	var v uint64
-	for ; n > 0; n-- {
-		v = v<<1 | uint64(r.b[r.pos>>3]>>(7-r.pos&7)&1)
-		r.pos++
+	if n <= 0 {
+		return 0
 	}
-	return v
+	if n > 64 {
+		r.Advance(n - 64)
+		n = 64
+	}
+	return r.U64(n)
 }
 
 func (r *bitReader) flag() bool { return r.bits(1) == 1 }
@@ -47,7 +54,7 @@ func (r *bitReader) ue() uint64 {
 // align skips to the next byte boundary and reports whether the bits skipped were all zero.
 func (r *bitReader) align() bool {
 	zero := true
-	for r.err == nil && r.pos&7 != 0 {
+	for r.err == nil && r.Pos&7 != 0 {
 		zero = r.bits(1) == 0 && zero
 	}
 	return zero

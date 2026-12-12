@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -26,39 +27,39 @@ type VP9KeyframeHeader struct {
 // input is attacker-controlled (the first sample of any track labelled vp9);
 // the bit reader is bounds-checked and never panics.
 func ParseVP9KeyframeHeader(b []byte) (*VP9KeyframeHeader, error) {
-	r := &bitReader{data: b}
-	if r.bits(2) != 2 {
+	r := &bits.Reader{Data: b}
+	if r.U(2) != 2 {
 		return nil, fmt.Errorf("VP9: bad frame_marker")
 	}
-	profile := uint8(r.bits(1)) | uint8(r.bits(1))<<1
+	profile := uint8(r.U(1)) | uint8(r.U(1))<<1
 	if profile == 3 {
-		r.bits(1) // reserved_zero
+		r.U(1) // reserved_zero
 	}
-	if r.bits(1) == 1 {
+	if r.U(1) == 1 {
 		return nil, fmt.Errorf("VP9: show_existing_frame, not a keyframe")
 	}
-	frameType := r.bits(1)
-	r.bits(2) // show_frame, error_resilient_mode
+	frameType := r.U(1)
+	r.U(2) // show_frame, error_resilient_mode
 	if frameType != 0 {
 		return nil, fmt.Errorf("VP9: first sample is not a keyframe")
 	}
-	if r.bits(24) != 0x498342 {
+	if r.U(24) != 0x498342 {
 		return nil, fmt.Errorf("VP9: bad frame sync code")
 	}
 	h := &VP9KeyframeHeader{Profile: profile, BitDepth: 8}
 	if profile >= 2 {
-		if r.bits(1) == 1 {
+		if r.U(1) == 1 {
 			h.BitDepth = 12
 		} else {
 			h.BitDepth = 10
 		}
 	}
-	h.ColorSpace = uint8(r.bits(3))
+	h.ColorSpace = uint8(r.U(3))
 	if h.ColorSpace != 7 { // 7 = CS_RGB
-		h.FullRange = r.bits(1) == 1
+		h.FullRange = r.U(1) == 1
 		if profile == 1 || profile == 3 {
-			sx, sy := r.bits(1), r.bits(1)
-			r.bits(1) // reserved_zero
+			sx, sy := r.U(1), r.U(1)
+			r.U(1) // reserved_zero
 			switch {
 			case sx == 1 && sy == 1:
 				h.Chroma = 0 // 4:2:0
@@ -74,7 +75,7 @@ func ParseVP9KeyframeHeader(b []byte) (*VP9KeyframeHeader, error) {
 		h.FullRange = true
 		h.Chroma = 3 // CS_RGB is 4:4:4
 	}
-	if r.err {
+	if r.Err {
 		return nil, fmt.Errorf("VP9: truncated frame header")
 	}
 	return h, nil

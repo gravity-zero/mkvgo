@@ -3,6 +3,7 @@ package reader
 import (
 	"math"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
@@ -126,12 +127,12 @@ func (s *avcScan) addPPS(nal []byte) {
 	if len(nal) < 2 {
 		return
 	}
-	r := &bitReader{data: h26x.RBSP(nal[1:min(len(nal), maxSliceHeader)])}
-	id := r.ue()
-	p := avcPPSInfo{spsID: r.ue()}
-	r.bit() // entropy_coding_mode_flag
-	p.bottomPOC = r.bit() == 1
-	if !r.err && id <= 255 && p.spsID <= 31 { // pic_parameter_set_id is 0..255 (7.4.2.2)
+	r := &bits.Reader{Data: h26x.RBSP(nal[1:min(len(nal), maxSliceHeader)])}
+	id := r.UE()
+	p := avcPPSInfo{spsID: r.UE()}
+	r.U(1) // entropy_coding_mode_flag
+	p.bottomPOC = r.U(1) == 1
+	if !r.Err && id <= 255 && p.spsID <= 31 { // pic_parameter_set_id is 0..255 (7.4.2.2)
 		s.pps[id] = p
 	}
 }
@@ -242,12 +243,12 @@ func (s *avcScan) walk(frame []byte, truncated bool) {
 // slice reads the header of a picture's first slice and records what it proves;
 // it returns the SPS the slice uses, nil when unreadable or not a first slice.
 func (s *avcScan) slice(nal []byte) *avcSPSInfo {
-	r := &bitReader{data: h26x.RBSP(nal[1:min(len(nal), maxSliceHeader)])}
-	if r.ue() != 0 { // first_mb_in_slice: the rest of the picture says the same
+	r := &bits.Reader{Data: h26x.RBSP(nal[1:min(len(nal), maxSliceHeader)])}
+	if r.UE() != 0 { // first_mb_in_slice: the rest of the picture says the same
 		return nil
 	}
-	r.ue() // slice_type
-	pps, ok := s.pps[r.ue()]
+	r.UE() // slice_type
+	pps, ok := s.pps[r.UE()]
 	if !ok {
 		return nil
 	}
@@ -256,36 +257,36 @@ func (s *avcScan) slice(nal []byte) *avcSPSInfo {
 		return nil
 	}
 	if sps.separatePlanes {
-		r.bits(2) // colour_plane_id
+		r.U(2) // colour_plane_id
 	}
-	frameNum := r.bits(sps.frameNumBits)
+	frameNum := r.U(sps.frameNumBits)
 	field, bottom := false, false
 	if sps.fieldCoding {
-		if field = r.bit() == 1; field {
-			bottom = r.bit() == 1
+		if field = r.U(1) == 1; field {
+			bottom = r.U(1) == 1
 		}
 	}
 	if nal[0]&0x1f == 5 {
-		r.ue() // idr_pic_id
+		r.UE() // idr_pic_id
 	}
 	var lsb uint32
 	var delta int64 // BottomFieldOrderCnt - TopFieldOrderCnt of a frame
 	switch sps.pocType {
 	case 0:
-		lsb = r.bits(sps.pocLsbBits)
+		lsb = r.U(sps.pocLsbBits)
 		if pps.bottomPOC && !field {
-			delta = int64(r.se())
+			delta = int64(r.SE())
 		}
 	case 1:
 		delta = int64(sps.offsetTopBottom)
 		if !sps.deltaAlwaysZero {
-			r.se() // delta_pic_order_cnt[0]
+			r.SE() // delta_pic_order_cnt[0]
 			if pps.bottomPOC && !field {
-				delta += int64(r.se())
+				delta += int64(r.SE())
 			}
 		}
 	}
-	if r.err {
+	if r.Err {
 		return nil
 	}
 	switch {
@@ -333,20 +334,20 @@ func (s *avcScan) fieldPic(f avcFieldPic) {
 
 // picTiming reads pic_struct and the first ct_type of a picture timing SEI.
 func (s *avcScan) picTiming(payload []byte, sps *avcSPSInfo) {
-	r := &bitReader{data: payload}
+	r := &bits.Reader{Data: payload}
 	if sps.cpbDpbDelays {
-		r.bits(sps.cpbLen)
-		r.bits(sps.dpbLen)
+		r.U(sps.cpbLen)
+		r.U(sps.dpbLen)
 	}
-	ps := r.bits(4)
-	if r.err || ps > 8 {
+	ps := r.U(4)
+	if r.Err || ps > 8 {
 		return
 	}
 	ctType := -1
-	if r.bit() == 1 { // clock_timestamp_flag of the first timestamp
-		ctType = int(r.bits(2))
+	if r.U(1) == 1 { // clock_timestamp_flag of the first timestamp
+		ctType = int(r.U(2))
 	}
-	if r.err {
+	if r.Err {
 		ctType = -1
 	}
 	switch ps {
@@ -500,21 +501,21 @@ func (s *mpeg2Scan) feed(frame []byte, _ bool) {
 		if frame[i] != 0 || frame[i+1] != 0 || frame[i+2] != 1 || frame[i+3] != 0xB5 {
 			continue
 		}
-		r := &bitReader{data: frame[i+4:]}
-		switch r.bits(4) {
+		r := &bits.Reader{Data: frame[i+4:]}
+		switch r.U(4) {
 		case 1: // sequence extension
 			if mpeg2SequenceExtension(r, &s.desc) {
 				s.progressiveSeq = true
 			}
 		case 8: // picture coding extension
-			r.bits(16) // f_codes
-			r.bits(2)  // intra_dc_precision
-			structure := r.bits(2)
-			tff := r.bit() == 1
-			r.bits(6) // frame_pred_frame_dct .. repeat_first_field
-			r.bit()   // chroma_420_type
-			progressiveFrame := r.bit() == 1
-			if r.err || structure == 0 {
+			r.U(16) // f_codes
+			r.U(2)  // intra_dc_precision
+			structure := r.U(2)
+			tff := r.U(1) == 1
+			r.U(6) // frame_pred_frame_dct .. repeat_first_field
+			r.U(1) // chroma_420_type
+			progressiveFrame := r.U(1) == 1
+			if r.Err || structure == 0 {
 				continue
 			}
 			s.picture(structure, tff, progressiveFrame)
@@ -655,9 +656,9 @@ func (s *hevcScan) walk(frame []byte, truncated bool) {
 // picTiming reads pic_struct and source_scan_type, which open an HEVC picture
 // timing SEI when frame_field_info_present_flag is set.
 func (s *hevcScan) picTiming(payload []byte) {
-	r := &bitReader{data: payload}
-	ps, sst := r.bits(4), r.bits(2)
-	if r.err || ps > 12 || sst == 1 { // sst 1: this picture's source is progressive
+	r := &bits.Reader{Data: payload}
+	ps, sst := r.U(4), r.U(2)
+	if r.Err || ps > 12 || sst == 1 { // sst 1: this picture's source is progressive
 		return
 	}
 	field := ps == 1 || ps == 2 || ps >= 9
