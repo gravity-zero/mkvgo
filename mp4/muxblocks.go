@@ -421,18 +421,17 @@ func muxMixed(ctx context.Context, opts mkv.MuxOptions, opened map[string]*assem
 	for _, ti := range opts.Tracks {
 		all = append(all, ti.SourcePath)
 	}
-	tmpPath := opts.OutputPath + ".tracks.tmp"
 	if err := distinctOutput(fs, opts.OutputPath, all...); err != nil {
-		return err
-	}
-	if err := distinctOutput(fs, tmpPath, all...); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	defer func() { _ = fs.DoRemove(tmpPath) }()
-	if err := writeTracksTemp(ctx, fs, tmpPath, m); err != nil {
+	tmpPath, err := writeTracksTemp(ctx, fs, opts.OutputPath, m)
+	if tmpPath != "" {
+		defer func() { _ = fs.DoRemove(tmpPath) }()
+	}
+	if err != nil {
 		return err
 	}
 	ids, err := tempTrackIDs(ctx, fs, tmpPath)
@@ -473,18 +472,19 @@ func checkNativeTrack(o Options, ti mkv.TrackInput) error {
 	return nil
 }
 
-// writeTracksTemp writes the block path's tracks to an MP4 at tmpPath, moov last, with no metadata of its own.
-func writeTracksTemp(ctx context.Context, fs *mkv.FS, tmpPath string, m *blockMux) (err error) {
-	tmp, err := fs.DoCreate(tmpPath)
+// writeTracksTemp writes the block path's tracks to a temporary MP4 of its own next to dstPath (createTemp), moov
+// last, with no metadata of its own. tmpPath is the file to remove, "" when none was created.
+func writeTracksTemp(ctx context.Context, fs *mkv.FS, dstPath string, m *blockMux) (tmpPath string, err error) {
+	tmp, tmpPath, err := createTemp(fs, dstPath, "tracks")
 	if err != nil {
-		return errf("create temp: %w", err)
+		return "", errf("create temp: %w", err)
 	}
 	defer func() {
 		if cerr := tmp.Close(); cerr != nil && err == nil {
 			err = errf("close temp: %w", cerr)
 		}
 	}()
-	return writeMoovLast(ctx, tmp, m.opener(fs), m.tracks, buildFtyp(m.brands), movieMeta{})
+	return tmpPath, writeMoovLast(ctx, tmp, m.opener(fs), m.tracks, buildFtyp(m.brands), movieMeta{})
 }
 
 // tempTrackIDs maps each track_ID of the temporary MP4 to the ID OpenMeta lists it under, the one muxMP4 takes.

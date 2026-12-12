@@ -53,7 +53,7 @@ func TestMuxOfBlocksFollowsFastStart(t *testing.T) {
 	}{
 		{"default", false, false, []string{"ftyp", "mdat", "moov"}, []string{"muxed.mp4"}},
 		{"faststart", true, false, []string{"ftyp", "moov", "mdat"}, []string{"muxed.mp4"}},
-		{"faststart-remote", true, true, []string{"ftyp", "moov", "mdat"}, []string{"muxed.mp4", "muxed.mp4.mdat.tmp"}},
+		{"faststart-remote", true, true, []string{"ftyp", "moov", "mdat"}, []string{"muxed.mp4", "muxed.mp4.mdat-*.tmp"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,8 +67,16 @@ func TestMuxOfBlocksFollowsFastStart(t *testing.T) {
 				t.Fatal(err)
 			}
 			onlyFiles(t, dir, "remuxed.mp4", "muxed.mp4")
-			if got := created(); !slices.Equal(got, tc.create) {
-				t.Errorf("the mux created %v, want %v", got, tc.create)
+			names := created()
+			for i, name := range names { // a temporary file is named apart from any file there
+				if i < len(tc.create) {
+					if ok, _ := filepath.Match(tc.create[i], name); ok {
+						names[i] = tc.create[i]
+					}
+				}
+			}
+			if !slices.Equal(names, tc.create) {
+				t.Errorf("the mux created %v, want %v", names, tc.create)
 			}
 			if got := topLevelTypes(t, muxed); !slices.Equal(got, tc.order) {
 				t.Errorf("boxes %v, want %v", got, tc.order)

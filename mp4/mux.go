@@ -659,8 +659,7 @@ func sizeSamples(ctx context.Context, bs blockSource, p twoPass, tracks []*outTr
 // copied behind.
 func writeFastStartViaTemp(ctx context.Context, dst mkv.WriteSeekCloser, dstPath string, open blockOpener, tracks []*outTrack, ftyp []byte, meta movieMeta, o Options) (err error) {
 	fs := o.FS
-	tmpPath := dstPath + ".mdat.tmp"
-	tmp, err := fs.DoCreate(tmpPath)
+	tmp, tmpPath, err := createTemp(fs, dstPath, "mdat")
 	if err != nil {
 		return errf("create temp: %w", err)
 	}

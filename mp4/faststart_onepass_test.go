@@ -170,8 +170,8 @@ func TestFastStartCo64(t *testing.T) {
 			continue
 		}
 		assertSamplesEqual(t, r.name, got, want)
-		if _, err := os.Stat(dst + ".mdat.tmp"); !os.IsNotExist(err) {
-			t.Errorf("%s: the temporary file is left behind", r.name)
+		if left, _ := filepath.Glob(dst + ".*.tmp"); len(left) > 0 {
+			t.Errorf("%s: the temporary file is left behind: %v", r.name, left)
 		}
 	}
 	// The remote fast start downloads what a remote remux without it does: the source once.
