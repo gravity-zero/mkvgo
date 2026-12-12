@@ -592,17 +592,31 @@ func openMuxSource(r io.ReadSeeker, o Options) (*muxSource, error) {
 	return s, nil
 }
 
+// track is the probe track id names: 0 is the only track of a source that holds one, as matroska.Mux takes it.
+func (s *muxSource) track(id uint64) (uint64, error) {
+	n := uint64(len(s.mv.tracks))
+	switch {
+	case id == 0 && n == 1:
+		return 1, nil
+	case id == 0:
+		return 0, fmt.Errorf("the file holds %d tracks: name the one to take by its track ID", n)
+	case id > n:
+		return 0, fmt.Errorf("track %d not found (the file has %d)", id, n)
+	}
+	return id, nil
+}
+
 // trak returns probe track id's trak ready for the output: chunk offsets in the virtual space, references dropped, movie times in movieTS.
 func (s *muxSource) trak(id uint64, movieTS uint32) ([]byte, error) {
-	if id == 0 || id > uint64(len(s.mv.tracks)) {
-		return nil, fmt.Errorf("track %d not found (the file has %d)", id, len(s.mv.tracks))
+	id, err := s.track(id)
+	if err != nil {
+		return nil, err
 	}
 	trak := s.traks[s.mv.tracks[id-1].trakIndex]
 	if err := relocatable(trak); err != nil {
 		return nil, fmt.Errorf("track %d: %w", id, err)
 	}
-	trak, err := dropTref(trak)
-	if err != nil {
+	if trak, err = dropTref(trak); err != nil {
 		return nil, err
 	}
 	// Checked against this source alone: in the shared space a chunk past its end would read the next source's bytes.

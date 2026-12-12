@@ -459,8 +459,8 @@ func checkNativeTrack(o Options, ti mkv.TrackInput) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", shown.Path(ti.SourcePath), err)
 	}
-	if ti.TrackID == 0 || ti.TrackID > uint64(len(s.mv.tracks)) {
-		return fmt.Errorf("%s: track %d not found (the file has %d)", shown.Path(ti.SourcePath), ti.TrackID, len(s.mv.tracks))
+	if _, err := s.track(ti.TrackID); err != nil {
+		return fmt.Errorf("%s: %w", shown.Path(ti.SourcePath), err)
 	}
 	return nil
 }
