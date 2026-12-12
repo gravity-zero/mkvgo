@@ -1,6 +1,7 @@
 package elementary
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -70,6 +71,74 @@ func wvStatedRate(body []byte) int64 {
 		body = body[at+2*words:]
 	}
 	return 0
+}
+
+// wvTagsLimit bounds what is read past the last block to tell tags from damage: a tag may hold a cover picture.
+const wvTagsLimit = 16 << 20
+
+// endsInTags reads what the file holds from here on and reports whether it is the tags WavPack files end with and
+// nothing else. It is called where a block should start and none does: the stream ends there either way.
+func (s *wvStream) endsInTags() bool {
+	rest, err := io.ReadAll(io.LimitReader(s.src.r, wvTagsLimit+1))
+	return err == nil && len(rest) <= wvTagsLimit && wvTags(rest)
+}
+
+// wvTags reports whether rest is, to its last byte, an APE tag, an ID3v1 tag, or the first followed by the second.
+func wvTags(rest []byte) bool {
+	const id3v1 = 128
+	if apeTagWhole(rest) {
+		return true
+	}
+	if n := len(rest); n >= id3v1 && string(rest[n-id3v1:n-id3v1+3]) == "TAG" {
+		return n == id3v1 || apeTagWhole(rest[:n-id3v1])
+	}
+	return false
+}
+
+// apeTagWhole reports whether p is one APE tag and nothing else: the footer that closes it, the items it counts
+// filling the size it states, and ahead of them the header a version 2 tag says it has, matching the footer.
+func apeTagWhole(p []byte) bool {
+	const (
+		end       = 32
+		hasHeader = 1 << 31
+		isHeader  = 1 << 29
+	)
+	if len(p) < end {
+		return false
+	}
+	foot := p[len(p)-end:]
+	u32 := func(b []byte, at int) uint32 { return binary.LittleEndian.Uint32(b[at:]) }
+	version, size, count, flags := u32(foot, 8), u32(foot, 12), u32(foot, 16), u32(foot, 20)
+	if string(foot[:8]) != "APETAGEX" || (version != 1000 && version != 2000) || flags&isHeader != 0 || size < end || uint64(size) > uint64(len(p)) {
+		return false
+	}
+	lead, items := p[:len(p)-int(size)], p[len(p)-int(size):len(p)-end]
+	if version == 2000 && flags&hasHeader != 0 {
+		if len(lead) != end || string(lead[:8]) != "APETAGEX" || u32(lead, 8) != version || u32(lead, 12) != size ||
+			u32(lead, 16) != count || u32(lead, 20)&isHeader == 0 {
+			return false
+		}
+	} else if len(lead) != 0 {
+		return false
+	}
+	for ; count > 0; count-- {
+		if len(items) < 8 {
+			return false
+		}
+		value := u32(items, 0)
+		items = items[8:]
+		key := bytes.IndexByte(items, 0)
+		if key < 2 || key > 255 || uint64(value) > uint64(len(items)-key-1) {
+			return false
+		}
+		for _, c := range items[:key] {
+			if c < 0x20 || c > 0x7E {
+				return false
+			}
+		}
+		items = items[key+1+int(value):]
+	}
+	return len(items) == 0
 }
 
 type wvStream struct {
@@ -160,6 +229,9 @@ func (s *wvStream) frame() (blk mkv.Block, samples uint32, channels uint8, rate 
 			return mkv.Block{}, 0, 0, 0, perr
 		}
 		h, ok := parseWVHeader(head)
+		if !ok && n == 0 && s.endsInTags() {
+			return mkv.Block{}, 0, 0, 0, io.EOF
+		}
 		if !ok {
 			return mkv.Block{}, 0, 0, 0, fmt.Errorf("WavPack file loses its sync at byte %d: what follows is not a block; the frames before it were read", at)
 		}
