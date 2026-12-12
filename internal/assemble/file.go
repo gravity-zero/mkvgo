@@ -43,6 +43,15 @@ func (s *File) Next() (mkv.Block, error) {
 	return b, err
 }
 
+// HeadersOnly makes the walk deliver the tracks keep alone and, of those in sized, each block by its header: its
+// place and size, the payload left unread.
+func (s *File) HeadersOnly(keep, sized []uint64) {
+	s.br.KeepTracks(keep...)
+	s.br.SetHeaderOnly(true)
+	s.br.SetHeaderOnlyTracks(sized...)
+	s.br.SetSparse(true)
+}
+
 // Close closes the file.
 func (s *File) Close() error { return s.f.Close() }
 

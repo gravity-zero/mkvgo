@@ -382,6 +382,9 @@ func TestMuxLeavesNoTemporaryFile(t *testing.T) {
 			onlyFiles(t, dir)
 		})
 		for _, suffix := range []string{".tmp", "out.mp4"} {
+			if name == "blocks" && suffix == ".tmp" {
+				continue // sources that are all local go through no temporary file
+			}
 			t.Run(name+"/cancelled-at-"+suffix, func(t *testing.T) {
 				dir := t.TempDir()
 				ctx, cancel := context.WithCancel(context.Background())

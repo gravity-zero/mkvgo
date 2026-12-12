@@ -2563,8 +2563,10 @@ err = mp4.MergeSubtitle(ctx, "in.mp4", "subs.srt", "out.mp4", "fre", "Français"
   whole again and a cue carried over a cut kept once. The output keeps at most 255 chapters and carries no link tag.
 - **`Mux` / `Merge` / `AddTrack` / `MergeSubtitle`** take every input from MP4/MOV sources; `Mux` also takes every
   source `matroska.Mux` takes (Matroska/WebM, elementary streams, text subtitle files). With no MP4/MOV among its
-  sources, `Mux` writes the merged blocks the way `RemuxToMP4` writes a Matroska file's, as a fast start whose media
-  goes through a temporary file next to the output; with both kinds, the other tracks are written that way into a
+  sources, `Mux` writes the merged blocks the way `RemuxToMP4` writes a Matroska file's, in its layouts: `moov` last
+  or, under `Options.FastStart`, first, the local sources read twice (a lone Matroska file sized by its block headers)
+  with no temporary file, a remote one read once, the media through a temporary file next to the output; with both
+  kinds of sources, the other tracks are written that way into a
   temporary MP4 next to the output, which then joins the MP4/MOV sources, whose tracks keep their sample entries, edit
   lists and samples byte for byte. The temporary files are removed on every exit. A track that cannot go into an MP4 is
   refused by its place in `Tracks`, or under `Options.SkipUnsupported` dropped and reported through `OnDrop` with that

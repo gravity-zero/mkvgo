@@ -67,7 +67,10 @@ there are any; an older version moves to its series' file in
   refused without it; `mkvgo mux --frame-rate`, `frame_rate` in `edit`'s
   `add_tracks`.
 - `mkvgo mux` and `mkvgo edit` take `--skip-unsupported` and `--flatten-subs`
-  for an MP4 output.
+  for an MP4 output, and `--faststart`: `mp4.Mux` with no MP4/MOV among its
+  sources follows `Options.FastStart` as `RemuxToMP4` does, `moov` last by
+  default, and its fast start reads local sources twice instead of writing
+  a temporary file.
 - `matroska.Mux` and `AddTrack` take the tracks of an MP4/MOV as `TrackInput`
   sources, numbered as `mp4.OpenMeta` lists them, as for `mp4.Mux`.
 - `mkvgo.Mux` and `mkvgo.MuxOptionsFrom` (root package, with

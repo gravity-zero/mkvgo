@@ -217,13 +217,14 @@ func CmdAddTrack(args []string) {
 	fmt.Printf("added track %s:%d → %s\n", input.SourcePath, input.TrackID, outPath)
 }
 
-// muxFlags are the flags of a command that muxes: what an MP4 output does with a track it cannot carry, and
-// whether an ASS/SSA track goes as plain text into an MP4 or a WebM.
-type muxFlags struct{ skip, flatten bool }
+// muxFlags are the flags of a command that muxes: what an MP4 output does with a track it cannot carry, whether
+// an ASS/SSA track goes as plain text into an MP4 or a WebM, and whether an MP4 written from blocks opens on its moov.
+type muxFlags struct{ skip, flatten, faststart bool }
 
 func (m *muxFlags) bind(fl *cliFlags) {
 	fl.Bool(&m.skip, "--skip-unsupported", "-skip-unsupported")
 	fl.Bool(&m.flatten, "--flatten-subs", "-flatten-subs")
+	fl.Bool(&m.faststart, "--faststart", "-faststart")
 }
 
 // tellSkippedHead prints, on stderr, what a mux left out of a raw video source.
@@ -252,7 +253,7 @@ func inputPaths(inputs []matroska.TrackInput) []string {
 func (m *muxFlags) options(srcs ...string) mkvgo.Options {
 	mo := mp4Options(srcs...)
 	mo.OnSkip = tellSkippedHead
-	mo.SkipUnsupported, mo.FlattenStyledSubs = m.skip, m.flatten
+	mo.SkipUnsupported, mo.FlattenStyledSubs, mo.FastStart = m.skip, m.flatten, m.faststart
 	wo := writeOptions()
 	wo.FlattenStyledSubs = m.flatten
 	wo.OnSkip = tellSkippedHead

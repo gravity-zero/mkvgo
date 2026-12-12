@@ -65,6 +65,7 @@ type blockMux struct {
 	tracks []*outTrack
 	brands []string
 	inputs []blockInput
+	live   []assemble.Input // the sources of the pass last opened
 }
 
 // sourceTrack is the track ti names in its opened source.
@@ -135,6 +136,15 @@ func planBlockMux(opts mkv.MuxOptions, picks []int, opened map[string]*assemble.
 			return nil, errf("%w", err)
 		}
 	}
+	if err := m.plan(opts, opened, o); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// plan plans the output tracks of m.c under o: a track an MP4 cannot carry is refused by its place in opts.Tracks or,
+// under Options.SkipUnsupported, dropped and reported.
+func (m *blockMux) plan(opts mkv.MuxOptions, opened map[string]*assemble.Opened, o Options) error {
 	po := o
 	po.SkipUnsupported, po.Strict = true, false
 	var drops []DroppedTrack
@@ -142,15 +152,15 @@ func planBlockMux(opts mkv.MuxOptions, picks []int, opened map[string]*assemble.
 	tracks, brands, err := planTracks(m.c, po)
 	for _, d := range drops {
 		if !o.SkipUnsupported {
-			return nil, errf("mux: track %d of the output (%s, from %s) cannot go into an MP4: %s; leave it out of Tracks, set Options.SkipUnsupported to drop it, or mux to MKV",
+			return errf("mux: track %d of the output (%s, from %s) cannot go into an MP4: %s; leave it out of Tracks, set Options.SkipUnsupported to drop it, or mux to MKV",
 				d.ID, d.Codec, shown.Path(opts.Tracks[d.ID-1].SourcePath), d.Reason)
 		}
 		if err := o.drop(d); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, t := range tracks {
 		// A raw video stream's frames are timed by their rank at its rate: the track states that rate itself.
@@ -166,7 +176,50 @@ func planBlockMux(opts mkv.MuxOptions, picks []int, opened map[string]*assemble.
 		}
 	}
 	m.tracks, m.brands = tracks, brands
-	return m, nil
+	return nil
+}
+
+// twoPass is the fast start of local sources: a lone Matroska file is sized by its block headers, and the write
+// pass plans the tracks again without reporting the drops twice.
+func (m *blockMux) twoPass(opts mkv.MuxOptions, opened map[string]*assemble.Opened) twoPass {
+	p := twoPass{replan: func(o Options) ([]*outTrack, error) {
+		again := *m
+		err := again.plan(opts, opened, o)
+		return again.tracks, err
+	}}
+	if in := m.inputs[0]; len(m.inputs) == 1 && in.src.Open == nil && in.src.Subtitle == nil {
+		p.path, p.headers = in.path, m.sizeByHeaders
+	}
+	return p
+}
+
+// sizeByHeaders makes the pass last opened over the one Matroska source walk its block headers alone, for the
+// tracks whose samples are their stored bytes.
+func (m *blockMux) sizeByHeaders(_ blockSource, tracks []*outTrack) {
+	f, ok := m.live[0].Source.(*assemble.File)
+	ids, sized := headerSized(tracks)
+	if !ok || len(sized) == 0 {
+		return
+	}
+	own := make(map[uint64]uint64, len(m.inputs[0].remap))
+	for src, out := range m.inputs[0].remap {
+		own[out] = src
+	}
+	f.HeadersOnly(sourceIDs(own, ids), sourceIDs(own, sized))
+}
+
+// sourceIDs are the output tracks ids under the numbers their source gives them.
+func sourceIDs(own map[uint64]uint64, ids []uint64) []uint64 {
+	out := make([]uint64, len(ids))
+	for i, id := range ids {
+		out[i] = own[id]
+	}
+	return out
+}
+
+// remote reports a source that takes range hints: read once, its fast start goes through a temporary file.
+func (m *blockMux) remote(fs *mkv.FS) bool {
+	return slices.ContainsFunc(m.inputs, func(in blockInput) bool { return hintsRanges(fs, in.path) })
 }
 
 // paths are the block path's source files.
@@ -195,12 +248,14 @@ func (m *blockMux) opener(fs *mkv.FS) blockOpener {
 			assemble.CloseAll(ins)
 			return nil, nil, err
 		}
+		m.live = ins
 		return merged, merged.Close, nil
 	}
 }
 
 // muxBlocks writes a mux no source of which is an MP4/MOV: the merged blocks of its sources through the MP4 writer
-// of RemuxToMP4, a fast start whose media goes through a temporary file next to the output.
+// of RemuxToMP4, in its layouts: moov last or, under Options.FastStart, first, the sources then read twice, or once
+// with the media through a temporary file next to the output when one of them is remote.
 func muxBlocks(ctx context.Context, opts mkv.MuxOptions, opened map[string]*assemble.Opened, tags []mkv.Tag, o Options) (err error) {
 	picks := make([]int, len(opts.Tracks))
 	for i := range picks {
@@ -237,7 +292,14 @@ func muxBlocks(ctx context.Context, opts mkv.MuxOptions, opened map[string]*asse
 		}
 	}()
 	meta := movieMeta{title: cmp.Or(m.c.Info.Title, tagValue(m.c, "TITLE")), tags: globalTags(m.c), chapters: m.c.Chapters, cover: cover}
-	return writeFastStartViaTemp(ctx, dst, dstPath, m.opener(fs), m.tracks, buildFtyp(m.brands), meta, o)
+	open, ftyp := m.opener(fs), buildFtyp(m.brands)
+	switch {
+	case !o.FastStart:
+		return writeMoovLast(ctx, dst, open, m.tracks, ftyp, meta)
+	case m.remote(fs):
+		return writeFastStartViaTemp(ctx, dst, dstPath, open, m.tracks, ftyp, meta, o)
+	}
+	return writeFastStart(ctx, dst, m.twoPass(opts, opened), open, m.tracks, ftyp, meta, o)
 }
 
 // muxCover is the cover image of a mux's attachments: none, or one JPEG/PNG picture, the one RemuxToMP4 carries.

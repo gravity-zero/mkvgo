@@ -466,7 +466,19 @@ type blockOpener func(pass, passes int) (blockSource, func(), error)
 // track whose samples are its stored bytes: nothing of their payloads is
 // read but each track's first frame. A hashed track reads its bytes.
 func sizeByHeaders(br *reader.BlockReader, tracks []*outTrack) {
-	var ids, sized []uint64
+	ids, sized := headerSized(tracks)
+	if len(sized) == 0 {
+		return
+	}
+	br.KeepTracks(ids...)
+	br.SetHeaderOnly(true)
+	br.SetHeaderOnlyTracks(sized...)
+	br.SetSparse(true)
+}
+
+// headerSized lists the tracks a sizing pass delivers (ids) and, among them, those whose samples are their stored
+// bytes (sized): neither text, hashed, layered nor compressed.
+func headerSized(tracks []*outTrack) (ids, sized []uint64) {
 	for _, t := range tracks {
 		if t.isChapter {
 			continue
@@ -476,13 +488,17 @@ func sizeByHeaders(br *reader.BlockReader, tracks []*outTrack) {
 			sized = append(sized, t.mkv.ID)
 		}
 	}
-	if len(sized) == 0 {
-		return
-	}
-	br.KeepTracks(ids...)
-	br.SetHeaderOnly(true)
-	br.SetHeaderOnlyTracks(sized...)
-	br.SetSparse(true)
+	return ids, sized
+}
+
+// twoPass is what a fast start read twice needs beyond the blocks.
+type twoPass struct {
+	// path is the one file the sizing pass may walk by its block headers, the first frames read from it; "" for none.
+	path string
+	// headers makes the sizing pass bs walk the block headers alone where the tracks allow it.
+	headers func(bs blockSource, tracks []*outTrack)
+	// replan plans the tracks afresh for the write pass, under o.
+	replan func(o Options) ([]*outTrack, error)
 }
 
 // routeTracks maps each source track number to its output track.
@@ -500,7 +516,19 @@ func writeMP4(ctx context.Context, dst mkv.WriteSeekCloser, srcPath, dstPath str
 	case o.FastStart && remote:
 		return writeFastStartViaTemp(ctx, dst, dstPath, open, tracks, ftyp, meta, o)
 	case o.FastStart:
-		return writeFastStart(ctx, dst, srcPath, c, open, tracks, ftyp, meta, o)
+		p := twoPass{
+			path: srcPath,
+			headers: func(bs blockSource, tracks []*outTrack) {
+				if br, ok := bs.(*reader.BlockReader); ok {
+					sizeByHeaders(br, tracks)
+				}
+			},
+			replan: func(o Options) ([]*outTrack, error) {
+				tracks, _, err := planTracks(c, o)
+				return tracks, err
+			},
+		}
+		return writeFastStart(ctx, dst, p, open, tracks, ftyp, meta, o)
 	}
 	return writeMoovLast(ctx, dst, open, tracks, ftyp, meta)
 }
@@ -543,25 +571,15 @@ func writeMoovLast(ctx context.Context, dst mkv.WriteSeekCloser, open blockOpene
 // pipeline into a discarding writer: the sample tables, hence the moov, are
 // then exact before a byte of media is written. The write pass streams the
 // media straight behind the moov, in one pass, with no temporary file and no
-// copy of the mdat. It costs a second walk of the source instead - by the
-// block headers alone (sizeByHeaders) - which is why a remote source goes
-// through writeFastStartViaTemp.
-func writeFastStart(ctx context.Context, dst mkv.WriteSeekCloser, srcPath string, c *mkv.Container, open blockOpener, tracks []*outTrack, ftyp []byte, meta movieMeta, o Options) error {
+// copy of the mdat. It costs a second walk of the sources instead - by the
+// block headers alone where one file is read directly (twoPass) - which is why
+// a remote source goes through writeFastStartViaTemp.
+func writeFastStart(ctx context.Context, dst mkv.WriteSeekCloser, p twoPass, open blockOpener, tracks []*outTrack, ftyp []byte, meta movieMeta, o Options) error {
 	bs, done, err := open(0, 2)
 	if err != nil {
 		return err
 	}
-	// The first frames are read through their own handle: the walk's keeps its place.
-	src, err := o.FS.DoOpen(srcPath)
-	if err != nil {
-		done()
-		return err
-	}
-	if br, ok := bs.(*reader.BlockReader); ok && directReads(&o, src) {
-		sizeByHeaders(br, tracks)
-	}
-	dataLen, err := streamSamples(ctx, bs, tracks, routeTracks(tracks), &countWriter{w: io.Discard}, src)
-	src.Close()
+	dataLen, err := sizeSamples(ctx, bs, p, tracks, o)
 	done()
 	if err != nil {
 		return err
@@ -575,7 +593,7 @@ func writeFastStart(ctx context.Context, dst mkv.WriteSeekCloser, srcPath string
 	// The write pass runs on fresh track state; the drops were reported once.
 	wo := o
 	wo.OnDrop = nil
-	wtracks, _, err := planTracks(c, wo)
+	wtracks, err := p.replan(wo)
 	if err != nil {
 		return err
 	}
@@ -604,6 +622,25 @@ func writeFastStart(ctx context.Context, dst mkv.WriteSeekCloser, srcPath string
 		return errf("fast start: the media differs between the sizing and the write pass: %w", ErrSourceChanged)
 	}
 	return out.Flush()
+}
+
+// sizeSamples is a fast start's sizing pass: the sample pipeline into a discarding writer, by the block headers
+// alone where p names a file read directly, whose first frames come through their own handle (the walk's keeps
+// its place).
+func sizeSamples(ctx context.Context, bs blockSource, p twoPass, tracks []*outTrack, o Options) (int64, error) {
+	var first io.ReadSeeker
+	if p.path != "" {
+		src, err := o.FS.DoOpen(p.path)
+		if err != nil {
+			return 0, err
+		}
+		defer src.Close()
+		if directReads(&o, src) {
+			p.headers(bs, tracks)
+		}
+		first = src
+	}
+	return streamSamples(ctx, bs, tracks, routeTracks(tracks), &countWriter{w: io.Discard}, first)
 }
 
 // writeFastStartViaTemp is the fast start of a source read once (a remote

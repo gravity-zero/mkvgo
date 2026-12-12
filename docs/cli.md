@@ -703,7 +703,7 @@ mkvgo add-track video.mkv -o out.mkv commentary.mkv:1 -lang eng -name "Commentar
 Combine tracks from one or more sources into a single file. The output's name picks the container: `.mp4`, `.m4v`, `.m4a`, `.m4b` and `.mov` write an MP4, `.webm` a WebM, any other name a Matroska.
 
 ```
-mkvgo mux [--frame-rate <fps>] [--skip-unsupported] [--flatten-subs] -o <out.mkv|.webm|.mp4> <file[:trackID]> [<file[:trackID]> ...]
+mkvgo mux [--frame-rate <fps>] [--skip-unsupported] [--flatten-subs] [--faststart] -o <out.mkv|.webm|.mp4> <file[:trackID]> [<file[:trackID]> ...]
 ```
 
 | Flag | Description |
@@ -712,6 +712,7 @@ mkvgo mux [--frame-rate <fps>] [--skip-unsupported] [--flatten-subs] -o <out.mkv
 | `--frame-rate` | Frames per second of a raw video source that states no frame rate (refused without it), as a number or a fraction (`25`, `23.976`, `24000/1001`); `23.976`, `23.98`, `29.97` and `59.94` are read as the NTSC rates they name (24000/1001, 30000/1001, 60000/1001). A source that states its rate keeps its own |
 | `--skip-unsupported` | MP4 output: drop a track an MP4 cannot carry, and say so, instead of refusing |
 | `--flatten-subs` | MP4 or WebM output: carry an ASS/SSA subtitle as plain text, its styling, positioning and karaoke lost (refused without it) |
+| `--faststart` | MP4 output with no MP4/MOV among the sources: write the `moov` box before `mdat`, as `to-mp4 --faststart` does (local sources are read twice, with no temporary file); with an MP4/MOV source the output is fast start either way |
 
 A source is told by its content. To any output: a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT), or an elementary file `demux` writes. To an MP4 output the tracks of an MP4/MOV keep their samples as they are, the others are written as `to-mp4` writes them, an ASS/SSA file and a track `to-mp4` cannot carry are refused, and tags an MP4 cannot store are left out (`--strict` refuses them). To a WebM output an SRT subtitle is converted to WebVTT, an ASS/SSA one too under `--flatten-subs`, a WebVTT one goes as it is, and a bitmap subtitle (PGS, VobSub) is refused. The track IDs are those `mkvgo tracks` lists; a bare `file` takes its only track. Each track keeps the default flag its source gives it. A raw H.264 or HEVC file that lost a keyframe past its head is taken alone only: a note on stderr gives the bytes left out, up to the next keyframe, and says that the pictures after them are advanced by the duration that is missing. With any other track the mux is refused, the file and the byte named.
 
