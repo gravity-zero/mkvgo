@@ -196,8 +196,8 @@ func parseHEVCSPSForPOC(rbsp []byte) (uint32, hevcSPSInfo, bool) {
 	if !p.Through(h26x.HEVCCodingBlock) || s.log2MaxPOCLsb > 16 || ctb > 7 || p.PicWidth == 0 || p.PicHeight == 0 {
 		return 0, s, false
 	}
-	size := uint32(1) << ctb
-	ctbs := ((p.PicWidth + size - 1) / size) * ((p.PicHeight + size - 1) / size)
+	size := uint64(1) << ctb // in 64 bits: a coded width or height may run to 2^32
+	ctbs := ((uint64(p.PicWidth) + size - 1) / size) * ((uint64(p.PicHeight) + size - 1) / size)
 	for ctbs > 1<<s.sliceAddrBits {
 		s.sliceAddrBits++
 	}
