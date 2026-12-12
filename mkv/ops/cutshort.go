@@ -1,11 +1,11 @@
 package ops
 
 import (
-	"bytes"
 	"context"
 	"io"
 
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
+	"github.com/gravity-zero/mkvgo/internal/sniff"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mp4"
 )
@@ -51,7 +51,7 @@ func CutShortOf(ctx context.Context, r io.ReadSeeker) (*CutShort, error) {
 		return nil, err
 	}
 	var declared int64
-	if bytes.Equal(magic, []byte{0x1A, 0x45, 0xDF, 0xA3}) {
+	if sniff.IsEBML(magic) {
 		end, known, err := segmentDeclaredEnd(r)
 		if err != nil || !known {
 			return nil, nil

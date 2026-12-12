@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/gravity-zero/mkvgo/internal/shown"
+	"github.com/gravity-zero/mkvgo/internal/sniff"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -22,7 +23,7 @@ func sniffMP4ForPlan(ctx context.Context, srcPath string, fs *mkv.FS, moovLimit 
 		f.Close()
 		return nil, errf("read head: %w", err)
 	}
-	if head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3 {
+	if sniff.IsEBML(head) {
 		f.Close()
 		return nil, nil
 	}

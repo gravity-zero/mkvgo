@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gravity-zero/mkvgo/internal/jsonfill"
+	"github.com/gravity-zero/mkvgo/internal/sniff"
 	"io"
 	"math"
 	"sync/atomic"
@@ -258,7 +259,7 @@ func sniffSource(fs *mkv.FS) (string, error) {
 // (mkv.ErrMPEGTS).
 func sniffFormat(head []byte) (string, error) {
 	switch {
-	case len(head) >= 4 && head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3:
+	case sniff.IsEBML(head):
 		return "mkv", nil
 	case mp4.OpensLikeISOBMFF(head):
 		return "mp4", nil

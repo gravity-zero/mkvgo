@@ -13,6 +13,7 @@ import (
 	"io"
 	"sort"
 
+	"github.com/gravity-zero/mkvgo/internal/sniff"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 	"github.com/gravity-zero/mkvgo/mkv/subtitle"
@@ -48,7 +49,7 @@ func openPackagingSource(ctx context.Context, srcPath string, fs *mkv.FS, moovLi
 		f.Close()
 		return nil, err
 	}
-	if head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3 {
+	if sniff.IsEBML(head) {
 		f.Close() // Matroska: the existing reader owns its own handle
 		// Attachment payloads stay on disk: the packager carries none of them.
 		c, err := reader.OpenWithFS(ctx, srcPath, fs, reader.WithoutAttachmentData(), reader.WithInBandColourFallback(), reader.WithInBandChannels())

@@ -17,6 +17,7 @@ import (
 	"github.com/gravity-zero/mkvgo/internal/mpegts"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/internal/shown"
+	"github.com/gravity-zero/mkvgo/internal/sniff"
 	"github.com/gravity-zero/mkvgo/matroska"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mp4"
@@ -237,7 +238,7 @@ func sniffContainer(path string, o *matroska.Options) (string, error) {
 	if _, err := io.ReadFull(f, head); err != nil {
 		return "", fmt.Errorf("mkvgo: %s: read head: %w", shown.Path(path), err)
 	}
-	if head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3 {
+	if sniff.IsEBML(head) {
 		return "mkv", nil
 	}
 	if mp4.OpensLikeISOBMFF(head) {

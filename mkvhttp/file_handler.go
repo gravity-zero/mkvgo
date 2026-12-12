@@ -14,6 +14,7 @@ import (
 
 	"github.com/gravity-zero/mkvgo/internal/fileid"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
+	"github.com/gravity-zero/mkvgo/internal/sniff"
 	"github.com/gravity-zero/mkvgo/mp4"
 )
 
@@ -128,7 +129,7 @@ func contentTypeFor(path string, f io.ReaderAt) string {
 	switch {
 	case mp4.OpensLikeISOBMFF(head):
 		return "video/mp4"
-	case bytes.HasPrefix(head, []byte{0x1A, 0x45, 0xDF, 0xA3}):
+	case sniff.IsEBML(head):
 		if i := bytes.Index(head, []byte{0x42, 0x82}); i >= 0 && i+3 < len(head) && head[i+2] == 0x84 && bytes.HasPrefix(head[i+3:], []byte("webm")) {
 			return "video/webm"
 		}

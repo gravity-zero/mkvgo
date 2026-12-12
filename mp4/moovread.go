@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/gravity-zero/mkvgo/internal/mpegts"
+	"github.com/gravity-zero/mkvgo/internal/sniff"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -38,16 +39,8 @@ var ErrNotMP4 = errors.New("not an MP4/MOV file (it does not start with an ISO b
 // reader, whatever its name says: mkvgo does not read MPEG-TS. It is matroska.ErrMPEGTS too.
 var ErrMPEGTS = mkv.ErrMPEGTS
 
-// isoBMFFOpeners are the box types an ISO base media or QuickTime file - or a
-// fragment of one - opens with.
-var isoBMFFOpeners = map[string]bool{
-	"ftyp": true, "styp": true, "moov": true, "moof": true, "mdat": true,
-	"free": true, "skip": true, "wide": true, "pnot": true, "uuid": true,
-	"sidx": true, "emsg": true, "prft": true, "meta": true,
-}
-
 // OpensLikeISOBMFF reports whether a file's first 8 bytes are the header of a box an MP4/MOV opens with.
-func OpensLikeISOBMFF(head []byte) bool { return len(head) >= 8 && isoBMFFOpeners[string(head[4:8])] }
+func OpensLikeISOBMFF(head []byte) bool { return sniff.IsISOBMFF(head) }
 
 // checkISOBMFFHead refuses with ErrNotMP4 a source whose first box header
 // does not name a box such a file opens with. A source too short to hold a
@@ -63,7 +56,7 @@ func checkISOBMFFHead(r io.ReadSeeker, size int64) error {
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return errf("read box header: %w", err)
 	}
-	if !isoBMFFOpeners[string(hdr[4:8])] {
+	if !sniff.ISOBMFFOpener(string(hdr[4:8])) {
 		if mpegts.At(r, size) {
 			return mpegtsError{}
 		}

@@ -111,7 +111,7 @@ func Open(ctx context.Context, path string, fs *mkv.FS, openMP4 MP4Opener, frame
 		return nil, serr
 	}
 	if sub == nil {
-		if !bytes.HasPrefix(head, []byte{0x1A, 0x45, 0xDF, 0xA3}) { // no Matroska file either: the reader's word on its header says nothing
+		if !sniff.IsEBML(head) { // no Matroska file either: the reader's word on its header says nothing
 			return nil, ErrUnknownFormat
 		}
 		return nil, err
