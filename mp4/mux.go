@@ -36,10 +36,11 @@ const (
 type outTrack struct {
 	mkv         mkv.Track
 	spec        codecSpec
-	mp4ID       uint32 // 1-based MP4 track_ID
-	sampleEntry []byte // pre-built stsd sample entry (validated up front)
-	frameDurMs  int64  // duration hint for the final sample (0 = unknown)
-	reachMs     int64  // the latest block time the walk carried (ms), for a source cut short
+	mp4ID       uint32   // 1-based MP4 track_ID
+	sampleEntry []byte   // pre-built stsd sample entry (validated up front)
+	frameDurMs  int64    // duration hint for the final sample (0 = unknown)
+	cadence     *cadence // a raw video source's exact frame rate, nil for a track timed by its blocks
+	reachMs     int64    // the latest block time the walk carried (ms), for a source cut short
 	// frameSamples is the samples one frame covers at the track's rate, from
 	// its header (frameSamplesFromHeader) or its first payload (learnFrame); 0 unknown.
 	frameSamples int64
@@ -142,12 +143,14 @@ func (t *outTrack) emitSized(cw *countWriter, size, pts, blockPts, dur int64, sy
 // copied verbatim into MP4 sample tables.
 //
 // Supported codecs are H.264, HEVC, AV1 and VP9 (video) and AAC, Opus, AC-3, E-AC-3,
-// FLAC, MP3 and DTS (audio), plus SRT subtitles (carried as tx3g timed text).
+// FLAC, MP3 and DTS (audio), plus text subtitles: SRT and WebVTT as tx3g timed
+// text (WebVTT as wvtt under Options.NativeWebVTT), ASS/SSA flattened to plain
+// text only under Options.FlattenStyledSubs; bitmap subtitles are dropped.
 // By default a video or audio track in an unsupported codec (e.g. TrueHD)
 // aborts the remux with an error, so the output never silently omits content;
 // set Options.SkipUnsupported to drop such tracks instead (each reported via
-// Options.OnDrop). The output places moov after mdat (not "fast start"); play it
-// from a local file, or post-process for progressive HTTP streaming.
+// Options.OnDrop). The output places moov after mdat unless Options.FastStart
+// asks for it ahead, for progressive HTTP streaming.
 //
 // Composition reordering (B-frames) is preserved via a signed ctts box. Timing
 // uses a 1 ms movie timescale, which is exact for the default Matroska
@@ -192,7 +195,7 @@ func RemuxToMP4(ctx context.Context, srcPath, dstPath string, opts ...Options) (
 	stoppedShort := false // a pass ended inside an element: the file is cut, sized Segment or not
 	// openBlocks opens one pass over the source's blocks; with several passes
 	// the progress runs once from 0 to the end over all of them.
-	openBlocks := func(pass, passes int) (*reader.BlockReader, func(), error) {
+	openBlocks := func(pass, passes int) (blockSource, func(), error) {
 		src, err := fs.DoOpen(srcPath)
 		if err != nil {
 			return nil, nil, err
@@ -449,8 +452,15 @@ func planTracksFor(c *mkv.Container, o Options, subs bool) ([]*outTrack, []strin
 // mdatHeaderLen is the fixed size of the 64-bit-largesize mdat box header.
 const mdatHeaderLen = 16
 
+// blockSource hands out the blocks an MP4 is written from, io.EOF after the last: a Matroska file's
+// (*reader.BlockReader) or the merged stream of a mux's sources. Each block's BlockTimecode must be set (the audio
+// clock keys on it) and its Data its own.
+type blockSource interface {
+	Next() (mkv.Block, error)
+}
+
 // blockOpener opens pass number pass (0-based) of passes over the source's blocks.
-type blockOpener func(pass, passes int) (*reader.BlockReader, func(), error)
+type blockOpener func(pass, passes int) (blockSource, func(), error)
 
 // sizeByHeaders makes a sizing pass walk the block headers alone of every
 // track whose samples are its stored bytes: nothing of their payloads is
@@ -492,14 +502,17 @@ func writeMP4(ctx context.Context, dst mkv.WriteSeekCloser, srcPath, dstPath str
 	case o.FastStart:
 		return writeFastStart(ctx, dst, srcPath, c, open, tracks, ftyp, meta, o)
 	}
+	return writeMoovLast(ctx, dst, open, tracks, ftyp, meta)
+}
+
+// writeMoovLast writes the normal layout: ftyp, mdat (header + data), then moov at the end, the source read once.
+// The mdat box size is backpatched once the data length is known.
+func writeMoovLast(ctx context.Context, dst mkv.WriteSeekCloser, open blockOpener, tracks []*outTrack, ftyp []byte, meta movieMeta) error {
 	br, done, err := open(0, 1)
 	if err != nil {
 		return err
 	}
 	defer done()
-
-	// Normal layout: ftyp, mdat (header + data), then moov at the end. The mdat
-	// box size is backpatched once the data length is known.
 	buf := bufio.NewWriterSize(dst, 256<<10)
 	if _, err := buf.Write(ftyp); err != nil {
 		return errf("write ftyp: %w", err)
@@ -534,7 +547,7 @@ func writeMP4(ctx context.Context, dst mkv.WriteSeekCloser, srcPath, dstPath str
 // block headers alone (sizeByHeaders) - which is why a remote source goes
 // through writeFastStartViaTemp.
 func writeFastStart(ctx context.Context, dst mkv.WriteSeekCloser, srcPath string, c *mkv.Container, open blockOpener, tracks []*outTrack, ftyp []byte, meta movieMeta, o Options) error {
-	br, done, err := open(0, 2)
+	bs, done, err := open(0, 2)
 	if err != nil {
 		return err
 	}
@@ -544,10 +557,10 @@ func writeFastStart(ctx context.Context, dst mkv.WriteSeekCloser, srcPath string
 		done()
 		return err
 	}
-	if directReads(&o, src) {
+	if br, ok := bs.(*reader.BlockReader); ok && directReads(&o, src) {
 		sizeByHeaders(br, tracks)
 	}
-	dataLen, err := streamSamples(ctx, br, tracks, routeTracks(tracks), &countWriter{w: io.Discard}, src)
+	dataLen, err := streamSamples(ctx, bs, tracks, routeTracks(tracks), &countWriter{w: io.Discard}, src)
 	src.Close()
 	done()
 	if err != nil {
@@ -566,7 +579,7 @@ func writeFastStart(ctx context.Context, dst mkv.WriteSeekCloser, srcPath string
 	if err != nil {
 		return err
 	}
-	br, done, err = open(1, 2)
+	bs, done, err = open(1, 2)
 	if err != nil {
 		return err
 	}
@@ -581,7 +594,7 @@ func writeFastStart(ctx context.Context, dst mkv.WriteSeekCloser, srcPath string
 	if _, err := out.Write(mdatHeader(dataLen)); err != nil {
 		return errf("write mdat header: %w", err)
 	}
-	n, err := streamSamples(ctx, br, wtracks, routeTracks(wtracks), &countWriter{w: out}, nil)
+	n, err := streamSamples(ctx, bs, wtracks, routeTracks(wtracks), &countWriter{w: out}, nil)
 	if err != nil {
 		return err
 	}
@@ -662,17 +675,19 @@ func writeFastStartViaTemp(ctx context.Context, dst mkv.WriteSeekCloser, dstPath
 // total payload length and errors if no track produced any sample. A block
 // walked by its header alone (sizeByHeaders) is sized, its first frame read
 // from src.
-func streamSamples(ctx context.Context, br *reader.BlockReader, tracks []*outTrack, routing map[uint64]*outTrack, cw *countWriter, src io.ReadSeeker) (int64, error) {
+func streamSamples(ctx context.Context, br blockSource, tracks []*outTrack, routing map[uint64]*outTrack, cw *countWriter, src io.ReadSeeker) (int64, error) {
 	// emitSample copies each sample into its chunk at once, so one buffer serves every block of a
 	// track whose sample entry is built (text cues and a first-frame config may hold on to theirs).
-	var blockBuf []byte
-	br.SetBlockBuffer(func(track uint64, size int) []byte {
-		if t := routing[track]; t == nil || t.spec.text || t.sampleEntry == nil {
-			return nil
-		}
-		blockBuf = poison.Reuse(blockBuf, size)
-		return blockBuf
-	})
+	if r, ok := br.(*reader.BlockReader); ok {
+		var blockBuf []byte
+		r.SetBlockBuffer(func(track uint64, size int) []byte {
+			if t := routing[track]; t == nil || t.spec.text || t.sampleEntry == nil {
+				return nil
+			}
+			blockBuf = poison.Reuse(blockBuf, size)
+			return blockBuf
+		})
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return 0, err

@@ -1,18 +1,17 @@
 package ops
 
 import (
-	"cmp"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
+	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 	"github.com/gravity-zero/mkvgo/mkv/subtitle"
-	"github.com/gravity-zero/mkvgo/mkv/writer"
 )
 
 // MergeASS writes dstPath: srcPath with the ASS/SSA file assPath added as a subtitle track, its styles kept,
@@ -22,72 +21,24 @@ func MergeASS(ctx context.Context, srcPath, assPath, dstPath string, lang, name 
 		return err
 	}
 	fs := mkv.FSFrom(opts)
-	ass, err := parseThroughFS(ctx, fs, assPath, subtitle.ParseASSReader)
+	text, err := assemble.ReadText(ctx, fs, assPath)
+	if err != nil {
+		return fmt.Errorf("parse ASS: %w", err)
+	}
+	return mergeASS(ctx, srcPath, assPath, dstPath, text, lang, name, fs, opts)
+}
+
+// mergeASS adds the ASS/SSA script text, read from assPath, to srcPath as a subtitle track.
+func mergeASS(ctx context.Context, srcPath, assPath, dstPath string, text []byte, lang, name string, fs *mkv.FS, opts []mkv.Options) error {
+	ass, err := subtitle.ParseASSReader(bytes.NewReader(text))
 	if err != nil {
 		return fmt.Errorf("parse ASS: %w", err)
 	}
 	if len(ass.Events) == 0 {
 		return fmt.Errorf("ASS file has no dialogue events")
 	}
-
-	c, err := reader.OpenWithFS(ctx, srcPath, fs, reader.WithoutAttachmentData())
-	if err != nil {
-		return err
-	}
-
-	codec := "ass"
-	if strings.HasSuffix(strings.ToLower(assPath), ".ssa") {
-		codec = "ssa"
-	}
-
-	subTrack := appendedTrack(c.Tracks, mkv.Track{
-		Type: mkv.SubtitleTrack, Codec: codec,
-		Language: lang, Name: name, CodecPrivate: []byte(ass.Header),
-	})
-	newID := subTrack.ID
-	tracks := append(c.Tracks, subTrack)
-
-	subBlocks := make([]mkv.Block, len(ass.Events))
-	for i, ev := range ass.Events {
-		// The event's end rides as the BlockDuration, as mainstream muxers write ASS.
-		var dur int64
-		if ev.EndMs > ev.StartMs {
-			dur = ev.EndMs - ev.StartMs
-		}
-		subBlocks[i] = mkv.Block{
-			TrackNumber: newID, Timecode: ev.StartMs, Duration: dur,
-			Keyframe: true, // a text event depends on no other
-			Data:     []byte(fmt.Sprintf("%d,%s,%s", i, cmp.Or(ev.Layer, "0"), ev.Fields)),
-		}
-	}
-	// Blocks go out in time order (an ASS lists events in any order); ReadOrder keeps the file's.
-	slices.SortStableFunc(subBlocks, func(a, b mkv.Block) int { return cmp.Compare(a.Timecode, b.Timecode) })
-
-	out, err := createOutput(fs, mkv.SyncOutputFrom(opts), dstPath, srcPath, assPath)
-	if err != nil {
-		return err
-	}
-	defer out.finish(&err) // a failed write leaves no truncated output, nor touches a file already there
-
-	mw := writer.NewMKVWriter(out)
-	mw.SetAttachmentSource(attachmentSource(fs))
-	if err := writeStartLike(mw, c, tracks, subTrack); err != nil {
-		return err
-	}
-	// A file with a subtitle track added is not the file it came from
-	// (derivedSegmentUID), and a cue outlasting the source extends the declared
-	// duration (metaForMergedSubs).
-	meta, durationMs := metaForMergedSubs(c, subBlocks)
-	meta.Info.SegmentUID = derivedSegmentUID(&c.Info, srcPath, "merge-ass")
-	if err := mw.WriteMetadata(&meta, tracks, durationMs); err != nil {
-		return err
-	}
-	if err := streamToWriter(ctx, mw, srcPath, c.Info.TimecodeScale, fs, streamOpts{
-		remap: identityRemap(c.Tracks), extraSubs: subBlocks, progress: mkv.ProgressFrom(opts),
-	}); err != nil {
-		return err
-	}
-	return mw.Finalize()
+	sub := assemble.FromASS(ass, assemble.ASSCodec(assPath))
+	return mergeSubtitleTrack(ctx, srcPath, assPath, dstPath, sub, lang, name, "merge-ass", fs, opts)
 }
 
 // ExtractASS writes the ASS/SSA subtitle track trackID of srcPath to outPath as an .ass file, its header and styles

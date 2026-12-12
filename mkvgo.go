@@ -11,6 +11,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
+	"strings"
 
 	"github.com/gravity-zero/mkvgo/internal/mpegts"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
@@ -161,6 +163,66 @@ func StartTimeMs(ctx context.Context, path string, opts ...matroska.Options) (st
 		return matroska.StartTimeMs(ctx, path, opts...)
 	}
 	return mp4.StartTimeMs(ctx, path, mp4.Options{FS: o.FS})
+}
+
+// Options carries each engine's options through an entry point that picks the engine itself: Matroska for the
+// Matroska/WebM engine, MP4 for the MP4/MOV one. The engine not picked ignores its half.
+type Options struct {
+	Matroska matroska.Options
+	MP4      mp4.Options
+}
+
+// optionsOf is the one Options given, or the zero value.
+func optionsOf(opts []Options) Options {
+	if len(opts) == 0 {
+		return Options{}
+	}
+	return opts[0]
+}
+
+// WritesMP4 reports whether Mux writes an output of this name as an MP4/MOV; any other name is a Matroska/WebM.
+func WritesMP4(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".m4v", ".m4a", ".m4b", ".mov":
+		return true
+	}
+	return false
+}
+
+// Mux writes opts.OutputPath from tracks of one or more sources, the engine picked by the output's name: mp4.Mux
+// for .mp4, .m4v, .m4a, .m4b and .mov, matroska.Mux for any other (a .webm is written as WebM). The library
+// counterpart of `mkvgo mux`. Both engines take the same sources (Matroska/WebM, MP4/MOV, elementary streams, text
+// subtitle files) and a TrackInput means the same to both; what the output can carry differs: see each.
+func Mux(ctx context.Context, opts matroska.MuxOptions, extra ...Options) error {
+	if err := oneopt.Check(extra); err != nil {
+		return err
+	}
+	o := optionsOf(extra)
+	if !WritesMP4(opts.OutputPath) {
+		return matroska.Mux(ctx, opts, o.Matroska)
+	}
+	return mp4.Mux(ctx, opts, o.MP4)
+}
+
+// MuxOptionsFrom fills the options that mux srcPath again as it is, whatever its container, for the caller to edit
+// before Mux: matroska.MuxOptionsFrom for a Matroska/WebM, mp4.MuxOptionsFrom for an MP4/MOV, told by the content.
+func MuxOptionsFrom(ctx context.Context, srcPath string, extra ...Options) (matroska.MuxOptions, error) {
+	if err := oneopt.Check(extra); err != nil {
+		return matroska.MuxOptions{}, err
+	}
+	o := optionsOf(extra)
+	format, err := sniffContainer(srcPath, &o.Matroska)
+	if err != nil {
+		return matroska.MuxOptions{}, err
+	}
+	if format == "mkv" {
+		return matroska.MuxOptionsFrom(ctx, srcPath, o.Matroska)
+	}
+	mo := o.MP4
+	if mo.FS == nil {
+		mo.FS = o.Matroska.FS
+	}
+	return mp4.MuxOptionsFrom(ctx, srcPath, mo)
 }
 
 // sniffContainer classifies path from its first bytes: "mkv" for an EBML

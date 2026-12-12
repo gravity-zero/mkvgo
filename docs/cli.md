@@ -352,7 +352,7 @@ mkvgo compare -blocks film.mkv part1.mkv part2.mkv part3.mkv
 
 ### demux
 
-Extract tracks, each as the file its codec's tools read, from a Matroska/WebM or an MP4/MOV (an MP4's tracks and blocks are those `from-mp4` would write: the same streams come out of either container, byte for byte what `ffmpeg -c copy` extracts).
+Extract tracks, each as the file its codec's tools read, from a Matroska/WebM or an MP4/MOV (an MP4's tracks and blocks are those `from-mp4` would write: the same streams come out of either container, byte for byte what `ffmpeg -c copy` extracts). A text subtitle track comes out as the file of its format - `.srt`, `.ass`/`.ssa`, `.vtt` - with its cues' times, which `mux` reads back; `--raw` writes the stored texts one after the other.
 
 ```
 mkvgo demux <file.mkv|.mp4> -o <dir> [-t trackID,...] [--raw] [--skip-unsupported]
@@ -381,10 +381,11 @@ Each track lands in `<dir>/<trackID>.<ext>`, in its codec's own format:
 | H.264, HEVC | `.h264`, `.hevc`, Annex-B: start codes, the SPS/PPS (and VPS) ahead of every keyframe |
 | Opus | `.opus`, Ogg Opus: OpusHead, OpusTags, the granule counting the 48 kHz samples |
 | Vorbis | `.ogg`, Ogg Vorbis: the three headers, then the packets, the granule from the block timestamps |
+| Theora | `.ogv`, Ogg Theora: the three headers, then a frame a page, the granule naming the frame and its keyframe |
 | FLAC | `.flac`: the `fLaC` marker and the STREAMINFO ahead of the frames |
 | PGS | `.sup`: each segment behind `PG` and its 90 kHz presentation time |
 
-AV1 goes out as a low-overhead OBU stream with a temporal delimiter a temporal unit (`.obu`), VP8 and VP9 in IVF (`.ivf`), MPEG-4 Part 2 behind its VOS/VOL headers (`.m4v`), ALAC in CAF with its magic cookie and packet table (`.caf`), PCM in WAV (`.wav`, big-endian samples turned little-endian). Any other codec, or a track lacking what its format needs (an AAC without an AudioSpecificConfig, an H.264 without its avcC), keeps its payloads as stored, in `<trackID>.<codec>` (`3.theora`), the codec being mkvgo's short name or, failing one, the name the CodecID resolves to; so does every track under `--raw`. A demux that fails leaves no file behind, and the files already under those names as they were.
+AV1 goes out as a low-overhead OBU stream with a temporal delimiter a temporal unit (`.obu`), VP8 and VP9 in IVF (`.ivf`), MPEG-4 Part 2 behind its VOS/VOL headers (`.m4v`), ALAC in CAF with its magic cookie and packet table (`.caf`), PCM in WAV (`.wav`, big-endian samples turned little-endian). Any other codec, or a track lacking what its format needs (an AAC without an AudioSpecificConfig, an H.264 without its avcC), keeps its payloads as stored, in `<trackID>.<codec>` (`3.wavpack`), the codec being mkvgo's short name or, failing one, the name the CodecID resolves to; so does every track under `--raw`. A demux that fails leaves no file behind, and the files already under those names as they were.
 
 ### extract-attachment
 
@@ -416,7 +417,7 @@ mkvgo add-attachment <file.mkv> -o <out.mkv> <attachment file> [-name text] [-mi
 |---|---|
 | `-o` | Output file path (required) |
 | `-name` | Attachment name (default: the file's base name) |
-| `-mime` | MIME type (default: sniffed from content, then extension) |
+| `-mime` | MIME type (default: sniffed from content, then the attached file's extension) |
 
 ```bash
 mkvgo add-attachment video.mkv -o out.mkv cover.jpg
@@ -532,11 +533,14 @@ mkvgo edit <file.mkv> -o <out.mkv> -
 |---|---|
 | `-o` | Output file path (required) |
 
-The JSON is a patch with four optional keys - `title`, `tracks` (each `id` with any of `language`, `language_bcp47`, `name`, `is_default`, `is_forced`), `chapters` and `tags` - and only the fields you include change. An unknown key, text after the object or a track ID the file does not have is an error.
+The JSON is a patch of optional keys. Four edit the metadata - `title`, `tracks` (each `id` with any of `language`, `language_bcp47`, `name`, `is_default`, `is_forced`), `chapters` and `tags` - and only the fields you include change. An unknown key, text after the object or a track ID the file does not have is an error.
+
+Four more keys change what the file holds, and are written in one pass as a mux of the file (`mkvgo.MuxOptionsFrom` then `mkvgo.Mux` in the library): `remove` (track IDs to leave out), `order` (track IDs to put first, in that order; the others follow as the file has them), `add_tracks` (each a `file` and, when it holds several tracks, a `track`, with optional `language`, `name`, `is_default`, `is_forced`; appended after the file's own tracks) and `attachments` (`add`: files to attach, their MIME type sniffed; `remove`: attachment IDs). The track IDs are the source's, as `tracks` lists them, in `tracks`, `remove` and `order` alike. `--skip-unsupported` and `--flatten-subs` act as for `mux`, and an added raw video file that states no frame rate takes a `frame_rate`. An added track comes from any source `mux` takes; the output's name picks the container, as for `mux`.
 
 ```bash
 mkvgo edit video.mkv -o out.mkv '{"title":"New Title"}'
 cat patch.json | mkvgo edit video.mkv -o out.mkv -
+mkvgo edit video.mkv -o out.mkv '{"remove":[3],"order":[2,1],"add_tracks":[{"file":"subs.ass","language":"fre"}],"attachments":{"add":["cover.jpg"]},"tracks":[{"id":2,"is_default":true}]}'
 ```
 
 ### edit-title
@@ -695,18 +699,23 @@ mkvgo add-track video.mkv -o out.mkv commentary.mkv:1 -lang eng -name "Commentar
 
 ### mux
 
-Combine specific tracks from one or more files into a single MKV.
+Combine tracks from one or more sources into a single file. The output's name picks the container: `.mp4`, `.m4v`, `.m4a`, `.m4b` and `.mov` write an MP4, `.webm` a WebM, any other name a Matroska.
 
 ```
-mkvgo mux -o <out.mkv> <file:trackID> [<file:trackID> ...]
+mkvgo mux [--frame-rate <fps>] [--skip-unsupported] [--flatten-subs] -o <out.mkv|.webm|.mp4> <file[:trackID]> [<file[:trackID]> ...]
 ```
 
 | Flag | Description |
 |---|---|
 | `-o` | Output file path (required) |
+| `--frame-rate` | Frames per second of a raw video source that states no frame rate (refused without it), as a number or a fraction (`25`, `23.976`, `24000/1001`); `23.976`, `23.98`, `29.97` and `59.94` are read as the NTSC rates they name (24000/1001, 30000/1001, 60000/1001). A source that states its rate keeps its own |
+| `--skip-unsupported` | MP4 output: drop a track an MP4 cannot carry, and say so, instead of refusing |
+| `--flatten-subs` | MP4 or WebM output: carry an ASS/SSA subtitle as plain text, its styling, positioning and karaoke lost (refused without it) |
+
+A source is told by its content. To any output: a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT), or an elementary file `demux` writes. To an MP4 output the tracks of an MP4/MOV keep their samples as they are, the others are written as `to-mp4` writes them, an ASS/SSA file and a track `to-mp4` cannot carry are refused, and tags an MP4 cannot store are left out (`--strict` refuses them). To a WebM output an SRT subtitle is converted to WebVTT, an ASS/SSA one too under `--flatten-subs`, a WebVTT one goes as it is, and a bitmap subtitle (PGS, VobSub) is refused. The track IDs are those `mkvgo tracks` lists; a bare `file` takes its only track. Each track keeps the default flag its source gives it. A raw H.264 or HEVC file that lost a keyframe past its head is taken alone only: a note on stderr gives the bytes left out, up to the next keyframe, and says that the pictures after them are advanced by the duration that is missing. With any other track the mux is refused, the file and the byte named.
 
 ```bash
-mkvgo mux -o output.mkv video.mkv:1 audio_eng.mkv:1 audio_jpn.mkv:1
+mkvgo mux -o output.mkv video.mp4:1 audio_eng.mkv:1 audio_jpn.aac subs.ass
 ```
 
 ### merge

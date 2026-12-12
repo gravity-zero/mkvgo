@@ -115,13 +115,13 @@ var CmdUsage = map[string]string{
 	"verify":             "mkvgo verify [-json] <file.mkv|.mp4> (recompute content hashes, exit 1 on mismatch)",
 	"compare":            "mkvgo compare [-json] [-blocks] <a.mkv|.mp4> <b.mkv|.mp4> [part2.mkv ...] (-blocks: per-track content hashes, MKV/WebM only; several files on the right = compare against their concatenation)",
 	"demux":              "mkvgo demux <file.mkv|.mp4> -o <dir> [-t trackID,... (default: all tracks)] [--raw] [--skip-unsupported] [--strict]",
-	"mux":                "mkvgo mux -o <out.mkv|.mp4> <file:trackID> [<file:trackID> ...] (all MKV/WebM or all MP4/MOV)",
+	"mux":                "mkvgo mux [--frame-rate <fps>] [--skip-unsupported] [--flatten-subs] -o <out.mkv|.webm|.mp4> <file[:trackID]> [<file[:trackID]> ...] (the output's name picks the container; a bare file gives its only track)",
 	"merge":              "mkvgo merge -o <out.mkv|.mp4> <file1> [<file2> ...] (all MKV/WebM or all MP4/MOV)",
 	"merge-subtitle":     "mkvgo merge-subtitle <file.mkv|.mp4> -o <out> <subtitle> [-format srt|ass (default: from extension; MP4: srt only)] [-lang code (default: und)] [-name text]",
 	"reinterleave":       "mkvgo reinterleave <file.mkv> -o <out.mkv>",
 	"remove-track":       "mkvgo remove-track <file.mkv|.mp4> -o <out> -t <trackID,...>",
 	"add-track":          "mkvgo add-track <file.mkv|.mp4> -o <out> <source:trackID> [-lang code] [-name text]",
-	"edit":               "mkvgo edit <file.mkv|.mp4> -o <out> '<json>' (or - for stdin)",
+	"edit":               "mkvgo edit [--skip-unsupported] [--flatten-subs] <file.mkv|.mp4> -o <out> '<json>' (or - for stdin)",
 	"edit-title":         "mkvgo edit-title <file.mkv|.mp4> -o <out> <title>",
 	"edit-track":         "mkvgo edit-track <file.mkv|.mp4> -o <out> -t <id> [-lang x] [-name x] [-default|-no-default] [-forced|-no-forced]",
 	"edit-inplace":       "mkvgo edit-inplace <file.mkv|.mp4> '<json>' (instant, no rewrite; DESTRUCTIVE: modifies the file itself)",
@@ -245,6 +245,7 @@ var flagPhrases = strings.NewReplacer(
 	"which DemuxOptions.Strict refuses", "which --strict refuses",
 	"which Options.Strict refuses", "which --strict refuses",
 	"set Options.FlattenStyledSubs", "pass --flatten-subs",
+	"give the frame rate it plays at, in TrackInput.FrameRate", "give the frame rate it plays at with --frame-rate",
 	"plan with Options.SynthesizeIndex", "pass --synthesize-index",
 	"Options.NoIFrames is set", "--no-iframes is set",
 )
@@ -740,4 +741,11 @@ func needValue(args []string, i *int) string {
 		FatalUsage(flag + " needs a value")
 	}
 	return args[*i]
+}
+
+// refuseMP4 exits when source is an MP4/MOV, for a command that takes a Matroska/WebM, with what to run instead.
+func refuseMP4(cmd, source, instead string) {
+	if isMP4Content(source) {
+		Fatal(fmt.Sprintf("%s is an MP4/MOV and %s takes a Matroska/WebM: %s", source, cmd, instead))
+	}
 }

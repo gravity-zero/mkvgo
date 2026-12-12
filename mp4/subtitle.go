@@ -3,6 +3,7 @@ package mp4
 import (
 	"strings"
 
+	"github.com/gravity-zero/mkvgo/internal/asstext"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/subtitle"
 )
@@ -131,7 +132,7 @@ func (t *outTrack) addTextBlock(cw *countWriter, b mkv.Block) error {
 // pendCueReading is the buffered cue's text as it reads on screen.
 func (t *outTrack) pendCueReading() string {
 	if c := canonicalSubCodec(t.mkv.Codec); c == "ass" || c == "ssa" {
-		return string(flattenASS(t.pendCueText))
+		return string(asstext.Block(t.pendCueText))
 	}
 	return string(t.pendCueText)
 }

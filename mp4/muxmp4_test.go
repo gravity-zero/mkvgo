@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -281,10 +282,75 @@ func TestMergeSubtitleReadsThroughTheFS(t *testing.T) {
 	if err := MergeSubtitle(context.Background(), "/in.mp4", "/subs.srt", "/out.mp4", "eng", "", Options{FS: mem.FS()}); err != nil {
 		t.Fatalf("an SRT on the given FS: %v", err)
 	}
-	big := bytes.Repeat([]byte("x\n"), maxSRTBytes/2+10)
+	big := bytes.Repeat([]byte("x\n"), assemble.MaxSubtitleBytes/2+10)
 	mem.Put("/big.srt", big)
 	err := MergeSubtitle(context.Background(), "/in.mp4", "/big.srt", "/out2.mp4", "eng", "", Options{FS: mem.FS()})
 	if err == nil || !strings.Contains(err.Error(), "passes the 64 MiB") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// TestMuxEditSetsWhatAnMP4Stores: Edit runs after the TrackInput overrides, and the name, language and default flag
+// it sets are written.
+func TestMuxEditSetsWhatAnMP4Stores(t *testing.T) {
+	b := realFixture("bframes_aac.mp4")
+	dst := filepath.Join(t.TempDir(), "mux.mp4")
+	var seen string
+	err := Mux(context.Background(), mkv.MuxOptions{
+		OutputPath: dst,
+		Tracks: []mkv.TrackInput{
+			{SourcePath: b, TrackID: 1, IsDefault: true},
+			{SourcePath: b, TrackID: 2, Name: "From input"},
+		},
+		Edit: func(c *mkv.Container) {
+			seen = c.Tracks[1].Name
+			c.Tracks[1].Name, c.Tracks[1].Language, c.Tracks[1].IsDefault = "From edit", "fre", true
+			c.Info.Title = "Edited"
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen != "From input" {
+		t.Fatalf("Edit saw name %q, want the TrackInput's", seen)
+	}
+	c := mustMeta(t, dst)
+	if a := c.Tracks[1]; a.Name != "From edit" || a.Language != "fre" || !a.IsDefault || c.Info.Title != "Edited" {
+		t.Fatalf("title %q, track 2 %+v", c.Info.Title, a)
+	}
+}
+
+// TestMuxEditRefusesWhatAnMP4CannotStore: a flag an MP4 has no field for is refused before anything is written, and
+// the message says where it can be kept.
+func TestMuxEditRefusesWhatAnMP4CannotStore(t *testing.T) {
+	b := realFixture("bframes_aac.mp4")
+	dst := filepath.Join(t.TempDir(), "mux.mp4")
+	err := Mux(context.Background(), mkv.MuxOptions{
+		OutputPath: dst,
+		Tracks:     []mkv.TrackInput{{SourcePath: b, TrackID: 1}, {SourcePath: b, TrackID: 2}},
+		Edit:       func(c *mkv.Container) { c.Tracks[1].HearingImpaired = true },
+	})
+	if err == nil || !strings.Contains(err.Error(), "HearingImpaired") || !strings.Contains(err.Error(), "mux to MKV") {
+		t.Fatalf("err = %v, want a refusal naming HearingImpaired that says to mux to MKV", err)
+	}
+	if _, serr := os.Stat(dst); !os.IsNotExist(serr) {
+		t.Fatalf("an output was written: %v", serr)
+	}
+}
+
+// TestMuxEditRefusesChangingTheTrackList: an Edit that drops a track is refused with what to do instead.
+func TestMuxEditRefusesChangingTheTrackList(t *testing.T) {
+	b := realFixture("bframes_aac.mp4")
+	dst := filepath.Join(t.TempDir(), "mux.mp4")
+	err := Mux(context.Background(), mkv.MuxOptions{
+		OutputPath: dst,
+		Tracks:     []mkv.TrackInput{{SourcePath: b, TrackID: 1}, {SourcePath: b, TrackID: 2}},
+		Edit:       func(c *mkv.Container) { c.Tracks = c.Tracks[:1] },
+	})
+	if err == nil || !strings.Contains(err.Error(), "through Tracks") {
+		t.Fatalf("err = %v, want a refusal pointing at Tracks", err)
+	}
+	if _, serr := os.Stat(dst); !os.IsNotExist(serr) {
+		t.Fatalf("an output was written: %v", serr)
 	}
 }

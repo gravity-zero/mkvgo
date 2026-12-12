@@ -3202,7 +3202,7 @@ func TestMux_CollectBlocksOpenFails(t *testing.T) {
 	fs := &mkv.FS{
 		Open: func(path string) (mkv.ReadSeekCloser, error) {
 			callCount++
-			if callCount > 2 {
+			if callCount > 1 { // the source is opened once for its tracks, then for its blocks
 				return nil, fmt.Errorf("block read open fail")
 			}
 			return os.Open(path)
@@ -3215,8 +3215,8 @@ func TestMux_CollectBlocksOpenFails(t *testing.T) {
 		OutputPath: filepath.Join(dir, "out.mkv"),
 		Tracks:     []mkv.TrackInput{{SourcePath: src, TrackID: 1}},
 	}, mkv.Options{FS: fs})
-	if err == nil {
-		t.Fatal("expected error")
+	if err == nil || !strings.Contains(err.Error(), "block read open fail") {
+		t.Fatalf("got %v, want the failed open of the block read", err)
 	}
 }
 
@@ -4371,7 +4371,7 @@ func TestMux_CollectBlocksSecondOpenFails(t *testing.T) {
 			callCount++
 			// Let the first few opens succeed (for reading container metadata)
 			// then fail during collectBlocks
-			if callCount > 4 {
+			if callCount > 3 { // each source once for its tracks, then the first for its blocks
 				return nil, fmt.Errorf("collect blocks open fail")
 			}
 			return os.Open(path)
@@ -4387,8 +4387,8 @@ func TestMux_CollectBlocksSecondOpenFails(t *testing.T) {
 			{SourcePath: src2, TrackID: 1},
 		},
 	}, mkv.Options{FS: fs})
-	if err == nil {
-		t.Fatal("expected error")
+	if err == nil || !strings.Contains(err.Error(), "collect blocks open fail") {
+		t.Fatalf("got %v, want the failed open of the second source's block read", err)
 	}
 }
 

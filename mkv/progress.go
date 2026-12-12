@@ -139,6 +139,10 @@ type Options struct {
 	// empty file under that name, the one it replaced gone. The Replace
 	// operations always flush.
 	SyncOutput bool
+	// FlattenStyledSubs lets a Mux to a .webm carry an ASS/SSA subtitle as plain WebVTT, the only subtitle WebM
+	// holds: the dialogue text is kept, its styling, positioning and karaoke are lost. Without it such a track is
+	// refused. An SRT track goes to WebVTT without it; a .mkv output carries every text subtitle as it is.
+	FlattenStyledSubs bool
 }
 
 // ProgressFrom is the Progress of the first Options, nil when there is none.
@@ -231,6 +235,11 @@ func OnRollbackFrom(opts []Options) func(RollbackInfo) {
 // StrictVerifyFrom is the StrictVerify of the first Options, false when there is none.
 func StrictVerifyFrom(opts []Options) bool {
 	return len(opts) > 0 && opts[0].StrictVerify
+}
+
+// FlattenStyledSubsFrom is the FlattenStyledSubs of the first Options, false when there is none.
+func FlattenStyledSubsFrom(opts []Options) bool {
+	return len(opts) > 0 && opts[0].FlattenStyledSubs
 }
 
 // SyncOutputFrom is the SyncOutput of the first Options, false when there is none.

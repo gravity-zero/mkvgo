@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
-	"github.com/gravity-zero/mkvgo/internal/shown"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 	"github.com/gravity-zero/mkvgo/mkv/writer"
@@ -92,7 +92,8 @@ func RemoveTrack(ctx context.Context, srcPath, dstPath string, removeIDs []uint6
 	return mw.Finalize()
 }
 
-// AddTrack writes dstPath: srcPath with one track taken from another file added (input).
+// AddTrack writes dstPath: srcPath with one track added (input): a track of another Matroska/WebM or MP4/MOV file (the
+// sources Mux takes), or a text subtitle file (SRT, ASS/SSA) as a track.
 func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput, opts ...mkv.Options) (err error) {
 	if err := oneopt.Check(opts); err != nil {
 		return err
@@ -103,19 +104,19 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 		return err
 	}
 
-	srcAdd, err := reader.OpenWithFS(ctx, input.SourcePath, fs, reader.WithoutAttachmentData())
+	srcAdd, err := openMuxSource(ctx, input.SourcePath, fs, input.FrameRate)
 	if err != nil {
 		return err
 	}
-	var addedTrack *mkv.Track
-	for i := range srcAdd.Tracks {
-		if srcAdd.Tracks[i].ID == input.TrackID {
-			addedTrack = &srcAdd.Tracks[i]
-			break
+	srcAdd.RefuseGaps = true // it goes beside the tracks of the file
+	defer func() {
+		if err == nil {
+			assemble.TellSkips([]mkv.TrackInput{input}, map[string]*assemble.Opened{input.SourcePath: srcAdd}, mkv.OnSkipFrom(opts))
 		}
-	}
-	if addedTrack == nil {
-		return fmt.Errorf("track %d not found in %s", input.TrackID, shown.Path(input.SourcePath))
+	}()
+	addedTrack, err := srcAdd.Track(input.TrackID, input.SourcePath)
+	if err != nil {
+		return err
 	}
 
 	remap := identityRemap(c.Tracks)
@@ -141,6 +142,12 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 		durationMs = srcAdd.DurationMs
 		meta = metaForNewDuration(c)
 	}
+	// An added elementary stream states no length: it is not read through for one, and the duration is stated
+	// again after its last block when it outlasts the source.
+	late := !srcAdd.EndKnown()
+	if late && c.Info.Duration == 0 {
+		durationMs = heldDuration(durationMs, true)
+	}
 	// A file with one more track is not the file it came from (derivedSegmentUID).
 	meta.Info.SegmentUID = derivedSegmentUID(&c.Info, srcPath, "add-track")
 
@@ -160,10 +167,15 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	}
 	sources := []mergeSource{
 		{path: srcPath, scale: c.Info.TimecodeScale, remap: remap},
-		{path: input.SourcePath, scale: srcAdd.Info.TimecodeScale, remap: map[uint64]uint64{input.TrackID: newID}},
+		mergeSourceOf(srcAdd, input.SourcePath, map[uint64]uint64{addedTrack.ID: newID}),
 	}
 	if _, err := streamMergeToWriter(ctx, mw, c.Info.TimecodeScale, fs, sources, mkv.ProgressFrom(opts)); err != nil {
 		return err
+	}
+	if late && srcAdd.DurationMs > c.DurationMs {
+		if err := mw.RestateDuration(srcAdd.DurationMs); err != nil {
+			return err
+		}
 	}
 	return mw.Finalize()
 }

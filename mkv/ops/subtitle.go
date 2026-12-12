@@ -2,13 +2,12 @@ package ops
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 
+	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
@@ -293,6 +292,10 @@ func (v *webVTTCues) write(w io.Writer) error {
 // a WebVTT extraction wrote what it holds, Split wrote nothing, Fingerprint stated no digest. It is mkv.ErrSourceTruncated.
 var ErrSourceTruncated = mkv.ErrSourceTruncated
 
+// ErrSourceGap reports a raw video source that lost pictures in its middle where a mux cannot carry on past the
+// hole; errors.Is finds ErrSourceTruncated in it. It is mkv.ErrSourceGap.
+var ErrSourceGap = mkv.ErrSourceGap
+
 // truncatedSource returns ErrSourceTruncated, saying how far the written cues reach, when the file is shorter
 // than its Segment declares.
 func truncatedSource(path string, fs *mkv.FS, cues []subtitle.Cue) error {
@@ -331,66 +334,51 @@ func decodeSubtitleCue(codec string, data []byte) string {
 	}
 }
 
-// parseThroughFS opens the subtitle file at path through fs, as the source is opened, and parses it.
-func parseThroughFS[T any](ctx context.Context, fs *mkv.FS, path string, parse func(io.Reader) (T, error)) (T, error) {
-	f, err := fs.DoOpenContext(ctx, path)
-	if err != nil {
-		var none T
-		return none, err
-	}
-	defer f.Close()
-	return parse(f)
-}
-
-// MergeSubtitle writes dstPath: srcPath with the SRT file srtPath added as a subtitle track with the given
-// language and name. The SRT file is read through the FS of the options, as the source is.
-func MergeSubtitle(ctx context.Context, srcPath, srtPath, dstPath string, lang, name string, opts ...mkv.Options) (err error) {
+// MergeSubtitle writes dstPath: srcPath with the subtitle file subPath added as a subtitle track with the given
+// language and name. The file's content says its format: SRT, WebVTT, or an ASS/SSA script, added as MergeASS adds it. The
+// file is read through the FS of the options, as the source is.
+func MergeSubtitle(ctx context.Context, srcPath, subPath, dstPath string, lang, name string, opts ...mkv.Options) (err error) {
 	if err := oneopt.Check(opts); err != nil {
 		return err
 	}
 	fs := mkv.FSFrom(opts)
-	entries, err := parseThroughFS(ctx, fs, srtPath, subtitle.ParseSRTReader)
+	text, err := assemble.ReadText(ctx, fs, subPath)
+	if err != nil {
+		return fmt.Errorf("parse SRT: %w", err)
+	}
+	if assemble.LooksLikeWebVTT(text) {
+		sub, err := assemble.FromWebVTT(text)
+		if err != nil {
+			return err
+		}
+		return mergeSubtitleTrack(ctx, srcPath, subPath, dstPath, sub, lang, name, "merge-subtitle", fs, opts)
+	}
+	if assemble.LooksLikeASS(text) {
+		return mergeASS(ctx, srcPath, subPath, dstPath, text, lang, name, fs, opts)
+	}
+	entries, err := subtitle.ParseSRTReader(bytes.NewReader(text))
 	if err != nil {
 		return fmt.Errorf("parse SRT: %w", err)
 	}
 	if len(entries) == 0 {
 		return fmt.Errorf("SRT file is empty")
 	}
+	return mergeSubtitleTrack(ctx, srcPath, subPath, dstPath, assemble.FromSRT(entries), lang, name, "merge-subtitle", fs, opts)
+}
 
+// mergeSubtitleTrack writes dstPath: srcPath with the track of the subtitle file subPath added under lang and name.
+func mergeSubtitleTrack(ctx context.Context, srcPath, subPath, dstPath string, sub *assemble.Subtitle, lang, name, op string, fs *mkv.FS, opts []mkv.Options) (err error) {
 	c, err := reader.OpenWithFS(ctx, srcPath, fs, reader.WithoutAttachmentData())
 	if err != nil {
 		return err
 	}
-
-	subTrack := appendedTrack(c.Tracks, mkv.Track{
-		Type:     mkv.SubtitleTrack,
-		Codec:    "srt",
-		Language: lang,
-		Name:     name,
-	})
-	newID := subTrack.ID
+	added := sub.Track
+	added.ID, added.Language, added.Name = 0, lang, name
+	subTrack := appendedTrack(c.Tracks, added)
 	tracks := append(c.Tracks, subTrack)
+	subBlocks := sub.Numbered(subTrack.ID)
 
-	subBlocks := make([]mkv.Block, len(entries))
-	for i, e := range entries {
-		// The cue's end time rides as the BlockDuration (BlockGroup); without it
-		// the SRT end times are lost and readers fall back to guessed durations.
-		var dur int64
-		if e.EndMs > e.StartMs {
-			dur = e.EndMs - e.StartMs
-		}
-		subBlocks[i] = mkv.Block{
-			TrackNumber: newID,
-			Timecode:    e.StartMs,
-			Duration:    dur,
-			Keyframe:    true, // a text cue depends on no other
-			Data:        []byte(e.Text),
-		}
-	}
-	// Blocks go out in time order: a cue listed out of order would land in a cluster it is timed before.
-	slices.SortStableFunc(subBlocks, func(a, b mkv.Block) int { return cmp.Compare(a.Timecode, b.Timecode) })
-
-	out, err := createOutput(fs, mkv.SyncOutputFrom(opts), dstPath, srcPath, srtPath)
+	out, err := createOutput(fs, mkv.SyncOutputFrom(opts), dstPath, srcPath, subPath)
 	if err != nil {
 		return err
 	}
@@ -407,7 +395,7 @@ func MergeSubtitle(ctx context.Context, srcPath, srtPath, dstPath string, lang, 
 	// to its end and must say so, exactly as AddTrack does for a longer track -
 	// the copied Info.Duration is authoritative, so it has to be cleared.
 	meta, durationMs := metaForMergedSubs(c, subBlocks)
-	meta.Info.SegmentUID = derivedSegmentUID(&c.Info, srcPath, "merge-subtitle")
+	meta.Info.SegmentUID = derivedSegmentUID(&c.Info, srcPath, op)
 	if err := mw.WriteMetadata(&meta, tracks, durationMs); err != nil {
 		return err
 	}

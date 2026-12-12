@@ -7,9 +7,9 @@ import (
 	"github.com/gravity-zero/mkvgo/mkv/subtitle"
 )
 
-// webvtt.go - native WebVTT carriage in MP4 (wvtt, ISO/IEC 14496-30) plus the
-// text flatteners used when Options.FlattenStyledSubs reduces styled subtitles
-// (WebVTT, ASS/SSA) to plain tx3g timed text.
+// webvtt.go - native WebVTT carriage in MP4 (wvtt, ISO/IEC 14496-30). The ASS/SSA
+// flattening Options.FlattenStyledSubs applies is internal/asstext, shared with the
+// WebM mux.
 //
 // Unlike ASS, WebVTT has a standard, lossless MP4 representation, so by default
 // a WebVTT track round-trips as wvtt rather than being flattened: the sample
@@ -120,49 +120,4 @@ func decodeSubtitleSample(codec string, data []byte) ([]byte, bool) {
 		return decodeWVTT(data)
 	}
 	return decodeTx3g(data)
-}
-
-// flattenASS reduces a Matroska S_TEXT/ASS block to plain text: it drops the
-// eight leading dialogue fields (ReadOrder, Layer, Style, Name, three margins,
-// Effect), strips override blocks ({\...}), and turns the ASS escapes \N/\n into
-// newlines and \h into a space. Drawing commands are not specially handled (their
-// braces are stripped, leaving the coordinates as text - matching the de-facto muxer's
-// mov_text). It is lossy by nature: all styling and positioning is discarded.
-func flattenASS(payload []byte) []byte {
-	s := string(payload)
-	// S_TEXT/ASS framing: ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text.
-	if parts := strings.SplitN(s, ",", 9); len(parts) == 9 {
-		s = parts[8]
-	}
-	s = stripASSTags(s)
-	s = strings.ReplaceAll(s, `\N`, "\n")
-	s = strings.ReplaceAll(s, `\n`, "\n")
-	s = strings.ReplaceAll(s, `\h`, " ")
-	return []byte(s)
-}
-
-// stripASSTags removes ASS override blocks delimited by { and }. Text without a
-// '{' is returned unchanged.
-func stripASSTags(s string) string {
-	if !strings.ContainsRune(s, '{') {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	depth := 0
-	for _, r := range s {
-		switch r {
-		case '{':
-			depth++
-		case '}':
-			if depth > 0 {
-				depth--
-			}
-		default:
-			if depth == 0 {
-				b.WriteRune(r)
-			}
-		}
-	}
-	return b.String()
 }

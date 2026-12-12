@@ -130,6 +130,12 @@ type ASSFile = subtitle.ASSFile
 // ASSEvent is subtitle.ASSEvent: one ASS Dialogue line.
 type ASSEvent = subtitle.ASSEvent
 
+// WebVTTFile is subtitle.WebVTTFile: a parsed WebVTT file, its header and its cues.
+type WebVTTFile = subtitle.WebVTTFile
+
+// WebVTTCue is subtitle.WebVTTCue: one cue of a WebVTT file.
+type WebVTTCue = subtitle.WebVTTCue
+
 // --- Constants ---
 
 // The track kinds, the severities of an Issue and the kinds of a Diff, as in package mkv.
@@ -639,6 +645,15 @@ func Fingerprint(ctx context.Context, path string, opts ...Options) (*Fingerprin
 	return ops.Fingerprint(ctx, path, opts...)
 }
 
+// AttachmentFromFile describes the file at path as an attachment: its base name, the MIME type its bytes show, and
+// its size, the payload left on disk for AddAttachment or Mux to copy. See ops.AttachmentFromFile.
+func AttachmentFromFile(ctx context.Context, path string, opts ...Options) (Attachment, error) {
+	if err := oneopt.Check(opts); err != nil {
+		return Attachment{}, err
+	}
+	return ops.AttachmentFromFile(ctx, path, opts...)
+}
+
 // AddAttachment rewrites srcPath to dstPath with att appended to the
 // attachments (ID auto-assigned when 0). See ops.AddAttachment.
 func AddAttachment(ctx context.Context, srcPath, dstPath string, att Attachment, opts ...Options) error {
@@ -991,8 +1006,10 @@ var (
 	// ErrTrackHasNoBlocks: the named track exists but has nothing to shift.
 	ErrTrackHasNoBlocks = ops.ErrTrackHasNoBlocks
 	// ErrNoCues: a subtitle file with content in it yielded no cue
-	// (SubtitleFileToWebVTT) - another encoding, or not subtitles at all.
+	// (SubtitleFileToWebVTT, ParseWebVTTReader) - another encoding, or not subtitles at all.
 	ErrNoCues = subtitle.ErrNoCues
+	// ErrNotWebVTT: ParseWebVTTReader read content that does not start with the WEBVTT signature line.
+	ErrNotWebVTT = subtitle.ErrNotWebVTT
 	// ErrShiftNotRepresentable: the shift is smaller than one timecode unit at
 	// the file's TimecodeScale, so it rounds to no shift at all. A shift that
 	// is merely not an exact multiple of a unit is applied to the nearest one,
@@ -1181,6 +1198,11 @@ var (
 // digest over what arrived. See ops.ErrSourceTruncated.
 var ErrSourceTruncated = ops.ErrSourceTruncated
 
+// ErrSourceGap reports a raw video source that lost pictures in its middle, a keyframe among them, muxed beside
+// another track: the pictures after the hole would play early. errors.Is finds ErrSourceTruncated in it. See
+// ops.ErrSourceGap.
+var ErrSourceGap = ops.ErrSourceGap
+
 // BuildSubtitleIndex walks a source once and records the block positions of the
 // given subtitle tracks (all of them when none are named). mkvgo does not store
 // the result: marshal it and keep it wherever suits. See ops.BuildSubtitleIndex.
@@ -1356,11 +1378,14 @@ func MergeWithSubtitles(ctx context.Context, basePath, srtPath, dstPath string, 
 // --- Subtitle parsers ---
 
 // The subtitle file parsers and the ASS time formatter of package subtitle: ParseSRT and ParseSRTReader read
-// SubRip, ParseASS and ParseASSReader read ASS/SSA, FormatASSTimestamp formats milliseconds as an ASS time.
+// SubRip, ParseASS and ParseASSReader read ASS/SSA, ParseWebVTT and ParseWebVTTReader read WebVTT,
+// FormatASSTimestamp formats milliseconds as an ASS time.
 var (
 	ParseSRT           = subtitle.ParseSRT
 	ParseSRTReader     = subtitle.ParseSRTReader
 	ParseASS           = subtitle.ParseASS
 	ParseASSReader     = subtitle.ParseASSReader
+	ParseWebVTT        = subtitle.ParseWebVTT
+	ParseWebVTTReader  = subtitle.ParseWebVTTReader
 	FormatASSTimestamp = subtitle.FormatASSTimestamp
 )

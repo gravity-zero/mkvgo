@@ -1,11 +1,7 @@
 package commands
 
 import (
-	"bytes"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/gravity-zero/mkvgo/matroska"
 )
@@ -26,30 +22,26 @@ func CmdAddAttachment(args []string) {
 		FatalUsage("usage: " + usage)
 	}
 	source, attPath = rest[0], rest[1]
+	refuseMP4("add-attachment", source, "an MP4 holds no attachment but a cover image; `mkvgo edit` with a Matroska output attaches files to its tracks ('{\"attachments\":{\"add\":[...]}}')")
 	guardOutput(outPath, source, attPath)
 
-	data, err := os.ReadFile(attPath)
+	att, err := matroska.AttachmentFromFile(cliCtx, attPath)
 	if err != nil {
 		FatalErr(err)
 	}
-	if len(data) == 0 {
-		Fatal(fmt.Sprintf("%s is empty", attPath))
+	if name != "" {
+		att.Name = name
 	}
-	if name == "" {
-		name = filepath.Base(attPath)
-	}
-	if mime == "" {
-		mime = sniffMIME(name, data)
+	if mime != "" {
+		att.MIMEType = mime
 	}
 
-	err = matroska.AddAttachment(cliCtx, source, outPath, matroska.Attachment{
-		Name: name, MIMEType: mime, Data: data,
-	}, writeOptions())
+	err = matroska.AddAttachment(cliCtx, source, outPath, att, writeOptions())
 	ClearProgress()
 	if err != nil {
 		FatalErr(err)
 	}
-	fmt.Printf("attached %s (%s, %s) → %s\n", name, mime, FormatBytes(int64(len(data))), outPath)
+	fmt.Printf("attached %s (%s, %s) → %s\n", att.Name, att.MIMEType, FormatBytes(att.Size), outPath)
 }
 
 // CmdRemoveAttachment removes an attachment by ID or by exact name.
@@ -64,6 +56,7 @@ func CmdRemoveAttachment(args []string) {
 		FatalUsage("usage: " + usage)
 	}
 	source, target := rest[0], rest[1]
+	refuseMP4("remove-attachment", source, "an MP4 holds no attachment but a cover image, which `mkvgo attachments` lists")
 	guardOutput(outPath, source)
 
 	// RemoveAttachment resolves the target BEFORE writing anything, so a bad
@@ -75,42 +68,4 @@ func CmdRemoveAttachment(args []string) {
 		Fatal(fmt.Sprintf("%v (use `mkvgo attachments` to list them)", err))
 	}
 	fmt.Printf("removed attachment %s → %s\n", target, outPath)
-}
-
-// sniffMIME detects an attachment's MIME type from its magic bytes (the types
-// commonly attached to Matroska: images, fonts), with an extension fallback.
-// Deliberately local: importing net/http for DetectContentType would drag the
-// whole network stack (and its cgo resolver) into the static binary.
-func sniffMIME(name string, data []byte) string {
-	switch {
-	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}):
-		return "image/jpeg"
-	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
-		return "image/png"
-	case bytes.HasPrefix(data, []byte("GIF8")):
-		return "image/gif"
-	case len(data) >= 12 && bytes.Equal(data[0:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")):
-		return "image/webp"
-	case bytes.HasPrefix(data, []byte{0x00, 0x01, 0x00, 0x00}):
-		return "font/ttf"
-	case bytes.HasPrefix(data, []byte("OTTO")):
-		return "font/otf"
-	case bytes.HasPrefix(data, []byte("wOFF")):
-		return "font/woff"
-	case bytes.HasPrefix(data, []byte("wOF2")):
-		return "font/woff2"
-	case bytes.HasPrefix(data, []byte("%PDF")):
-		return "application/pdf"
-	}
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".ttf":
-		return "font/ttf"
-	case ".otf":
-		return "font/otf"
-	case ".srt", ".txt", ".nfo":
-		return "text/plain"
-	case ".xml":
-		return "text/xml"
-	}
-	return "application/octet-stream"
 }

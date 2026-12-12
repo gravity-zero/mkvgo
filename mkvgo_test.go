@@ -3,6 +3,7 @@ package mkvgo
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -266,5 +267,75 @@ func TestStartTimeRoutesByContent(t *testing.T) {
 	}
 	if _, _, err := StartTimeMs(ctx, junk); err == nil {
 		t.Error("a file of neither container gave a start")
+	}
+}
+
+// TestMuxRoutesByTheOutputsName: one set of options from MuxOptionsFrom muxes an MP4 to an MP4 through the MP4
+// engine and to a Matroska through the Matroska engine, the same tracks under the same IDs.
+func TestMuxRoutesByTheOutputsName(t *testing.T) {
+	ctx := context.Background()
+	src := filepath.Join("internal", "testdata", "bframes_aac.mp4")
+	opts, err := MuxOptionsFrom(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(opts.Tracks) != 2 {
+		t.Fatalf("%d tracks, want the video and the audio", len(opts.Tracks))
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"out.mp4", "out.mkv"} {
+		opts.OutputPath = filepath.Join(dir, name)
+		if err := Mux(ctx, opts); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		back, err := MuxOptionsFrom(ctx, opts.OutputPath)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(back.Tracks) != 2 {
+			t.Fatalf("%s holds %d tracks, want 2", name, len(back.Tracks))
+		}
+	}
+	head := make([]byte, 8)
+	for name, isMP4 := range map[string]bool{"out.mp4": true, "out.mkv": false} {
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.ReadFull(f, head)
+		f.Close()
+		if err != nil || mp4.OpensLikeISOBMFF(head) != isMP4 {
+			t.Fatalf("%s: read %v, opens like an MP4: %v, want %v", name, err, mp4.OpensLikeISOBMFF(head), isMP4)
+		}
+	}
+}
+
+// TestMuxWritesAMatroskaSourceToAnMP4: the options of a Matroska file mux to an MP4 output, every track carried,
+// with nothing left beside the output.
+func TestMuxWritesAMatroskaSourceToAnMP4(t *testing.T) {
+	ctx := context.Background()
+	src := filepath.Join("internal", "testdata", "sample.mkv")
+	opts, err := MuxOptionsFrom(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	opts.OutputPath = filepath.Join(dir, "out.mp4")
+	if err := Mux(ctx, opts); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := mp4.OpenMeta(ctx, opts.OutputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Tracks) != len(opts.Tracks) {
+		t.Fatalf("the MP4 holds %d tracks, want the %d of %s", len(c.Tracks), len(opts.Tracks), src)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("%d files beside the output, want the output alone: %v", len(entries), entries)
 	}
 }

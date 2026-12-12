@@ -118,7 +118,8 @@ type Options struct {
 	// left out silently: towards Matroska (RemuxFromMP4, ForEachBlock, WalkBlocks) a subtitle Matroska has no form
 	// for, a still picture, a non-media track; towards MP4 and HLS (RemuxToMP4, RemuxToHLS and its variants,
 	// PlanHLS, the growing plan) a subtitle the output has no form for, a secondary video track, an encrypted or
-	// unsupported codec; Mux, Split and the concatenations the non-media tracks and the subtitles they leave out.
+	// unsupported codec; Mux, Split and the concatenations the non-media tracks and the subtitles they leave out,
+	// and Mux a tag an MP4 cannot store.
 	// TracksCarriage says ahead of time what each target would drop.
 	Strict bool
 	// OnDrop, when non-nil, is called once per dropped track (unsupported codecs,
@@ -131,6 +132,9 @@ type Options struct {
 	// without any sample fails the remux with mkv.ErrSourceTruncated instead,
 	// unless SkipUnsupported drops it.
 	OnTruncated func(Truncation)
+	// OnSkip, when non-nil, is called by Mux, after it succeeds, for a raw video source (.h264, .hevc) that does not
+	// open on a keyframe: the bytes from StartOffset to EndOffset, ahead of its first keyframe, are left out.
+	OnSkip func(mkv.DamagedRange)
 	// FastStart writes the moov box before the mdat box ("fast start"), so a
 	// player can begin without first reading to the end of the file - useful for
 	// progressive HTTP streaming. From a local source the output is written in
@@ -142,8 +146,8 @@ type Options struct {
 	// FlattenStyledSubs carries styled text subtitles that have no plain-text-safe
 	// default - ASS/SSA - as tx3g timed text instead of dropping them. Flattening
 	// is lossy: all styling, positioning and karaoke is discarded, only the text
-	// remains. (SRT and WebVTT are already carried as tx3g by default.) Only
-	// RemuxToMP4 honours this.
+	// remains. (SRT and WebVTT are already carried as tx3g by default.)
+	// RemuxToMP4, Mux and MergeSubtitle honour this.
 	FlattenStyledSubs bool
 	// Keyframes, on the metadata probe (OpenMeta/ReadMeta), builds the MP4 sample
 	// table so Container.Keyframes is populated. It is off by default because

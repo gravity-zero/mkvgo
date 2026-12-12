@@ -8,6 +8,124 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
+## [Unreleased]
+
+### Breaking
+
+- `MergeSubtitle` and `MergeASS` refuse a subtitle file past 64 MiB, as the
+  MP4 side already does; split the file.
+- `mkvgo mux` keeps the default flag each source gives its track; it set
+  every track default.
+- `matroska.Mux` to a `.webm` path writes a WebM and refuses codecs WebM
+  does not carry, and attachments; it wrote a Matroska.
+- `mp4.Mux` leaves out the tags an MP4 cannot store (track-targeted, no MP4
+  counterpart), as `RemuxToMP4` does; it refused them. `Options.Strict`
+  still refuses.
+
+### Added
+
+- `matroska.Mux` to a `.webm` converts an SRT track to WebVTT, and an ASS/SSA
+  track to plain WebVTT under the new `Options.FlattenStyledSubs`
+  (`mkvgo mux`/`edit --flatten-subs`); both were refused.
+- `matroska.Mux` and `AddTrack` take a text subtitle file (SRT, ASS/SSA,
+  WebVTT) as a `TrackInput` source, told by its content; the track is the
+  one `MergeSubtitle`/`MergeASS` add.
+- `Mux` and `AddTrack` read back the files `Demux` writes: ADTS (`.aac`),
+  FLAC, Ogg Opus and Vorbis, WAV, ALAC in CAF, IVF, raw H.264 and HEVC
+  (Annex-B), AV1 (`.obu`), MPEG-4 Part 2 (`.m4v`), PGS (`.sup`); and a VobSub
+  `.idx` with its `.sub`. A file cut short is refused. H.264 coded as
+  fields is read a block a field, half a frame apart.
+- `Demux` writes a Theora track as an Ogg file (`.ogv`) a decoder reads,
+  and `Mux` and `AddTrack` read it back; it wrote the frames end to end
+  in a `.theora` file nothing could read.
+- `Mux` and `AddTrack` read MPEG audio (`.mp3`, `.mp2`), DTS (`.dts`, the
+  DTS-HD extensions with their core frame) and TrueHD/MLP elementary
+  streams, and MPEG-1 and MPEG-2 video (a block a frame, the two
+  pictures of a frame coded as fields together, a repeated field
+  counted in the times): the files `Demux` writes for those tracks.
+  The end padding an MP3 encoder's Xing/LAME frame counts is the
+  `DiscardPadding` of the last blocks.
+- A raw H.264 or HEVC source that does not open on a keyframe is muxed from
+  its first one, the bytes left out reported through `Options.OnSkip`
+  (`matroska` and, new, `mp4`); the CLI prints a note.
+- `TrackInput.FrameRate` times a raw video file that states no frame rate,
+  refused without it; `mkvgo mux --frame-rate`, `frame_rate` in `edit`'s
+  `add_tracks`.
+- `mkvgo mux` and `mkvgo edit` take `--skip-unsupported` and `--flatten-subs`
+  for an MP4 output.
+- `matroska.Mux` and `AddTrack` take the tracks of an MP4/MOV as `TrackInput`
+  sources, numbered as `mp4.OpenMeta` lists them, as for `mp4.Mux`.
+- `mkvgo.Mux` and `mkvgo.MuxOptionsFrom` (root package, with
+  `mkvgo.Options`) pick the engine from the output's name and the source's
+  content; `mp4.MuxOptionsFrom` is the MP4 counterpart of the Matroska one.
+- `mkvgo.WritesMP4` tells whether `mkvgo.Mux` writes a name as an MP4.
+- `mkvgo mux` mixes sources (Matroska, MP4, subtitle and elementary files)
+  into a Matroska or WebM output and takes a bare `file` for its only track.
+- `mkvgo edit`'s JSON patch gains `remove`, `order`, `add_tracks` and
+  `attachments`: several changes to the tracks and attachments in one write.
+- `mp4.Mux` (and `mkvgo.Mux`, `mkvgo mux` to an MP4) takes Matroska/WebM
+  sources and elementary streams, alone or beside MP4/MOV sources, whose
+  tracks stay byte for byte; a cover image when no source is an MP4.
+- `mp4.OpenBlocks` streams the blocks `RemuxFromMP4` would write, one at a
+  time (`Container`, `Next`, `Close`).
+- `TrackInput.TrackID` 0 takes the only track of a source that holds one; a
+  source with several asks for the ID.
+- `MergeSubtitle` reads an ASS/SSA or a WebVTT file too, told by its
+  content; an ASS/SSA file gives what `MergeASS` writes.
+- `mp4.Mux` and `mp4.AddTrack` take a subtitle file as a `TrackInput`
+  source, and `mp4.MergeSubtitle` reads WebVTT and ASS/SSA besides SRT: plain
+  timed text (`tx3g`), an ASS/SSA file only under `FlattenStyledSubs`.
+- `MuxOptions.Edit` runs over a `Mux`'s output metadata before it is
+  written, after the `TrackInput` overrides: set the flags `TrackInput` does
+  not reach (hearing impaired, commentary...). Matroska and MP4.
+- `matroska.AttachmentFromFile` describes a file as an attachment (name,
+  sniffed MIME type, size) with its payload left on disk; `AddAttachment`
+  and `Mux` copy it through at write time.
+- `subtitle.ParseWebVTT` / `ParseWebVTTReader` (and in `matroska`) read a
+  `.vtt` file: header, cue ids, settings, comments and text kept;
+  `Track` and `Blocks` give the S_TEXT/WEBVTT track and its blocks.
+
+### Fixed
+
+- `Demux` writes a text subtitle track as an SRT, ASS/SSA or WebVTT file with
+  its cues' times; it wrote the texts one after the other, their times lost.
+- An MP4 track that states no language is written to Matroska as `und`, by
+  `RemuxFromMP4` and `Mux`; with no Language element a player read the
+  track as English. The output of `from-mp4` gains 7 bytes per such track.
+- A raw H.264 or HEVC file that lost a keyframe, muxed alone, comes out
+  without the pictures up to its next one, the span reported through
+  `OnSkip`; the pictures after it are advanced by the missing duration.
+  Muxed with another track it is refused with `ErrSourceGap` (an
+  `ErrSourceTruncated` to `errors.Is`), the file named once and the byte.
+  The mux was refused midway in both cases.
+- The SRT reader keeps a carriage return written inside a cue of a file
+  whose lines end in LF, so a cue stored with CRLF line breaks comes back
+  from `Demux` then `Mux` byte for byte; a CRLF file reads as before.
+- `Merge` stated the per-track statistics (`BPS`, `DURATION`...) twice when its
+  first input already carried them; they are measured once, on the output.
+- `Mux` and `Merge` gave two tracks the same `TrackUID` when their sources
+  carried the same one; the later track takes a free UID, as `AddTrack` does.
+- `Mux` refuses the same track of the same source named twice; the first of
+  the two came out declared with no frame.
+- `Mux` of a source cut short fails with `ErrSourceTruncated`, the file named
+  and what to do; a Matroska source gave a bare "unexpected EOF".
+- `mkvgo edit` wrote a language to an MP4 as its bibliographic code (`fre`)
+  where `edit-track` writes the terminology one (`fra`); both write `fra`.
+- `add-attachment`, `remove-attachment`, `reinterleave` and `to-webm` given
+  an MP4 say what to run instead.
+- `Mux` reports its progress on every source; it counted the Matroska ones
+  alone.
+- A subtitle file saved as UTF-16 is refused by its encoding, with what to
+  do; `MergeSubtitle` called it empty.
+- `Demux` keeps an AAC track's frames bare when its channel configuration is
+  above 7, which ADTS cannot state; it wrote a header naming other channels.
+- `Demux` of big-endian PCM completes a sample split across blocks before
+  turning it; it wrote zeros in its place and shifted the bytes after.
+- `Demux` of PGS refuses a block past 13 h 15 min 21 s (or before 0), which a
+  `.sup` header cannot time; it wrote it at a wrapped time. Use `--raw`.
+- `EditMetadata` and `EditInPlace` refuse an edit that adds a track; it was
+  written with no block. Use `AddTrack` or `Mux`.
+
 ## [0.75.0] - 2026-12-06
 
 ### Breaking

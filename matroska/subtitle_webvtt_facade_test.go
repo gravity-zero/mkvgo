@@ -2,11 +2,32 @@ package matroska
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// TestFacadeParseWebVTT: the facade parses a WebVTT file and a reader as package subtitle does, and refuses what is
+// not WebVTT with ErrNotWebVTT.
+func TestFacadeParseWebVTT(t *testing.T) {
+	const vtt = "WEBVTT\n\nid\n00:01.000 --> 00:02.000 line:0\nHi\n"
+	path := filepath.Join(t.TempDir(), "a.vtt")
+	assertNoErr(t, os.WriteFile(path, []byte(vtt), 0o644))
+	var fromFile, fromReader *WebVTTFile
+	fromFile, err := ParseWebVTT(path)
+	assertNoErr(t, err)
+	fromReader, err = ParseWebVTTReader(strings.NewReader(vtt))
+	assertNoErr(t, err)
+	want := WebVTTCue{ID: "id", StartMs: 1000, EndMs: 2000, Settings: "line:0", Text: "Hi"}
+	if len(fromFile.Cues) != 1 || fromFile.Cues[0] != want || len(fromReader.Cues) != 1 || fromReader.Cues[0] != want {
+		t.Errorf("ParseWebVTT %+v, ParseWebVTTReader %+v; want %+v", fromFile.Cues, fromReader.Cues, want)
+	}
+	if _, err := ParseWebVTTReader(strings.NewReader("1\n00:00:01,000 --> 00:00:02,000\nHi\n")); !errors.Is(err, ErrNotWebVTT) {
+		t.Errorf("an SRT read as WebVTT gives %v, want ErrNotWebVTT", err)
+	}
+}
 
 // TestFacadeExtractSubtitleWebVTT proves ExtractSubtitleWebVTT delegates and
 // produces WebVTT text from an embedded text subtitle track.

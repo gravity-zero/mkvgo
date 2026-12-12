@@ -834,6 +834,9 @@ type MuxOptions struct {
 	Chapters    []Chapter
 	Tags        []Tag
 	Attachments []Attachment
+	// Edit, when set, runs over the output's metadata before it is written, with EditMetadata's rules: it may not
+	// add, remove or renumber a track. It sees the tracks in output numbering, after the TrackInput overrides.
+	Edit func(*Container)
 }
 
 // DemuxOptions says what ops.Demux extracts: the source, the output directory and the tracks (all when empty).
@@ -876,12 +879,17 @@ type DroppedTrack struct {
 // TrackInput is one track ops.Mux takes from a source file, with the language, name, default and forced flags it gets.
 type TrackInput struct {
 	SourcePath string
-	TrackID    uint64
-	Language   string
-	Name       string
-	IsDefault  bool
+	// TrackID is the track taken from the source; 0 is the only track of a source that holds one (a subtitle file).
+	// For an MP4/MOV it is the ID mp4.OpenMeta lists the track under (`mkvgo tracks`), for a Matroska or an MP4 output.
+	TrackID   uint64
+	Language  string
+	Name      string
+	IsDefault bool
 	// IsForced replaces the track's forced flag; nil keeps the source's.
 	IsForced *bool
+	// FrameRate, in frames per second, times a raw video file (.h264, .hevc, .obu, .m4v) that states no frame rate
+	// of its own, which is refused without it; a stream that states one keeps its own. 0 is none.
+	FrameRate float64
 }
 
 // MergeInput is one source of ops.Merge and the tracks taken from it (all when empty).

@@ -73,16 +73,22 @@ func LoadAttachmentData(ctx context.Context, a *mkv.Attachment, opts ...mkv.Opti
 
 // AddAttachment rewrites srcPath to dstPath with att appended to the
 // attachments. A zero att.ID is assigned the next free ID; att.Size defaults
-// to len(att.Data).
+// to len(att.Data). The payload is att.Data, or Size bytes copied from
+// DataPath at DataOffset when Data is empty (AttachmentFromFile); dstPath may
+// not be that file.
 func AddAttachment(ctx context.Context, srcPath, dstPath string, att mkv.Attachment, opts ...mkv.Options) error {
 	if err := oneopt.Check(opts); err != nil {
 		return err
 	}
-	if len(att.Data) == 0 {
-		return fmt.Errorf("attachment %q has no data", att.Name)
-	}
-	if att.Size == 0 {
-		att.Size = int64(len(att.Data))
+	switch {
+	case len(att.Data) > 0:
+		if att.Size == 0 {
+			att.Size = int64(len(att.Data))
+		}
+	case att.DataPath != "" && att.Size > 0:
+		att.Data = nil
+	default:
+		return fmt.Errorf("attachment %q has no data: give its bytes in Data, or describe a file with AttachmentFromFile", att.Name)
 	}
 	return EditMetadata(ctx, srcPath, dstPath, func(c *mkv.Container) {
 		if att.ID == 0 {

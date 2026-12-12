@@ -22,12 +22,12 @@ import (
 // and gives the Cues index a useful granularity.
 const clusterWindowMs = 1000
 
-// RemuxFromMP4 reads the MP4 file at srcPath and writes an equivalent Matroska
-// file to dstPath. Supported sample entries are avc1/avc3 (H.264), hvc1/hev1
-// (HEVC), av01 (AV1), mp4a (AAC, MP3 or DTS, by esds object type), Opus, ac-3
-// (AC-3), ec-3 (E-AC-3) and fLaC (FLAC); tracks with any other sample entry,
-// and non-audio/video tracks, are dropped. It errors if no convertible track
-// remains.
+// RemuxFromMP4 reads the MP4/MOV file at srcPath and writes an equivalent Matroska file to dstPath. Carried sample
+// entries: avc1/avc3 (H.264), hvc1/hev1 (HEVC), av01 (AV1), their Dolby Vision forms, vp09 (VP9), mp4v (MPEG-4
+// Visual), mp4a (by its esds object type), Opus, ac-3, ec-3, fLaC, alac, mlpa (TrueHD), the PCM entries, and the
+// tx3g and wvtt subtitles. An audio or video track of any other entry, or an encrypted one, fails the remux by name
+// unless Options.SkipUnsupported drops it; a subtitle it cannot carry is dropped. Every dropped track is reported
+// through Options.OnDrop, and Options.Strict refuses them all.
 //
 // Composition offsets (ctts) are folded back into each block's presentation
 // timestamp, so B-frame ordering is preserved. The output is a normal seekable
@@ -75,6 +75,11 @@ func RemuxFromMP4(ctx context.Context, srcPath, dstPath string, opts ...Options)
 		return errf("the source holds no samples (an initialisation segment?): nothing to remux")
 	}
 	tracks := buildMKVTracks(mv, o.MP3ContainerDelay)
+	for i := range tracks {
+		if tracks[i].Language == "" && tracks[i].LanguageBCP47 == "" {
+			tracks[i].Language = "und" // no Language element reads as English
+		}
+	}
 	layers := map[uint64]*dovi.Track{}
 	for i := range tracks {
 		if layers[tracks[i].ID], err = dovi.For(&tracks[i], o.DolbyVision); err != nil {
@@ -346,25 +351,58 @@ func writeMKV(ctx context.Context, dst mkv.WriteSeekCloser, src io.ReadSeeker, m
 // Matroska block a remux writes, with its decode time: the media bytes verbatim, a subtitle sample decoded to its
 // text (an empty cue is no block). Only the sample being handed out is held.
 func forEachBlock(ctx context.Context, src io.ReadSeeker, mv *movie, size int64, progress mkv.ProgressFunc, fn func(block mkv.Block, dtsMs int64) error) error {
-	merged := mergeByDTS(mv)
-	sr := newTrackWindows(src, size, len(mv.tracks))
-	var processed int64
-	for _, ref := range merged {
-		if err := ctx.Err(); err != nil {
+	cur := newBlockCursor(ctx, src, mv, size, progress)
+	for {
+		block, dtsMs, err := cur.next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-		tk := &mv.tracks[ref.track]
-		s := &tk.samples[ref.idx]
-		data, err := sr.read(ref.track, tk.samples, ref.idx)
-		if err != nil {
-			return errf("read sample: %w", err)
+		if err := fn(block, dtsMs); err != nil {
+			return err
 		}
-		processed += int64(s.size)
-		if progress != nil {
-			progress(processed, size)
+	}
+}
+
+// blockCursor hands out mv's samples one at a time as forEachBlock delivers them: the pull side of the same walk.
+type blockCursor struct {
+	ctx       context.Context
+	mv        *movie
+	merged    []sampleRef
+	at        int
+	sr        *trackWindows
+	size      int64
+	processed int64
+	progress  mkv.ProgressFunc
+}
+
+func newBlockCursor(ctx context.Context, src io.ReadSeeker, mv *movie, size int64, progress mkv.ProgressFunc) *blockCursor {
+	return &blockCursor{ctx: ctx, mv: mv, merged: mergeByDTS(mv), sr: newTrackWindows(src, size, len(mv.tracks)), size: size, progress: progress}
+}
+
+// next returns the next block with its decode time, io.EOF after the last.
+func (c *blockCursor) next() (mkv.Block, int64, error) {
+	for c.at < len(c.merged) {
+		if err := c.ctx.Err(); err != nil {
+			return mkv.Block{}, 0, err
+		}
+		ref := c.merged[c.at]
+		c.at++
+		tk := &c.mv.tracks[ref.track]
+		s := &tk.samples[ref.idx]
+		data, err := c.sr.read(ref.track, tk.samples, ref.idx)
+		if err != nil {
+			return mkv.Block{}, 0, errf("read sample: %w", err)
+		}
+		c.processed += int64(s.size)
+		if c.progress != nil {
+			c.progress(c.processed, c.size)
 		}
 
-		block := mkv.Block{TrackNumber: uint64(ref.track + 1), Timecode: s.ctsMs, Keyframe: s.sync, Data: data}
+		// BlockTimecode is what a Matroska reader reports for an unlaced block: the writers downstream key on it.
+		block := mkv.Block{TrackNumber: uint64(ref.track + 1), Timecode: s.ctsMs, BlockTimecode: s.ctsMs, Keyframe: s.sync, Data: data}
 		if tk.trackType == mkv.SubtitleTrack {
 			text, ok := decodeSubtitleSample(tk.codec, data)
 			if !ok {
@@ -374,11 +412,9 @@ func forEachBlock(ctx context.Context, src io.ReadSeeker, mv *movie, size int64,
 			block.Keyframe = true
 			block.Duration = s.durMs
 		}
-		if err := fn(block, s.dtsMs); err != nil {
-			return err
-		}
+		return block, s.dtsMs, nil
 	}
-	return nil
+	return mkv.Block{}, 0, io.EOF
 }
 
 // trackWindowBytes is what trackWindows reads at once: a track's samples are
