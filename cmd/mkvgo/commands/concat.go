@@ -18,7 +18,7 @@ func CmdConcatHLS(args []string) {
 	f.randomCENCIV()
 	opts := f.options(f.rest[0])
 	opts.Progress = NewProgressBar()
-	opts.OnDrop = dropLine
+	opts.OnDrop = dropLineOf(f.rest...)
 	err := mp4.RemuxConcatToHLS(cliCtx, f.rest, f.outDir, opts)
 	ClearProgress()
 	if err != nil {
@@ -41,7 +41,7 @@ func CmdConcatSegment(args []string) {
 	what, sources := rest[0], rest[1:]
 
 	opts := f.options(sources[0])
-	opts.OnDrop = dropLine
+	opts.OnDrop = dropLineOf(sources...)
 	plan, err := mp4.PlanConcat(cliCtx, sources, opts)
 	if err != nil {
 		FatalErr(err)

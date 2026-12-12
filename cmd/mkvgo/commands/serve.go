@@ -74,7 +74,7 @@ func CmdServe(args []string) {
 	opts.StreamFromFS = true // a remote source streams too: a segment held whole per request grew without bound past capacity
 	mp4.SetMaxConcurrentWalks(cfg.maxWalks)
 	mp4.SetWindowBytes(cfg.windowBytes)
-	opts.OnDrop = dropLine
+	opts.OnDrop = dropLineOf(src)
 	plan, err := mp4.PlanHLS(cliCtx, src, opts)
 	if err != nil {
 		FatalErr(err)

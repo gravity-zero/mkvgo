@@ -308,7 +308,7 @@ func CmdToHLS(args []string) {
 
 	opts := f.options(src)
 	opts.Progress = NewProgressBar()
-	opts.OnDrop = dropLine
+	opts.OnDrop = dropLineOf(src)
 	opts.OnTruncated = func(t mp4.Truncation) {
 		ClearProgress()
 		fmt.Fprintln(os.Stderr, cutShortWarning(src, t, "the HLS holds what arrived"))
@@ -339,7 +339,7 @@ func CmdHLSSegment(args []string) {
 	src, what := rest[0], rest[1]
 
 	opts := f.options(src)
-	opts.OnDrop = dropLine
+	opts.OnDrop = dropLineOf(src)
 	plan, err := mp4.PlanHLS(cliCtx, src, opts)
 	if err != nil {
 		FatalErr(err)
@@ -398,7 +398,7 @@ func CmdToABR(args []string) {
 	f.randomCENCIV()
 	opts := f.options(f.rest[0])
 	opts.Progress = NewProgressBar()
-	opts.OnDrop = dropLine
+	opts.OnDrop = dropLineOf(f.rest...)
 	err := mp4.RemuxToABR(cliCtx, f.rest, f.outDir, opts)
 	ClearProgress()
 	if err != nil {
@@ -422,7 +422,7 @@ func CmdABRSegment(args []string) {
 	what, sources := rest[0], rest[1:]
 
 	opts := f.options(sources[0])
-	opts.OnDrop = dropLine
+	opts.OnDrop = dropLineOf(sources...)
 	plan, err := mp4.PlanABR(cliCtx, sources, opts)
 	if err != nil {
 		FatalErr(err)

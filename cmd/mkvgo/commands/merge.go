@@ -32,7 +32,7 @@ func CmdMerge(args []string) {
 	mo := matroska.MergeOptions{OutputPath: outPath, Inputs: inputs}
 	var err error
 	if allMP4(outPath, paths...) {
-		err = mp4.Merge(cliCtx, mo, mp4Options())
+		err = mp4.Merge(cliCtx, mo, mp4Options(paths...))
 	} else {
 		err = matroska.Merge(cliCtx, mo, writeOptions())
 	}
@@ -80,7 +80,7 @@ func CmdMergeSubtitle(args []string) {
 		if format != "srt" {
 			Fatal("an MP4 carries subtitles as plain timed text: merge an SRT file (styled ASS/SSA has no MP4 form; convert it to SRT first)")
 		}
-		err := mp4.MergeSubtitle(cliCtx, source, subPath, outPath, lang, name, mp4Options())
+		err := mp4.MergeSubtitle(cliCtx, source, subPath, outPath, lang, name, mp4Options(source))
 		ClearProgress()
 		if err != nil {
 			FatalErr(err)

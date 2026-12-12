@@ -32,7 +32,7 @@ func CmdDemux(args []string) {
 
 	err := matroska.Demux(cliCtx, matroska.DemuxOptions{
 		SourcePath: source, OutputDir: outDir, TrackIDs: trackIDs, NoOverwrite: !Force, Raw: raw, SkipUnsupported: skip, Strict: Strict,
-		OnDrop: dropLine,
+		OnDrop: dropLineOf(source),
 	}, writeOptions())
 	ClearProgress()
 	if err != nil {
@@ -84,7 +84,7 @@ func CmdMux(args []string) {
 	for i := range inputs {
 		inputs[i].FrameRate = rate // a source that states its frame rate keeps its own
 	}
-	err := mkvgo.Mux(cliCtx, matroska.MuxOptions{OutputPath: outPath, Tracks: inputs}, mf.options())
+	err := mkvgo.Mux(cliCtx, matroska.MuxOptions{OutputPath: outPath, Tracks: inputs}, mf.options(inputPaths(inputs)...))
 	ClearProgress()
 	if err != nil {
 		FatalErr(FlagWords(err))
@@ -145,7 +145,7 @@ func CmdRemoveTrack(args []string) {
 	var err error
 	if isMP4Content(source) {
 		guardMP4Output(outPath)
-		err = mp4.RemoveTrack(cliCtx, source, outPath, trackIDs, mp4Options())
+		err = mp4.RemoveTrack(cliCtx, source, outPath, trackIDs, mp4Options(source))
 	} else {
 		err = matroska.RemoveTrack(cliCtx, source, outPath, trackIDs, writeOptions())
 	}
@@ -206,7 +206,7 @@ func CmdAddTrack(args []string) {
 
 	var err error
 	if allMP4(outPath, base, input.SourcePath) {
-		err = mp4.AddTrack(cliCtx, base, outPath, input, mp4Options())
+		err = mp4.AddTrack(cliCtx, base, outPath, input, mp4Options(base, input.SourcePath))
 	} else {
 		err = matroska.AddTrack(cliCtx, base, outPath, input, writeOptions())
 	}
@@ -240,8 +240,17 @@ func skipNote(r matroska.DamagedRange) string {
 	return fmt.Sprintf("note: a raw video source does not open on a keyframe: its first %d bytes, ahead of the first keyframe, are left out", r.EndOffset-r.StartOffset)
 }
 
-func (m *muxFlags) options() mkvgo.Options {
-	mo := mp4Options()
+// inputPaths are the sources of a mux's inputs.
+func inputPaths(inputs []matroska.TrackInput) []string {
+	var paths []string
+	for _, in := range inputs {
+		paths = append(paths, in.SourcePath)
+	}
+	return paths
+}
+
+func (m *muxFlags) options(srcs ...string) mkvgo.Options {
+	mo := mp4Options(srcs...)
 	mo.OnSkip = tellSkippedHead
 	mo.SkipUnsupported, mo.FlattenStyledSubs = m.skip, m.flatten
 	wo := writeOptions()
