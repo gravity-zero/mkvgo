@@ -79,12 +79,13 @@ func codecShown(c *matroska.Container, t matroska.Track) string {
 	return t.Codec
 }
 
-// langShown is the language a listing gives a track: und for one that states none, as an MP4 track may.
-func langShown(t matroska.Track) string {
-	if t.Language == "" {
-		return "und"
+// langShown is the language a listing gives a track, the one its JSON resolves: und where that is empty, as for an
+// MP4 track that states none.
+func langShown(c *matroska.Container, t matroska.Track) string {
+	if l := c.TrackLanguage(&t); l != "" {
+		return l
 	}
-	return t.Language
+	return "und"
 }
 
 func CmdTracks(path string) {
@@ -95,7 +96,7 @@ func CmdTracks(path string) {
 	}
 	cr := carriageOf(c)
 	for i, t := range c.Tracks {
-		fmt.Printf("#%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, codecShown(c, t), langShown(t), t.Name)
+		fmt.Printf("#%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, codecShown(c, t), langShown(c, t), t.Name)
 		fmt.Print(ownTrackID(t))
 		if t.Width != nil && t.Height != nil {
 			fmt.Printf("  %dx%d", *t.Width, *t.Height)
@@ -234,7 +235,7 @@ func CmdProbe(path string) {
 	fmt.Printf("Tracks (%d):\n", len(c.Tracks))
 	cr := carriageOf(c)
 	for i, t := range c.Tracks {
-		fmt.Printf("  #%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, codecShown(c, t), langShown(t), t.Name)
+		fmt.Printf("  #%d  %-8s  %-10s  lang=%-5s  name=%q", t.ID, t.Type, codecShown(c, t), langShown(c, t), t.Name)
 		fmt.Print(ownTrackID(t))
 		if t.Width != nil && t.Height != nil {
 			fmt.Printf("  %dx%d", *t.Width, *t.Height)

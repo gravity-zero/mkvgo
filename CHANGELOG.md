@@ -121,9 +121,9 @@ there are any; an older version moves to its series' file in
 
 ### Fixed
 
-- `tracks` and `probe` list a track that states no language as `und`,
-  an MP4 one as a Matroska one, and the timed text of an MP4 as `mov_text`
-  (it read `srt`).
+- `tracks` and `probe` list a track by the language their JSON resolves:
+  `eng` for a Matroska track that stores none, `und` for an MP4 one. The
+  timed text of an MP4 is listed as `mov_text` (it read `srt`).
 - `mux` to a fast-start MP4 reads a raw stream twice, not three times:
   the pass that sizes the samples measures its length; a mux of Matroska
   sources to MP4 no longer allocates a buffer per block.
