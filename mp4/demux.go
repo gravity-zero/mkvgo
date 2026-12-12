@@ -46,45 +46,25 @@ func RemuxFromMP4(ctx context.Context, srcPath, dstPath string, opts ...Options)
 	}
 	defer src.Close()
 
-	fi, err := fs.DoStat(srcPath)
+	rm, err := openRemuxMovie(src, srcPath, &o, "remux")
 	if err != nil {
 		return err
 	}
-	size := fi.Size()
-
-	mv, err := parseMP4Limit(src, size, sampleFull, o.moovLimit())
-	if err != nil {
-		return err
-	}
-	for _, d := range mv.dropped {
-		if err := o.drop(d); err != nil { // cover art / non-media tracks the MKV output does not carry
-			return err
-		}
-	}
-	// Taken before carriableTracks drops a track the cut left empty, reported once the output is closed.
-	cut, isCut := mv.truncation(size)
+	// The cut is reported once the output is closed.
 	defer func() {
-		if err == nil && isCut && o.OnTruncated != nil {
-			o.OnTruncated(cut)
+		if err == nil && rm.isCut && o.OnTruncated != nil {
+			o.OnTruncated(rm.cut)
 		}
 	}()
-	if err := carriableTracks(mv, &o); err != nil {
-		return err
-	}
-	if sampleCount(mv) == 0 {
-		return errf("the source holds no samples (an initialisation segment?): nothing to remux")
-	}
-	tracks := buildMKVTracks(mv, o.MP3ContainerDelay)
+	mv, size, tracks := rm.mv, rm.size, rm.tracks
 	for i := range tracks {
 		if tracks[i].Language == "" && tracks[i].LanguageBCP47 == "" {
 			tracks[i].Language = "und" // no Language element reads as English
 		}
 	}
-	layers := map[uint64]*dovi.Track{}
-	for i := range tracks {
-		if layers[tracks[i].ID], err = dovi.For(&tracks[i], o.DolbyVision); err != nil {
-			return err
-		}
+	layers, err := doviLayers(tracks, o.DolbyVision)
+	if err != nil {
+		return err
 	}
 
 	if err := distinctOutput(fs, dstPath, srcPath); err != nil {

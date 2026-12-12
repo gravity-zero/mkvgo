@@ -38,40 +38,20 @@ func OpenBlocks(ctx context.Context, path string, opts ...Options) (bs *BlockStr
 			src.Close()
 		}
 	}()
-	fi, err := o.FS.DoStat(path)
+	rm, err := openRemuxMovie(src, path, &o, "read")
 	if err != nil {
 		return nil, err
 	}
-	size := fi.Size()
-	mv, err := parseMP4Limit(src, size, sampleFull, o.moovLimit())
+	layers, err := doviLayers(rm.tracks, o.DolbyVision)
 	if err != nil {
 		return nil, err
 	}
-	for _, d := range mv.dropped {
-		if err := o.drop(d); err != nil {
-			return nil, err
-		}
-	}
-	cut, isCut := mv.truncation(size)
-	if err := carriableTracks(mv, &o); err != nil {
-		return nil, err
-	}
-	if sampleCount(mv) == 0 {
-		return nil, errf("the source holds no samples (an initialisation segment?): nothing to read")
-	}
-	tracks := buildMKVTracks(mv, o.MP3ContainerDelay)
-	layers := map[uint64]*dovi.Track{}
-	for i := range tracks {
-		if layers[tracks[i].ID], err = dovi.For(&tracks[i], o.DolbyVision); err != nil {
-			return nil, err
-		}
-	}
-	c := containerFromMovie(mv)
-	c.Tracks = tracks
+	c := containerFromMovie(rm.mv)
+	c.Tracks = rm.tracks
 	c.Path = path
 	return &BlockStream{
-		c: c, src: src, cur: newBlockCursor(ctx, src, mv, size, o.Progress), layers: layers,
-		cut: cut, isCut: isCut, onCut: o.OnTruncated,
+		c: c, src: src, cur: newBlockCursor(ctx, src, rm.mv, rm.size, o.Progress), layers: layers,
+		cut: rm.cut, isCut: rm.isCut, onCut: o.OnTruncated,
 	}, nil
 }
 

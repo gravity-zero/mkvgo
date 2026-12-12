@@ -96,38 +96,21 @@ func WalkBlocks(ctx context.Context, path string, start func(c *mkv.Container) e
 		return err
 	}
 	defer src.Close()
-	fi, err := o.FS.DoStat(path)
+	rm, err := openRemuxMovie(src, path, &o, "read")
 	if err != nil {
 		return err
 	}
-	size := fi.Size()
-	mv, err := parseMP4Limit(src, size, sampleFull, o.moovLimit())
-	if err != nil {
-		return err
-	}
-	for _, d := range mv.dropped {
-		if err := o.drop(d); err != nil {
-			return err
-		}
-	}
-	cut, isCut := mv.truncation(size)
-	if err := carriableTracks(mv, &o); err != nil {
-		return err
-	}
-	if sampleCount(mv) == 0 {
-		return errf("the source holds no samples (an initialisation segment?): nothing to read")
-	}
-	c := containerFromMovie(mv)
-	c.Tracks = buildMKVTracks(mv, o.MP3ContainerDelay)
+	c := containerFromMovie(rm.mv)
+	c.Tracks = rm.tracks
 	c.Path = path
 	if err := start(c); err != nil {
 		return err
 	}
-	if err := forEachBlock(ctx, src, mv, size, o.Progress, func(b mkv.Block, _ int64) error { return fn(b) }); err != nil {
+	if err := forEachBlock(ctx, src, rm.mv, rm.size, o.Progress, func(b mkv.Block, _ int64) error { return fn(b) }); err != nil {
 		return err
 	}
-	if isCut && o.OnTruncated != nil {
-		o.OnTruncated(cut)
+	if rm.isCut && o.OnTruncated != nil {
+		o.OnTruncated(rm.cut)
 	}
 	return nil
 }
