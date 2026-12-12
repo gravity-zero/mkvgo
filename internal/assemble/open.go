@@ -127,7 +127,11 @@ func (s *Opened) Source(fs *mkv.FS, path string) (Source, error) {
 	case s.Open != nil:
 		return s.Open()
 	}
-	return OpenFile(fs, path, s.Scale, 0)
+	f, err := OpenFile(fs, path, s.Scale, 0)
+	if err != nil {
+		return nil, err // not the nil *File, which a Source holding it would not compare equal to nil
+	}
+	return f, nil
 }
 
 // Track is the source's track id; 0 is the only track of a source that holds one.
