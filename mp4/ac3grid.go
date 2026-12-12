@@ -8,10 +8,10 @@ package mp4
 // header says how many blocks the frame holds and at what rate, which is the
 // duration the grid needs (see audioGridTS).
 
-import "github.com/gravity-zero/mkvgo/mkv"
-
-// ac3Bitrates is the nominal bit rate (kbit/s) behind frmsizecod>>1.
-var ac3Bitrates = [19]uint32{32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640}
+import (
+	"github.com/gravity-zero/mkvgo/internal/codec/ac3"
+	"github.com/gravity-zero/mkvgo/mkv"
+)
 
 // ac3PacketSamples returns how many samples per channel a packet - whole
 // syncframes laid end to end, as a container stores them - covers on the time
@@ -33,16 +33,8 @@ func ac3PacketSamples(b []byte) (samples, rate uint32, ok bool) {
 			if fscod == 3 || code >= 38 {
 				return 0, 0, false
 			}
-			kbps := ac3Bitrates[code>>1]
-			switch fscod {
-			case 0:
-				size = kbps * 4
-			case 1:
-				size = (kbps*96000/44100 + uint32(code&1)) * 2
-			case 2:
-				size = kbps * 6
-			}
-			n, sr = 1536, ac3SampleRates[fscod]
+			size = uint32(ac3.FrameBytes(int(fscod), int(code)))
+			n, sr = 1536, uint32(ac3.SampleRates[fscod])
 		case bsid <= 16: // E-AC-3
 			strmtyp, substreamid := b[2]>>6, b[2]>>3&7
 			size = ((uint32(b[2]&7)<<8 | uint32(b[3])) + 1) * 2
@@ -51,9 +43,9 @@ func ac3PacketSamples(b []byte) (samples, rate uint32, ok bool) {
 				if fscod2 == 3 {
 					return 0, 0, false
 				}
-				n, sr = 1536, ac3SampleRates[fscod2]/2
+				n, sr = 1536, uint32(ac3.SampleRates[fscod2])/2
 			} else {
-				n, sr = eac3Blocks[b[4]>>4&3]*256, ac3SampleRates[fscod]
+				n, sr = uint32(ac3.EAC3Blocks[b[4]>>4&3])*256, uint32(ac3.SampleRates[fscod])
 			}
 			advances = strmtyp != 1 && substreamid == 0
 		default:

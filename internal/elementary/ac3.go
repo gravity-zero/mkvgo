@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/ac3"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -25,10 +26,6 @@ type ac3Header struct {
 const ac3HeaderLen = 7
 
 var (
-	ac3Rates     = [3]int64{48000, 44100, 32000}
-	ac3Bitrates  = [19]int{32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640}
-	ac3Fronts    = [8]uint8{2, 1, 2, 3, 3, 4, 4, 5} // channels by acmod, the LFE apart
-	eac3Blocks   = [4]int64{1, 2, 3, 6}
 	errNotAC3    = errors.New("no AC-3 syncframe")
 	ac3MaxFrames = 64 // syncframes a block may hold: the substreams of one access unit
 )
@@ -41,16 +38,8 @@ func parseAC3Header(b []byte) (ac3Header, error) {
 	switch bsid := b[5] >> 3; {
 	case bsid <= 10:
 		fscod, frmsizecod := int(b[4]>>6), int(b[4]&0x3F)
-		if fscod == 3 || frmsizecod >= 2*len(ac3Bitrates) {
+		if fscod == 3 || frmsizecod >= 2*len(ac3.Bitrates) {
 			return ac3Header{}, errNotAC3
-		}
-		kbps := ac3Bitrates[frmsizecod/2]
-		words := 2 * kbps
-		switch fscod {
-		case 1:
-			words = kbps*320/147 + frmsizecod&1
-		case 2:
-			words = 3 * kbps
 		}
 		acmod := b[6] >> 5
 		bit := 3 // within b[6], after acmod: cmixlev, surmixlev, dsurmod where present, then lfeon
@@ -64,7 +53,7 @@ func parseAC3Header(b []byte) (ac3Header, error) {
 			bit += 2
 		}
 		lfe := b[6] >> (7 - bit) & 1
-		return ac3Header{size: 2 * words, rate: ac3Rates[fscod], samples: 1536, channels: ac3Fronts[acmod] + lfe, independent: true}, nil
+		return ac3Header{size: ac3.FrameBytes(fscod, frmsizecod), rate: int64(ac3.SampleRates[fscod]), samples: 1536, channels: ac3.AcmodChannels[acmod] + lfe, independent: true}, nil
 	case bsid <= 16:
 		strmtyp, id := b[2]>>6, b[2]>>3&7
 		size := 2 * (int(b[2]&7)<<8 | int(b[3]) + 1)
@@ -74,15 +63,15 @@ func parseAC3Header(b []byte) (ac3Header, error) {
 			if code == 3 {
 				return ac3Header{}, errNotAC3
 			}
-			rate = ac3Rates[code] / 2
+			rate = int64(ac3.SampleRates[code]) / 2
 		} else {
-			rate, blocks = ac3Rates[fscod], eac3Blocks[code]
+			rate, blocks = int64(ac3.SampleRates[fscod]), int64(ac3.EAC3Blocks[code])
 		}
 		if strmtyp == 3 || size < ac3HeaderLen {
 			return ac3Header{}, errNotAC3
 		}
 		acmod, lfe := b[4]>>1&7, b[4]&1
-		return ac3Header{enhanced: true, size: size, rate: rate, samples: 256 * blocks, channels: ac3Fronts[acmod] + lfe,
+		return ac3Header{enhanced: true, size: size, rate: rate, samples: 256 * blocks, channels: ac3.AcmodChannels[acmod] + lfe,
 			independent: strmtyp != 1, substream: id}, nil
 	}
 	return ac3Header{}, errNotAC3

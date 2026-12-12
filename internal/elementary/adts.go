@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/aac"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
-
-// adtsRates are the rates an ADTS sampling_frequency_index names; 13 and 14 are reserved, 15 is not allowed in ADTS.
-var adtsRates = [13]int64{96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350}
 
 // aacFrameSamples is what one AAC raw data block decodes to; ADTS has no 960-sample form.
 const aacFrameSamples = 1024
@@ -31,7 +29,7 @@ func (h adtsHeader) sameStream(o adtsHeader) bool {
 }
 
 func (h adtsHeader) String() string {
-	return fmt.Sprintf("object type %d, %d Hz, channel configuration %d", h.profile+1, adtsRates[h.rateIdx], h.channels)
+	return fmt.Sprintf("object type %d, %d Hz, channel configuration %d", h.profile+1, aac.SampleRates[h.rateIdx], h.channels)
 }
 
 var errNotADTS = errors.New("not an ADTS header")
@@ -53,7 +51,7 @@ func parseADTSHeader(b []byte) (adtsHeader, error) {
 	if b[1]&1 == 0 {
 		h.headLen = 9
 	}
-	if h.rateIdx >= len(adtsRates) || h.frameLen < h.headLen || (h.mpeg2 && h.profile == 3) { // MPEG-2 has no LTP
+	if h.rateIdx >= len(aac.SampleRates) || h.frameLen < h.headLen || (h.mpeg2 && h.profile == 3) { // MPEG-2 has no LTP
 		return adtsHeader{}, errNotADTS
 	}
 	return h, nil
@@ -100,7 +98,7 @@ func OpenADTS(r io.Reader) (Stream, error) {
 	if h.channels == 0 {
 		return nil, fmt.Errorf("ADTS stream at byte %d declares its channels in a program config element, which cannot be carried here; convert it to a stream with a channel configuration", src.off)
 	}
-	rate := adtsRates[h.rateIdx]
+	rate := int64(aac.SampleRates[h.rateIdx])
 	channels := uint8(h.channels)
 	if h.channels == 7 {
 		channels = 8

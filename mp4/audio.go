@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/ac3"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 )
@@ -82,8 +83,6 @@ func findSync(frame []byte, sync uint16, maxScan int) int {
 	return -1
 }
 
-var ac3SampleRates = [4]uint32{48000, 44100, 32000, 0}
-
 // --- channel counts from codec config (read side) ----------------------------
 //
 // AudioSampleEntry.channelcount is unreliable for multichannel audio: many MP4
@@ -91,10 +90,6 @@ var ac3SampleRates = [4]uint32{48000, 44100, 32000, 0}
 // codec configuration - the AAC AudioSpecificConfig, or the AC-3/E-AC-3 dac3/dec3
 // boxes - which these helpers read. Each returns 0 when the count cannot be
 // determined, so the caller keeps the sample-entry value as a fallback.
-
-// ac3AcmodChannels maps an AC-3/E-AC-3 audio coding mode to its full-bandwidth
-// channel count (before adding the LFE).
-var ac3AcmodChannels = [8]uint8{2, 1, 2, 3, 3, 4, 4, 5}
 
 // aacInfo is everything the AudioSpecificConfig tells us that the AudioSampleEntry
 // gets wrong or omits: the real channel count and the decoder's output sample
@@ -126,7 +121,7 @@ func ac3Channels(dac3 []byte) uint8 {
 	if r.err {
 		return 0
 	}
-	return ac3AcmodChannels[acmod] + uint8(lfeon)
+	return ac3.AcmodChannels[acmod] + uint8(lfeon)
 }
 
 // eac3ChanLocChannels maps each chan_loc bit (custom dependent-substream channel
@@ -145,7 +140,7 @@ func eac3Channels(dec3 []byte) uint8 {
 	lfeon := r.bits(1)
 	r.skip(3) // reserved
 	numDepSub := r.bits(4)
-	ch := ac3AcmodChannels[acmod] + uint8(lfeon)
+	ch := ac3.AcmodChannels[acmod] + uint8(lfeon)
 	if numDepSub > 0 {
 		chanLoc := r.bits(9)
 		for i := 0; i < 9; i++ {
@@ -224,8 +219,6 @@ func eac3Entry(t *mkv.Track, firstFrame []byte) ([]byte, error) {
 	return audioSampleEntry("ec-3", withStreamChannels(t, eac3Channels(dec3[8:])), dec3), nil
 }
 
-var eac3Blocks = [4]uint32{1, 2, 3, 6}
-
 // eac3Substream is what a dec3 says of an independent substream, read from the frame that opens an access unit.
 type eac3Substream struct {
 	fscod, bsid, bsmod, acmod, lfeon uint32
@@ -250,7 +243,7 @@ func eac3Header(f []byte) (strmtyp, substream uint32, s eac3Substream, chanmap u
 	s.acmod, s.lfeon, s.bsid = r.bits(3), r.bits(1), r.bits(5)
 	s.size = int(frmsiz+1) * 2
 	if s.fscod < 3 {
-		s.kbps = uint32(s.size) * 8 * ac3SampleRates[s.fscod] / (eac3Blocks[numblkscod] * 256 * 1000)
+		s.kbps = uint32(s.size) * 8 * uint32(ac3.SampleRates[s.fscod]) / (uint32(ac3.EAC3Blocks[numblkscod]) * 256 * 1000)
 	}
 	if strmtyp == 1 {
 		r.skip(5) // dialnorm
@@ -342,7 +335,7 @@ func eac3JOC(f []byte) uint8 {
 				if numblkscod == 0 {
 					r.skip(5)
 				} else {
-					for range eac3Blocks[numblkscod] {
+					for range ac3.EAC3Blocks[numblkscod] {
 						if r.bits(1) == 1 {
 							r.skip(5)
 						}
@@ -437,24 +430,12 @@ func ac3Core(f []byte) (eac3Substream, bool) {
 		r.skip(2) // dsurmod
 	}
 	s.lfeon = r.bits(1)
-	if r.err || s.fscod == 3 || frmsizecod>>1 >= uint32(len(ac3Bitrates)) {
+	if r.err || s.fscod == 3 || frmsizecod>>1 >= uint32(len(ac3.Bitrates)) {
 		return s, false
 	}
-	s.kbps = ac3Bitrates[frmsizecod>>1]
-	s.size = ac3SyncframeBytes(s.fscod, frmsizecod)
+	s.kbps = uint32(ac3.Bitrates[frmsizecod>>1])
+	s.size = ac3.FrameBytes(int(s.fscod), int(frmsizecod))
 	return s, true
-}
-
-// ac3SyncframeBytes is an AC-3 syncframe's size from its fscod and frmsizecod.
-func ac3SyncframeBytes(fscod, frmsizecod uint32) int {
-	kbps := int(ac3Bitrates[frmsizecod>>1])
-	switch fscod {
-	case 0:
-		return 4 * kbps
-	case 1: // 44.1 kHz: rounded down to words, odd codes one word more
-		return 2 * (kbps*1000*1536/44100/16 + int(frmsizecod&1))
-	}
-	return 6 * kbps
 }
 
 // eac3ChanmapLoc is the chan_loc bit of each chanmap position, most significant first: -1 for the positions an

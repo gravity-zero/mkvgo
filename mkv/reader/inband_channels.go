@@ -5,6 +5,7 @@ import (
 	"io"
 	"math/bits"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/ac3"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -52,9 +53,6 @@ func setStreamChannels(t *mkv.Track, ch uint8) {
 	t.ChannelsMismatch = t.Channels != nil && *t.Channels != ch
 }
 
-// ac3ChannelCount is the channels of each AC-3 acmod (1+1 dual mono counts 2), before the LFE.
-var ac3ChannelCount = [8]uint8{2, 1, 2, 3, 3, 4, 4, 5}
-
 // ac3FrameChannels reads the channel count of an AC-3 or E-AC-3 frame header: acmod plus lfeon.
 func ac3FrameChannels(f []byte) (uint8, bool) {
 	if len(f) < 8 || f[0] != 0x0B || f[1] != 0x77 {
@@ -79,7 +77,7 @@ func ac3FrameChannels(f []byte) (uint8, bool) {
 			return 0, false
 		}
 		// An AC-3 frame can be an E-AC-3 track's core, its extra channels in the dependent substreams after it.
-		if size := ac3FrameBytes(f); size > 0 && size < len(f) {
+		if size := ac3.FrameBytes(int(f[4]>>6), int(f[4]&0x3F)); size > 0 && size < len(f) {
 			core := eac3AcmodSpeakers[acmod]
 			if lfe == 1 {
 				core |= spkLFE
@@ -88,34 +86,13 @@ func ac3FrameChannels(f []byte) (uint8, bool) {
 				return speakerChannels(core | sp), true
 			}
 		}
-		return ac3ChannelCount[acmod] + uint8(lfe), true
+		return ac3.AcmodChannels[acmod] + uint8(lfe), true
 	case bsid <= 16:
 		if sp := eac3Speakers(f, true); sp != 0 {
 			return speakerChannels(sp), true
 		}
 	}
 	return 0, false
-}
-
-// ac3Bitrates is the bit rate (kbit/s) of each frmsizecod>>1.
-var ac3Bitrates = [19]int{32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640}
-
-// ac3FrameBytes is an AC-3 syncframe's size from its fscod and frmsizecod (0 when they are invalid).
-func ac3FrameBytes(f []byte) int {
-	fscod, code := int(f[4]>>6), int(f[4]&0x3F)
-	if code>>1 >= len(ac3Bitrates) {
-		return 0
-	}
-	kbps := ac3Bitrates[code>>1]
-	switch fscod {
-	case 0: // 48 kHz
-		return 4 * kbps
-	case 1: // 44.1 kHz: 1536 samples, rounded down to words, odd codes one word more
-		return 2 * (kbps*1000*1536/44100/16 + code&1)
-	case 2: // 32 kHz
-		return 6 * kbps
-	}
-	return 0
 }
 
 // Speaker positions, as bits, for counting an E-AC-3 programme's channels.

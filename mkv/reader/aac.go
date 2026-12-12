@@ -1,6 +1,9 @@
 package reader
 
-import "github.com/gravity-zero/mkvgo/mkv"
+import (
+	"github.com/gravity-zero/mkvgo/internal/codec/aac"
+	"github.com/gravity-zero/mkvgo/mkv"
+)
 
 // AACConfig is what an AudioSpecificConfig (ISO/IEC 14496-3 §1.6) says about
 // the stream that the container fields get wrong or omit.
@@ -29,13 +32,6 @@ type AACConfig struct {
 // aacConfigChannels maps an AAC channelConfiguration to a channel count. Index
 // 0 means "in a program config element" (unknown here).
 var aacConfigChannels = [8]uint8{0, 1, 2, 3, 4, 5, 6, 8}
-
-// aacSampleRates maps a 4-bit samplingFrequencyIndex to a rate in Hz; indices
-// 13-15 are reserved (0).
-var aacSampleRates = [16]uint32{
-	96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050,
-	16000, 12000, 11025, 8000, 7350, 0, 0, 0,
-}
 
 // ParseAACConfig walks an AudioSpecificConfig and reports the decoder's
 // effective profile, channel count and sample rates. Two things make the front
@@ -143,7 +139,10 @@ func readSamplingFrequency(r *bitReader) float64 {
 	if idx == 0xF {
 		return float64(r.bits(24))
 	}
-	return float64(aacSampleRates[idx])
+	if idx >= uint32(len(aac.SampleRates)) {
+		return 0 // reserved
+	}
+	return float64(aac.SampleRates[idx])
 }
 
 // aacChannelsFrom resolves a channelConfiguration plus a Parametric Stereo flag

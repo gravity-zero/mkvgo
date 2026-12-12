@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/aac"
 	"github.com/gravity-zero/mkvgo/internal/codec/ogg"
 	"github.com/gravity-zero/mkvgo/internal/codec/vorbis"
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -376,9 +377,6 @@ func wavFormat(t mkv.Track) *demuxFormat {
 
 // --- AAC: ADTS -------------------------------------------------------------------------------------------------
 
-// adtsSampleRates are the rates an ADTS sampling_frequency_index names.
-var adtsSampleRates = [13]float64{96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350}
-
 // adtsFormat prefixes each AAC frame with a 7-byte ADTS header built from the AudioSpecificConfig: the core coder's
 // profile (an HE-AAC stream carries its SBR and PS implicitly), its core rate and channel configuration.
 func adtsFormat(t mkv.Track) *demuxFormat {
@@ -388,8 +386,8 @@ func adtsFormat(t mkv.Track) *demuxFormat {
 		return nil
 	}
 	sf := -1
-	for i, r := range adtsSampleRates {
-		if r == cfg.SampleRate {
+	for i, r := range aac.SampleRates {
+		if float64(r) == cfg.SampleRate {
 			sf = i
 		}
 	}

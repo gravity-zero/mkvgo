@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gravity-zero/mkvgo/ebml"
+	"github.com/gravity-zero/mkvgo/internal/codec/mpeg2"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -442,12 +443,12 @@ func mpeg2FrameRate(cp []byte) (float64, bool) {
 	if i < 0 || len(cp) < i+8 {
 		return 0, false
 	}
-	rates := [9][2]float64{{}, {24000, 1001}, {24, 1}, {25, 1}, {30000, 1001}, {30, 1}, {50, 1}, {60000, 1001}, {60, 1}}
+	rates := mpeg2.FrameRates
 	code := cp[i+7] & 0x0f
 	if code == 0 || int(code) >= len(rates) {
 		return 0, false
 	}
-	fps := rates[code][0] / rates[code][1]
+	fps := float64(rates[code][0]) / float64(rates[code][1])
 	if j := bytes.Index(cp[i:], []byte{0, 0, 1, 0xB5}); j >= 0 && len(cp) >= i+j+10 && cp[i+j+4]>>4 == 1 {
 		ext := cp[i+j:]
 		n := float64((ext[9]>>5)&0x03) + 1 // frame_rate_extension_n

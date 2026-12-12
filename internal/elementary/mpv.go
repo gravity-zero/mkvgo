@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/mpeg2"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -27,8 +28,6 @@ const (
 	maxMPVFrame = 64 << 20
 	maxMPVGroup = 256
 )
-
-var mpvRates = [9][2]uint64{1: {24000, 1001}, 2: {24, 1}, 3: {25, 1}, 4: {30000, 1001}, 5: {30, 1}, 6: {50, 1}, 7: {60000, 1001}, 8: {60, 1}}
 
 // mpvPic is a frame read and not yet timed: an I or P picture is shown after the B pictures that follow it.
 type mpvPic struct {
@@ -69,7 +68,8 @@ func OpenMPV(r io.Reader) (Stream, error) {
 	}
 	p := s.sc.pend
 	w, h := uint32(p[4])<<4|uint32(p[5]>>4), uint32(p[5]&0x0F)<<8|uint32(p[6])
-	aspect, rate := p[7]>>4, mpvRates[p[7]&0x0F]
+	aspect, fr := p[7]>>4, mpeg2.FrameRates[p[7]&0x0F]
+	rate := [2]uint64{uint64(fr[0]), uint64(fr[1])}
 	codec := "V_MPEG1"
 	s.progressive = true
 	next, err := s.sc.startCode(4, maxM4VHeaders)
