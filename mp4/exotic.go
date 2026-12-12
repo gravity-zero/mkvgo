@@ -90,6 +90,7 @@ const (
 	lpcmFloat          = 1 << 0
 	lpcmBigEndian      = 1 << 1
 	lpcmSignedInteger  = 1 << 2
+	lpcmPacked         = 1 << 3
 	lpcmNonInterleaved = 1 << 5
 )
 

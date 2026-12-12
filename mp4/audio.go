@@ -3,6 +3,7 @@ package mp4
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 
 	"github.com/gravity-zero/mkvgo/internal/codec/ac3"
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -600,48 +601,75 @@ func trueHDEntry(t *mkv.Track, firstFrame []byte) ([]byte, error) {
 	return audioEntry("mlpa", t, 16, entryRate(t), dmlp), nil
 }
 
-// --- PCM (ipcm/fpcm + pcmC) --------------------------------------------------
+// --- PCM (sowt/twos, lpcm) ---------------------------------------------------
 
-// pcmEntry builds the ISO/IEC 23003-5 entry of a Matroska PCM track, the one the reader maps back to the same CodecID
-// and bit depth: ipcm for integer samples, fpcm for float, the pcmC stating the endianness and the bit depth.
+// pcmEntry builds the QuickTime entry of a Matroska PCM track, the ones players read and the reader maps back to
+// the same CodecID and bit depth: sowt (little-endian) or twos (big-endian) for 16-bit mono or stereo at a rate the
+// 16.16 field states, else the version 2 lpcm entry, which states any depth, float, channel count and rate. The ISO
+// ipcm/fpcm entries are not written: no browser reads them.
 func pcmEntry(t *mkv.Track, _ []byte) ([]byte, error) {
-	bits, err := pcmBits(t)
+	depth, err := pcmBits(t)
 	if err != nil {
 		return nil, err
 	}
-	typ, little := "ipcm", byte(1)
-	switch t.Codec {
-	case "A_PCM/FLOAT/IEEE":
-		typ = "fpcm"
-	case "A_PCM/INT/BIG":
-		little = 0
+	float, big := t.Codec == "A_PCM/FLOAT/IEEE", t.Codec == "A_PCM/INT/BIG"
+	own := *t
+	own.StreamChannels = nil // a PCM track's frames are sized by the container's channel count
+	if depth == 16 && !float && *t.Channels <= 2 && entryRate(t) <= 0xFFFF {
+		typ := "sowt"
+		if big {
+			typ = "twos"
+		}
+		return audioEntry(typ, &own, 16, fixed16_16(entryRate(t)), nil), nil
 	}
-	pcmC := fullBox("pcmC", 0, 0, func(w *bw) {
-		w.u8(little) // format_flags: bit 0 set for little-endian samples
-		w.u8(bits)   // PCM_sample_size
-	})
-	return audioEntry(typ, t, uint16(bits), fixed16_16(entryRate(t)), pcmC), nil
+	flags := uint32(lpcmPacked)
+	switch {
+	case float:
+		flags |= lpcmFloat
+	case depth > 8: // Matroska 8-bit PCM is unsigned
+		flags |= lpcmSignedInteger
+	}
+	if big {
+		flags |= lpcmBigEndian
+	}
+	channels := uint32(*t.Channels)
+	return boxf("lpcm", func(w *bw) {
+		w.zeros(6) // SampleEntry: reserved
+		w.u16(1)   // data_reference_index
+		w.u16(2)   // SoundDescription version 2
+		w.u16(0)   // revision
+		w.u32(0)   // vendor
+		w.u16(3)   // always 3
+		w.u16(16)  // always 16
+		w.u16(0xFFFE)
+		w.u16(0)
+		w.u32(0x00010000)
+		w.u32(72) // sizeOfStructOnly
+		w.u64(math.Float64bits(*t.SampleRate))
+		w.u32(channels)
+		w.u32(0x7F000000)
+		w.u32(uint32(depth))
+		w.u32(flags)
+		w.u32(channels * uint32(depth) / 8) // constBytesPerAudioPacket: one frame
+		w.u32(1)                            // constLPCMFramesPerAudioPacket
+	}), nil
 }
 
-// pcmBits is the bit depth of a PCM track an ipcm/fpcm entry can state, or why it cannot be carried.
+// pcmBits is the bit depth of a PCM track an MP4 entry can state, or why it cannot be carried.
 func pcmBits(t *mkv.Track) (uint8, error) {
-	var bits uint8
+	var depth uint8
 	if t.BitDepth != nil {
-		bits = *t.BitDepth
+		depth = *t.BitDepth
 	}
 	float := t.Codec == "A_PCM/FLOAT/IEEE"
 	const keep = "keep the track in Matroska, or set Options.SkipUnsupported to drop it"
 	switch {
-	case bits == 8 && !float:
-		return 0, errf("track %d (%s): 8-bit PCM is unsigned in Matroska and the MP4 ipcm entry holds signed samples; %s", t.ID, t.Codec, keep)
-	case float && bits != 32 && bits != 64, bits == 0, bits%8 != 0, bits > 64:
-		return 0, errf("track %d (%s): PCM of %d bits per sample has no MP4 entry; %s", t.ID, t.Codec, bits, keep)
+	case float && depth != 32 && depth != 64, depth == 0, depth%8 != 0, depth > 64:
+		return 0, errf("track %d (%s): PCM of %d bits per sample has no MP4 entry; %s", t.ID, t.Codec, depth, keep)
 	case t.Channels == nil || *t.Channels == 0 || t.SampleRate == nil || *t.SampleRate <= 0:
 		return 0, errf("track %d (%s): PCM states no channel count or no sample rate, so its frames have no size or no length; %s", t.ID, t.Codec, keep)
-	case entryRate(t) > 0xFFFF:
-		return 0, errf("track %d (%s): PCM at %d Hz is above the 65535 Hz an MP4 audio entry states; %s", t.ID, t.Codec, entryRate(t), keep)
 	}
-	return bits, nil
+	return depth, nil
 }
 
 // pcmFrameBytes is the size of one frame of a PCM track the entry accepted: a sample of every channel.

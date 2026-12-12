@@ -1099,7 +1099,7 @@ mkvgo rollback repaired.mkv damaged.rbd original-restored.mkv
 
 ### to-mp4
 
-Remux an MKV/WebM file to MP4 without transcoding. Compressed samples are copied verbatim. Supported codecs: H.264/HEVC/AV1/VP9/MPEG-4 Part 2 video; AAC/Opus/AC-3/E-AC-3/FLAC/MP3/DTS/ALAC/TrueHD audio and PCM (`ipcm`/`fpcm`, 16 to 64 bits, up to 65535 Hz; 8-bit PCM is refused); `to-hls` (HLS and DASH) refuses MPEG-4 Part 2, ALAC, TrueHD and PCM as before; SRT and WebVTT subtitles (→ tx3g; WebVTT can also be carried natively, see below). Colour/HDR, chapters and B-frame ordering are preserved, along with the movie title (`©nam`), the other global tags (ARTIST/ALBUM/GENRE/… → iTunes `ilst` atoms), per-track names (`hdlr`/`udta/name`) and language - the symmetric counterpart of `from-mp4`.
+Remux an MKV/WebM file to MP4 without transcoding. Compressed samples are copied verbatim. Supported codecs: H.264/HEVC/AV1/VP9/MPEG-4 Part 2 video; AAC/Opus/AC-3/E-AC-3/FLAC/MP3/DTS/ALAC/TrueHD audio and PCM (`sowt`/`twos` for 16-bit mono or stereo, the version 2 `lpcm` entry otherwise, 8 to 64 bits at any rate); `to-hls` (HLS and DASH) refuses MPEG-4 Part 2, ALAC, TrueHD and PCM as before; SRT and WebVTT subtitles (→ tx3g; WebVTT can also be carried natively, see below). Colour/HDR, chapters and B-frame ordering are preserved, along with the movie title (`©nam`), the other global tags (ARTIST/ALBUM/GENRE/… → iTunes `ilst` atoms), per-track names (`hdlr`/`udta/name`) and language - the symmetric counterpart of `from-mp4`.
 
 ```
 mkvgo to-mp4 [--faststart] [--skip-unsupported] [--strict] [--flatten-subs] [--webvtt-native] [--mp3-container-delay] [--hash] <input.mkv> <output.mp4>

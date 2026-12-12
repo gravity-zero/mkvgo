@@ -626,6 +626,11 @@ func buildStbl(t *outTrack, tim timing, mdatBase int64, co64 bool) []byte {
 	if ctts := buildCTTS(tim); ctts != nil {
 		children = append(children, ctts)
 	}
+	if t.spec.pcm {
+		// A QuickTime PCM entry is read one sample a frame: the blocks are told as the frames they hold.
+		stts, stsc, stsz := pcmFrameTables(t.samples, pcmFrameBytes(&t.mkv))
+		return container("stbl", stsd, stts, stsc, stsz, buildChunkOffsets(t.samples.chunks, mdatBase, co64))
+	}
 	children = append(children,
 		buildSTSC(t.samples.chunks),
 		buildSTSZ(t.samples.samples),

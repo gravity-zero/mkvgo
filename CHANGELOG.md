@@ -115,7 +115,8 @@ there are any; an older version moves to its series' file in
   `.vtt` file: header, cue ids, settings, comments and text kept;
   `Track` and `Blocks` give the S_TEXT/WEBVTT track and its blocks.
 - `RemuxToMP4` and `mp4.Mux` write MPEG-4 Part 2 (`mp4v`), ALAC (`alac`),
-  TrueHD (`mlpa`) and PCM (`ipcm`/`fpcm`, 16 to 64 bits, up to 65535 Hz),
+  TrueHD (`mlpa`) and PCM (`sowt`/`twos` for 16-bit mono or stereo, else
+  the version 2 `lpcm` entry: 8 to 64 bits, any rate, one sample a frame),
   the codecs `RemuxFromMP4` reads; HLS and DASH still refuse them as before.
 
 ### Fixed

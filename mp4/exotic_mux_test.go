@@ -51,6 +51,10 @@ func exoticSources(t *testing.T) []exoticSource {
 	pcm("pcm s24be", "A_PCM/INT/BIG", 1, 24, 44100, 44100+5)
 	pcm("pcm f32le", "A_PCM/FLOAT/IEEE", 2, 32, 48000, 24000+3)
 	pcm("pcm f64le", "A_PCM/FLOAT/IEEE", 1, 64, 32000, 16000)
+	pcm("pcm s16be", "A_PCM/INT/BIG", 2, 16, 44100, 44100+9)
+	pcm("pcm u8", "pcm", 1, 8, 8000, 8000+3)
+	pcm("pcm s24le 96k", "pcm", 2, 24, 96000, 96000+11)
+	pcm("pcm s16le 5.1", "pcm", 6, 16, 48000, 4800+1)
 
 	// ALAC: the 24-byte ALACSpecificConfig, 4096 frames a packet; above 65535 Hz the entry cannot state the rate.
 	alac := func(name string, bits, channels uint8, rate uint32) {
@@ -219,23 +223,66 @@ func TestFragmentedOutputsKeepTheProgressiveOnlyCodecsOut(t *testing.T) {
 	}
 }
 
-// TestMP4WriterRefusesEightBitPCM: Matroska 8-bit PCM is unsigned and the ipcm entry holds signed samples.
-func TestMP4WriterRefusesEightBitPCM(t *testing.T) {
-	tr := mkv.Track{ID: 1, Type: mkv.AudioTrack, Codec: "pcm", Channels: u8p(1), SampleRate: f64p(8000), BitDepth: u8p(8)}
-	src := buildMKV(t, []mkv.Track{tr}, []genBlock{{track: 1, pts: 0, key: true, data: make([]byte, 80)}})
-	err := RemuxToMP4(context.Background(), src, filepath.Join(t.TempDir(), "out.mp4"))
-	if err == nil || !strings.Contains(err.Error(), "8-bit") {
-		t.Fatalf("err = %v, want 8-bit PCM refused by name", err)
+// stblOf is the children of the stbl of the file's first track.
+func stblOf(t *testing.T, path string) []memBox {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
 	}
+	boxes, err := iterBoxes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, typ := range []string{"moov", "trak", "mdia", "minf", "stbl"} {
+		b, ok := findMemBox(boxes, typ)
+		if !ok {
+			t.Fatalf("no %s box", typ)
+		}
+		if boxes, err = iterBoxes(b.payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return boxes
 }
 
-// TestMP4WriterRefusesPCMAbove65535Hz: an ipcm/fpcm entry states its rate in 16.16 and nothing else does.
-func TestMP4WriterRefusesPCMAbove65535Hz(t *testing.T) {
-	tr := mkv.Track{ID: 1, Type: mkv.AudioTrack, Codec: "pcm", Channels: u8p(2), SampleRate: f64p(96000), BitDepth: u8p(24)}
-	src := buildMKV(t, []mkv.Track{tr}, []genBlock{{track: 1, pts: 0, key: true, data: make([]byte, 600)}})
-	err := RemuxToMP4(context.Background(), src, filepath.Join(t.TempDir(), "out.mp4"))
-	if err == nil || !strings.Contains(err.Error(), "96000 Hz") {
-		t.Fatalf("err = %v, want the rate refused by name", err)
+// TestPCMGoesOutInTheEntriesPlayersRead: PCM is written under the QuickTime sample entries, which players read,
+// not the ISO ipcm/fpcm ones: sowt and twos for 16-bit stereo or mono at a rate their 16.16 field states, the
+// version 2 lpcm entry for the rest (other depths, float, more channels, a rate above 65535 Hz), and its table
+// counts one sample a frame, of a constant size, as those entries are read.
+func TestPCMGoesOutInTheEntriesPlayersRead(t *testing.T) {
+	want := map[string]string{
+		"pcm s16le": "sowt", "pcm s16be": "twos", "pcm s24be": "lpcm", "pcm f32le": "lpcm", "pcm f64le": "lpcm",
+		"pcm u8": "lpcm", "pcm s24le 96k": "lpcm", "pcm s16le 5.1": "lpcm",
+	}
+	seen := 0
+	for _, src := range exoticSources(t) {
+		entry, isPCM := want[src.name]
+		if !isPCM {
+			continue
+		}
+		seen++
+		out := filepath.Join(t.TempDir(), "out.mp4")
+		if err := RemuxToMP4(context.Background(), src.path, out); err != nil {
+			t.Fatalf("%s: %v", src.name, err)
+		}
+		stbl := stblOf(t, out)
+		stsd, _ := findMemBox(stbl, "stsd")
+		stsz, _ := findMemBox(stbl, "stsz")
+		if len(stsd.payload) < 16 || len(stsz.payload) < 12 {
+			t.Fatalf("%s: stsd of %d bytes, stsz of %d", src.name, len(stsd.payload), len(stsz.payload))
+		}
+		if got := string(stsd.payload[12:16]); got != entry {
+			t.Errorf("%s: sample entry %q, want %q", src.name, got, entry)
+		}
+		frame := uint32(*src.track.Channels) * uint32(*src.track.BitDepth) / 8
+		size, count := binary.BigEndian.Uint32(stsz.payload[4:8]), binary.BigEndian.Uint32(stsz.payload[8:12])
+		if size != frame || int64(count) != src.ticks {
+			t.Errorf("%s: stsz states %d samples of %d bytes, want the %d frames of %d bytes", src.name, count, size, src.ticks, frame)
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("%d PCM sources checked, want %d", seen, len(want))
 	}
 }
 

@@ -158,6 +158,33 @@ func pcmTiming(samples []sample, frame uint32) timing {
 	return t
 }
 
+// pcmFrameTables are the stts, stsc and stsz of a PCM track told one sample a frame of frame bytes, as the QuickTime
+// PCM entries are read: every sample lasts one tick and has the one size, a chunk holding the frames of its blocks.
+func pcmFrameTables(ts trackSamples, frame uint32) (stts, stsc, stsz []byte) {
+	perChunk := make([]chunk, len(ts.chunks))
+	var total uint32
+	at := 0
+	for i, c := range ts.chunks {
+		var frames uint32
+		for _, s := range ts.samples[at : at+c.count] {
+			frames += max(s.size/frame, 1)
+		}
+		at += c.count
+		perChunk[i] = chunk{offset: c.offset, count: int(frames)}
+		total += frames
+	}
+	stts = fullBox("stts", 0, 0, func(w *bw) {
+		w.u32(1)
+		w.u32(total)
+		w.u32(1)
+	})
+	stsz = fullBox("stsz", 0, 0, func(w *bw) {
+		w.u32(frame)
+		w.u32(total)
+	})
+	return stts, buildSTSC(perChunk), stsz
+}
+
 // fixedFrameTiming times a track whose frames all cover gridTS ticks: frame after frame, the index moving further
 // only where a block's timecode lies past the next frame by more than the millisecond rounding allows (a real gap).
 // A frame shorter than a millisecond (TrueHD) is then never pushed off its slot by the rounding of its timecode.

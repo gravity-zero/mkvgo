@@ -212,9 +212,10 @@ Each track's compressed samples are copied verbatim into MP4 sample tables. Supp
 - **Video:** H.264, HEVC, AV1, VP9 (`vp09`; the `vpcC` comes from the CodecPrivate or the first keyframe's header),
   MPEG-4 Part 2 (`V_MPEG4/ISO/ASP` as `mp4v`, the CodecPrivate its `esds` DecoderSpecificInfo).
 - **Audio:** AAC, Opus, AC-3, E-AC-3, FLAC, MP3, DTS (incl. DTS-HD; carried as `mp4a`/`esds`), ALAC (`alac`, the
-  24-byte ALACSpecificConfig), TrueHD (`mlpa`, its `dmlp` from the first access unit's major sync), PCM (`A_PCM/INT/LIT`
-  and `A_PCM/INT/BIG` as `ipcm`, `A_PCM/FLOAT/IEEE` as `fpcm`, the `pcmC` stating byte order and bit depth; 8-bit
-  PCM, unsigned in Matroska, and rates above 65535 Hz, which the entry cannot state, are refused). These last four are
+  24-byte ALACSpecificConfig), TrueHD (`mlpa`, its `dmlp` from the first access unit's major sync), PCM (under the
+  QuickTime entries players read: `sowt` or `twos` for 16-bit mono or stereo up to 65535 Hz, else the version 2 `lpcm`
+  entry, which states any depth from 8 to 64 bits, float, the channel count and the rate; one sample a frame). These
+  last four are
   the codecs `RemuxFromMP4` reads back as they were; HLS and DASH refuse them as before (`codec not supported for MP4`),
   no player of a presentation decoding them. A PCM track is timed by its bytes, frame-exact.
 - **Subtitles:** SRT (`S_TEXT/UTF8`) is carried as `tx3g` timed text. Bitmap/styled formats (PGS, VOBSUB, ASS) are
