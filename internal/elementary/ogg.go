@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/gravity-zero/mkvgo/internal/codec/ogg"
 )
 
 // oggMaxPacket caps a packet reassembled across pages: audio packets are kilobytes, a setup header tens of them, a Theora frame
@@ -72,7 +74,7 @@ func (o *oggReader) page() (oggPage, error) {
 	}
 	want := binary.LittleEndian.Uint32(h[22:])
 	binary.LittleEndian.PutUint32(h[22:], 0)
-	if oggCRC(oggCRC(oggCRC(0, h[:]), lacing), body) != want {
+	if ogg.CRC(ogg.CRC(ogg.CRC(0, h[:]), lacing), body) != want {
 		return oggPage{}, fmt.Errorf("the Ogg page at byte %d fails its checksum: the file is damaged there; re-create it from a clean copy", start)
 	}
 	flags := h[5]
@@ -197,23 +199,4 @@ func sniffOgg(head []byte) string {
 		return ""
 	}
 	return oggCodec(head[start:])
-}
-
-// oggCRCTable is the Ogg page checksum's table: CRC-32, polynomial 0x04C11DB7, unreflected, initial 0.
-var oggCRCTable = func() (t [256]uint32) {
-	for i := range t {
-		r := uint32(i) << 24
-		for range 8 {
-			r = r<<1 ^ 0x04C11DB7*(r>>31)
-		}
-		t[i] = r
-	}
-	return t
-}()
-
-func oggCRC(c uint32, b []byte) uint32 {
-	for _, x := range b {
-		c = c<<8 ^ oggCRCTable[byte(c>>24)^x]
-	}
-	return c
 }

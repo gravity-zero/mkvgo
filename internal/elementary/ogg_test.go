@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/gravity-zero/mkvgo/internal/codec/ogg"
 )
 
 // oggTestPage is one page: its packets (the first continued from the page before when cont, the last left open
@@ -43,7 +45,7 @@ func oggFile(pages ...oggTestPage) []byte {
 		binary.LittleEndian.PutUint32(h[18:], uint32(seq))
 		h[26] = byte(len(lacing))
 		page := append(append(h, lacing...), body...)
-		binary.LittleEndian.PutUint32(page[22:], oggCRC(0, page))
+		binary.LittleEndian.PutUint32(page[22:], ogg.CRC(0, page))
 		out = append(out, page...)
 	}
 	return out

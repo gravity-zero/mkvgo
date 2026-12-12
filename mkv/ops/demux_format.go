@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/ogg"
 	"github.com/gravity-zero/mkvgo/internal/codec/vorbis"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
@@ -640,7 +641,7 @@ func (s *oggStream) page(w io.Writer, packet []byte, granule int64, flags byte) 
 		binary.LittleEndian.PutUint32(h[18:], s.seq)
 		h[26] = byte(len(lacing))
 		h = append(append(h, lacing...), body...)
-		binary.LittleEndian.PutUint32(h[22:], oggCRC(h))
+		binary.LittleEndian.PutUint32(h[22:], ogg.CRC(0, h))
 		s.seq++
 		if _, err := w.Write(h); err != nil {
 			return err
@@ -669,30 +670,6 @@ func (s *oggStream) end(w io.Writer) error {
 		return nil
 	}
 	return s.page(w, s.held, s.heldGP, 4)
-}
-
-// oggCRCTable is the Ogg page checksum's table: CRC-32, polynomial 0x04C11DB7, unreflected.
-var oggCRCTable = func() (t [256]uint32) {
-	for i := range t {
-		r := uint32(i) << 24
-		for range 8 {
-			if r&0x80000000 != 0 {
-				r = r<<1 ^ 0x04C11DB7
-			} else {
-				r <<= 1
-			}
-		}
-		t[i] = r
-	}
-	return t
-}()
-
-func oggCRC(b []byte) uint32 {
-	var c uint32
-	for _, x := range b {
-		c = c<<8 ^ oggCRCTable[byte(c>>24)^x]
-	}
-	return c
 }
 
 // oggTheoraFormat writes an Ogg Theora file (.ogv): the three headers the CodecPrivate holds (Xiph-laced), then a
@@ -759,41 +736,12 @@ func oggOpusFormat(t mkv.Track) *demuxFormat {
 			return s.page(w, tags, 0, 0)
 		},
 		frame: func(w io.Writer, blk mkv.Block, data []byte) error {
-			granule += int64(opusPacketSamples(data))
+			granule += int64(ogg.OpusPacketSamples(data))
 			trim := max(blk.DiscardPaddingNs, 0) * 48 / 1_000_000 // the end trim in 48 kHz samples (RFC 7845 4.4)
 			return s.packet(w, data, granule-min(trim, granule))
 		},
 		end: s.end,
 	}
-}
-
-// opusPacketSamples is how many 48 kHz samples an Opus packet decodes to, from its TOC byte and frame count
-// (RFC 6716 3.1); 0 for an empty or malformed packet.
-func opusPacketSamples(p []byte) int {
-	if len(p) == 0 {
-		return 0
-	}
-	toc := p[0]
-	cfg := toc >> 3
-	var per int
-	switch {
-	case cfg < 12: // SILK: 10, 20, 40, 60 ms
-		per = [4]int{480, 960, 1920, 2880}[cfg&3]
-	case cfg < 16: // hybrid: 10, 20 ms
-		per = [2]int{480, 960}[cfg&1]
-	default: // CELT: 2.5, 5, 10, 20 ms
-		per = [4]int{120, 240, 480, 960}[cfg&3]
-	}
-	switch toc & 3 {
-	case 0:
-		return per
-	case 1, 2:
-		return 2 * per
-	}
-	if len(p) < 2 {
-		return 0
-	}
-	return int(p[1]&0x3F) * per
 }
 
 // oggVorbisFormat writes an Ogg Vorbis file: the three headers the CodecPrivate holds (Xiph-laced), the

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/ogg"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -157,8 +158,8 @@ func oggPages(t *testing.T, b []byte) (pages []struct {
 		page := append([]byte{}, b[:size+body]...)
 		crc := binary.LittleEndian.Uint32(page[22:])
 		binary.LittleEndian.PutUint32(page[22:], 0)
-		if oggCRC(page) != crc {
-			t.Fatalf("page %d: checksum %08x, computed %08x", len(pages), crc, oggCRC(page))
+		if ogg.CRC(0, page) != crc {
+			t.Fatalf("page %d: checksum %08x, computed %08x", len(pages), crc, ogg.CRC(0, page))
 		}
 		pages = append(pages, struct {
 			flags   byte

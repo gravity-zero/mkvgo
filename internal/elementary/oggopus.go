@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/ogg"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -81,7 +82,7 @@ func (s *oggOpusStream) Next() (mkv.Block, error) {
 func (s *oggOpusStream) queuePage(p oggPage) {
 	var total int64
 	for _, pkt := range p.packets {
-		total += int64(opusSamples(pkt))
+		total += int64(ogg.OpusPacketSamples(pkt))
 	}
 	if !s.started && len(p.packets) > 0 {
 		s.started = true
@@ -94,39 +95,11 @@ func (s *oggOpusStream) queuePage(p oggPage) {
 			continue
 		}
 		start := s.pos
-		s.pos += int64(opusSamples(pkt))
+		s.pos += int64(ogg.OpusPacketSamples(pkt))
 		s.queue = append(s.queue, audioFrame(pkt, start, s.pos, 48000))
 	}
 	if p.eos && p.granule >= 0 && p.granule < s.pos && len(s.queue) > 0 {
 		trim := s.pos - p.granule
 		s.queue[len(s.queue)-1].DiscardPaddingNs = (trim*1_000_000_000 + 47999) / 48000 // rounded up: a writer flooring it back finds trim
 	}
-}
-
-// opusSamples is how many 48 kHz samples an Opus packet decodes to, from its TOC byte and frame count (RFC 6716
-// 3.1); 0 for an empty or malformed packet.
-func opusSamples(p []byte) int {
-	if len(p) == 0 {
-		return 0
-	}
-	cfg := p[0] >> 3
-	var per int
-	switch {
-	case cfg < 12: // SILK: 10, 20, 40, 60 ms
-		per = [4]int{480, 960, 1920, 2880}[cfg&3]
-	case cfg < 16: // hybrid: 10, 20 ms
-		per = [2]int{480, 960}[cfg&1]
-	default: // CELT: 2.5, 5, 10, 20 ms
-		per = [4]int{120, 240, 480, 960}[cfg&3]
-	}
-	switch p[0] & 3 {
-	case 0:
-		return per
-	case 1, 2:
-		return 2 * per
-	}
-	if len(p) < 2 {
-		return 0
-	}
-	return int(p[1]&0x3F) * per
 }
