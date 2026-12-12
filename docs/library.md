@@ -2717,7 +2717,8 @@ The root package gives the same pair whatever the container: `mkvgo.MuxOptionsFr
 or an MP4/MOV, told by its content (`mp4.MuxOptionsFrom` for the latter), and
 `mkvgo.Mux(ctx, opts, mkvgo.Options{Matroska: ..., MP4: ...})` picks the engine from the output's name: `.mp4`, `.m4v`,
 `.m4a`, `.m4b` and `.mov` go to `mp4.Mux`, any other name to `matroska.Mux` (a `.webm` is written as WebM).
-`mkvgo.WritesMP4(path)` is that rule. A track answers to the same `TrackID` in both engines, and both take the same
+`mkvgo.WritesMP4(path)` is that rule. `mkvgo.Options.FlattenStyledSubs` and `SkipUnsupported` set those options
+once, for whichever engine writes the output, and `mkvgo.ErrSourceGap` is the error both return. A track answers to the same `TrackID` in both engines, and both take the same
 sources: a Matroska source goes to an MP4 output too.
 
 **Demux** -- extract tracks, each as the file its codec's tools read:

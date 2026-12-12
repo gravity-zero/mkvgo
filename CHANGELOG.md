@@ -82,6 +82,8 @@ there are any; an older version moves to its series' file in
 - `mkvgo.Mux` and `mkvgo.MuxOptionsFrom` (root package, with
   `mkvgo.Options`) pick the engine from the output's name and the source's
   content; `mp4.MuxOptionsFrom` is the MP4 counterpart of the Matroska one.
+  `mkvgo.Options.FlattenStyledSubs` and `SkipUnsupported` set those options
+  once for both engines, and `mkvgo.ErrSourceGap` is the error both return.
 - `mkvgo tracks` and `info` show the file's own track ID beside a track
   whose ID differs from it (`[file track N]`).
 - A `dropped track` line of an MP4 names the track by the ID `tracks`

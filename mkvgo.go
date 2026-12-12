@@ -171,14 +171,30 @@ func StartTimeMs(ctx context.Context, path string, opts ...matroska.Options) (st
 type Options struct {
 	Matroska matroska.Options
 	MP4      mp4.Options
+	// FlattenStyledSubs carries an ASS/SSA subtitle as plain text where the output holds no styled one (a WebM, an
+	// MP4), whichever engine writes it: the FlattenStyledSubs of both halves, set once.
+	FlattenStyledSubs bool
+	// SkipUnsupported drops a track the output cannot carry, reported through the engine's OnDrop, where the mux
+	// would be refused: mp4.Options.SkipUnsupported, set here beside FlattenStyledSubs. A Matroska output carries
+	// every track a source gives it, so the Matroska engine has nothing to drop.
+	SkipUnsupported bool
 }
 
-// optionsOf is the one Options given, or the zero value.
+// ErrSourceGap reports a raw video source that lost pictures in its middle, a keyframe among them, where a mux
+// cannot carry on past the hole; errors.Is finds matroska.ErrSourceTruncated in it. It is matroska.ErrSourceGap,
+// which both engines return.
+var ErrSourceGap = matroska.ErrSourceGap
+
+// optionsOf is the one Options given, or the zero value, what it sets for both engines carried into each half.
 func optionsOf(opts []Options) Options {
 	if len(opts) == 0 {
 		return Options{}
 	}
-	return opts[0]
+	o := opts[0]
+	o.Matroska.FlattenStyledSubs = o.Matroska.FlattenStyledSubs || o.FlattenStyledSubs
+	o.MP4.FlattenStyledSubs = o.MP4.FlattenStyledSubs || o.FlattenStyledSubs
+	o.MP4.SkipUnsupported = o.MP4.SkipUnsupported || o.SkipUnsupported
+	return o
 }
 
 // WritesMP4 reports whether Mux writes an output of this name as an MP4/MOV; any other name is a Matroska/WebM.

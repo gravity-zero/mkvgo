@@ -253,11 +253,10 @@ func inputPaths(inputs []matroska.TrackInput) []string {
 func (m *muxFlags) options(srcs ...string) mkvgo.Options {
 	mo := mp4Options(srcs...)
 	mo.OnSkip = tellSkippedHead
-	mo.SkipUnsupported, mo.FlattenStyledSubs, mo.FastStart = m.skip, m.flatten, m.faststart
+	mo.FastStart = m.faststart
 	wo := writeOptions()
-	wo.FlattenStyledSubs = m.flatten
 	wo.OnSkip = tellSkippedHead
-	return mkvgo.Options{Matroska: wo, MP4: mo}
+	return mkvgo.Options{Matroska: wo, MP4: mo, FlattenStyledSubs: m.flatten, SkipUnsupported: m.skip}
 }
 
 // muxedLine is what a mux of n tracks prints once written.

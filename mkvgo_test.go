@@ -339,3 +339,47 @@ func TestMuxWritesAMatroskaSourceToAnMP4(t *testing.T) {
 		t.Fatalf("%d files beside the output, want the output alone: %v", len(entries), entries)
 	}
 }
+
+const styledASS = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n" +
+	"[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" +
+	"Dialogue: 0,0:00:00.10,0:00:00.90,Default,,0,0,0,,{\\i1}one{\\i0}\n"
+
+// TestOptionsSetBothEnginesAtOnce: FlattenStyledSubs and SkipUnsupported set on Options itself reach the engine
+// the output's name picks, with neither half filled in.
+func TestOptionsSetBothEnginesAtOnce(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	ass := filepath.Join(dir, "subs.ass")
+	if err := os.WriteFile(ass, []byte(styledASS), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tracks := []matroska.TrackInput{{SourcePath: filepath.Join("internal", "testdata", "vp9.webm"), TrackID: 1}, {SourcePath: ass}}
+	for _, name := range []string{"out.webm", "out.mp4"} {
+		opts := matroska.MuxOptions{OutputPath: filepath.Join(dir, name), Tracks: tracks}
+		if err := Mux(ctx, opts); err == nil || !strings.Contains(err.Error(), "FlattenStyledSubs") {
+			t.Fatalf("%s with no option: %v, want a refusal naming FlattenStyledSubs", name, err)
+		}
+		if err := Mux(ctx, opts, Options{FlattenStyledSubs: true}); err != nil {
+			t.Fatalf("%s under Options.FlattenStyledSubs: %v", name, err)
+		}
+		back, err := MuxOptionsFrom(ctx, opts.OutputPath)
+		if err != nil || len(back.Tracks) != 2 {
+			t.Fatalf("%s: %v, %d tracks, want the video and the flattened subtitle", name, err, len(back.Tracks))
+		}
+	}
+	opts := matroska.MuxOptions{OutputPath: filepath.Join(dir, "skipped.mp4"), Tracks: tracks}
+	if err := Mux(ctx, opts, Options{SkipUnsupported: true}); err != nil {
+		t.Fatalf("under Options.SkipUnsupported: %v", err)
+	}
+	if back, err := MuxOptionsFrom(ctx, opts.OutputPath); err != nil || len(back.Tracks) != 1 {
+		t.Fatalf("%v, %d tracks, want the video alone", err, len(back.Tracks))
+	}
+}
+
+// TestSourceGapIsNamedAtTheRoot: the error of a mux that stops at a hole in a raw video source is told from the
+// root package, as from each engine's.
+func TestSourceGapIsNamedAtTheRoot(t *testing.T) {
+	if ErrSourceGap != matroska.ErrSourceGap || !errors.Is(ErrSourceGap, matroska.ErrSourceTruncated) {
+		t.Fatalf("ErrSourceGap is not the engines' error, or does not hold ErrSourceTruncated")
+	}
+}
