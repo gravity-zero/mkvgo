@@ -9,6 +9,7 @@ import (
 	"math/bits"
 
 	"github.com/gravity-zero/mkvgo/internal/codec/av1"
+	cbits "github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -349,146 +350,109 @@ func (h obuSeqHeader) av1CHeader() []byte {
 	return []byte{0x81, h.profile<<5 | h.level0&0x1F, b2, 0}
 }
 
-// obuBitReader reads a payload MSB first; reading past its end sets err and yields zeros.
-type obuBitReader struct {
-	p   []byte
-	pos int
-	err bool
-}
-
-func (r *obuBitReader) bits(n int) uint32 {
-	var v uint32
-	for range n {
-		if r.pos >= len(r.p)*8 {
-			r.err = true
-			return 0
-		}
-		v = v<<1 | uint32(r.p[r.pos/8]>>(7-r.pos%8)&1)
-		r.pos++
-	}
-	return v
-}
-
-func (r *obuBitReader) flag() bool { return r.bits(1) == 1 }
-
-// uvlc is the AV1 spec's uvlc(): a count of leading zeros, then that many bits.
-func (r *obuBitReader) uvlc() uint32 {
-	zeros := 0
-	for !r.flag() {
-		if r.err {
-			return 0
-		}
-		zeros++
-	}
-	if zeros >= 32 {
-		return math.MaxUint32
-	}
-	return r.bits(zeros) + (1<<zeros - 1)
-}
-
 // parseOBUSequenceHeader reads a sequence_header_obu payload as far as its color_config.
 func parseOBUSequenceHeader(p []byte) (obuSeqHeader, error) {
-	r := &obuBitReader{p: p}
+	r := &cbits.Reader{Data: p}
 	var h obuSeqHeader
-	h.profile = uint8(r.bits(3))
-	r.bits(1) // still_picture
-	h.reduced = r.flag()
+	h.profile = uint8(r.U(3))
+	r.U(1) // still_picture
+	h.reduced = r.Flag()
 	if h.reduced {
-		h.level0 = uint8(r.bits(5))
+		h.level0 = uint8(r.U(5))
 	} else {
 		var bufferDelayLen int
 		decoderModel := false
-		if h.timing = r.flag(); h.timing {
-			h.unitsInTick, h.timeScale = r.bits(32), r.bits(32)
-			if h.equalInterval = r.flag(); h.equalInterval {
-				h.ticksMinus1 = r.uvlc()
+		if h.timing = r.Flag(); h.timing {
+			h.unitsInTick, h.timeScale = r.U(32), r.U(32)
+			if h.equalInterval = r.Flag(); h.equalInterval {
+				h.ticksMinus1 = r.UVLC()
 			}
-			if decoderModel = r.flag(); decoderModel {
-				bufferDelayLen = int(r.bits(5)) + 1
-				r.bits(32) // num_units_in_decoding_tick
-				r.bits(10) // buffer_removal_time_length_minus_1, frame_presentation_time_length_minus_1
+			if decoderModel = r.Flag(); decoderModel {
+				bufferDelayLen = int(r.U(5)) + 1
+				r.U(32) // num_units_in_decoding_tick
+				r.U(10) // buffer_removal_time_length_minus_1, frame_presentation_time_length_minus_1
 			}
 		}
-		displayDelay := r.flag()
-		ops := int(r.bits(5)) + 1
+		displayDelay := r.Flag()
+		ops := int(r.U(5)) + 1
 		for i := range ops {
-			r.bits(12) // operating_point_idc
-			level := uint8(r.bits(5))
+			r.U(12) // operating_point_idc
+			level := uint8(r.U(5))
 			var tier uint8
 			if level > 7 {
-				tier = uint8(r.bits(1))
+				tier = uint8(r.U(1))
 			}
 			if i == 0 {
 				h.level0, h.tier0 = level, tier
 			}
-			if decoderModel && r.flag() {
-				r.bits(2*bufferDelayLen + 1) // decoder and encoder buffer delays, low_delay_mode_flag
+			if decoderModel && r.Flag() {
+				r.Skip(2*bufferDelayLen + 1) // decoder and encoder buffer delays, low_delay_mode_flag
 			}
-			if displayDelay && r.flag() {
-				r.bits(4) // initial_display_delay_minus_1
+			if displayDelay && r.Flag() {
+				r.U(4) // initial_display_delay_minus_1
 			}
-			if r.err {
+			if r.Err {
 				break
 			}
 		}
 	}
-	wBits, hBits := int(r.bits(4))+1, int(r.bits(4))+1
-	h.maxWidth, h.maxHeight = r.bits(wBits)+1, r.bits(hBits)+1
-	if !h.reduced && r.flag() { // frame_id_numbers_present_flag
-		r.bits(7) // delta_frame_id_length_minus_2, additional_frame_id_length_minus_1
+	wBits, hBits := int(r.U(4))+1, int(r.U(4))+1
+	h.maxWidth, h.maxHeight = r.U(wBits)+1, r.U(hBits)+1
+	if !h.reduced && r.Flag() { // frame_id_numbers_present_flag
+		r.U(7) // delta_frame_id_length_minus_2, additional_frame_id_length_minus_1
 	}
-	r.bits(3) // use_128x128_superblock, enable_filter_intra, enable_intra_edge_filter
+	r.U(3) // use_128x128_superblock, enable_filter_intra, enable_intra_edge_filter
 	if !h.reduced {
-		r.bits(4) // enable_interintra_compound, enable_masked_compound, enable_warped_motion, enable_dual_filter
-		orderHint := r.flag()
+		r.U(4) // enable_interintra_compound, enable_masked_compound, enable_warped_motion, enable_dual_filter
+		orderHint := r.Flag()
 		if orderHint {
-			r.bits(2) // enable_jnt_comp, enable_ref_frame_mvs
+			r.U(2) // enable_jnt_comp, enable_ref_frame_mvs
 		}
 		screenContent := uint32(2) // SELECT_SCREEN_CONTENT_TOOLS
-		if !r.flag() {
-			screenContent = r.bits(1)
+		if !r.Flag() {
+			screenContent = r.U(1)
 		}
-		if screenContent > 0 && !r.flag() { // seq_choose_integer_mv
-			r.bits(1) // seq_force_integer_mv
+		if screenContent > 0 && !r.Flag() { // seq_choose_integer_mv
+			r.U(1) // seq_force_integer_mv
 		}
 		if orderHint {
-			r.bits(3) // order_hint_bits_minus_1
+			r.U(3) // order_hint_bits_minus_1
 		}
 	}
-	r.bits(3) // enable_superres, enable_cdef, enable_restoration
-	h.highBitdepth = r.flag()
+	r.U(3) // enable_superres, enable_cdef, enable_restoration
+	h.highBitdepth = r.Flag()
 	if h.profile == 2 && h.highBitdepth {
-		h.twelveBit = r.flag()
+		h.twelveBit = r.Flag()
 	}
 	if h.profile != 1 {
-		h.mono = r.flag()
+		h.mono = r.Flag()
 	}
 	primaries, transfer, matrix := uint32(2), uint32(2), uint32(2)
-	if r.flag() { // color_description_present_flag
-		primaries, transfer, matrix = r.bits(8), r.bits(8), r.bits(8)
+	if r.Flag() { // color_description_present_flag
+		primaries, transfer, matrix = r.U(8), r.U(8), r.U(8)
 	}
 	switch {
 	case h.mono:
-		r.bits(1) // color_range
+		r.U(1) // color_range
 		h.subX, h.subY = 1, 1
 	case primaries == 1 && transfer == 13 && matrix == 0: // sRGB: 4:4:4, full range
 	default:
-		r.bits(1) // color_range
+		r.U(1) // color_range
 		switch {
 		case h.profile == 0:
 			h.subX, h.subY = 1, 1
 		case h.profile == 2 && h.twelveBit:
-			if h.subX = uint8(r.bits(1)); h.subX == 1 {
-				h.subY = uint8(r.bits(1))
+			if h.subX = uint8(r.U(1)); h.subX == 1 {
+				h.subY = uint8(r.U(1))
 			}
 		case h.profile == 2:
 			h.subX = 1
 		}
 		if h.subX == 1 && h.subY == 1 {
-			h.chromaSamplePosition = uint8(r.bits(2))
+			h.chromaSamplePosition = uint8(r.U(2))
 		}
 	}
-	if r.err {
+	if r.Err {
 		return obuSeqHeader{}, errors.New("it ends before its color_config")
 	}
 	if h.profile > 2 {

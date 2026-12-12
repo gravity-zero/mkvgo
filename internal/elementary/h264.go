@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
@@ -95,33 +96,33 @@ var errAVCSPS = h26xShort("its SPS cannot be read")
 
 // parseAVCSPS reads an SPS RBSP (the NAL header left out) through its VUI.
 func parseAVCSPS(rbsp []byte) (*avcSPS, error) {
-	r := &h26xBits{data: rbsp}
+	r := &bits.Reader{Data: rbsp}
 	s := &avcSPS{reorder: -1, chroma: 1, depthY: 8, depthC: 8}
-	s.profile, s.constraints, s.level = r.u(8), r.u(8), r.u(8)
-	s.id = r.ueMax(31)
+	s.profile, s.constraints, s.level = r.U(8), r.U(8), r.U(8)
+	s.id = r.UEMax(31)
 	switch s.profile {
 	case 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135:
-		s.chroma = r.ueMax(3)
+		s.chroma = r.UEMax(3)
 		if s.chroma == 3 {
-			s.sepColour = r.flag()
+			s.sepColour = r.Flag()
 		}
-		s.depthY, s.depthC = r.ueMax(6)+8, r.ueMax(6)+8
-		r.u(1) // qpprime_y_zero_transform_bypass_flag
-		if r.flag() {
+		s.depthY, s.depthC = r.UEMax(6)+8, r.UEMax(6)+8
+		r.U(1) // qpprime_y_zero_transform_bypass_flag
+		if r.Flag() {
 			n := 8
 			if s.chroma == 3 {
 				n = 12
 			}
-			for i := 0; i < n && !r.err; i++ {
-				if r.flag() {
+			for i := 0; i < n && !r.Err; i++ {
+				if r.Flag() {
 					size := 16
 					if i >= 6 {
 						size = 64
 					}
 					last, next := int32(8), int32(8)
-					for j := 0; j < size && !r.err; j++ {
+					for j := 0; j < size && !r.Err; j++ {
 						if next != 0 {
-							next = (last + r.se() + 256) % 256
+							next = (last + r.SE() + 256) % 256
 						}
 						if next != 0 {
 							last = next
@@ -131,32 +132,32 @@ func parseAVCSPS(rbsp []byte) (*avcSPS, error) {
 			}
 		}
 	}
-	s.log2MaxFrameNum = int(r.ueMax(12)) + 4
-	s.pocType = r.ueMax(2)
+	s.log2MaxFrameNum = int(r.UEMax(12)) + 4
+	s.pocType = r.UEMax(2)
 	switch s.pocType {
 	case 0:
-		s.log2MaxPOCLsb = int(r.ueMax(12)) + 4
+		s.log2MaxPOCLsb = int(r.UEMax(12)) + 4
 	case 1:
-		s.deltaAlwaysZero = r.flag()
-		s.offNonRef, s.offTopBottom = r.se(), r.se()
-		n := r.ueMax(255)
-		for i := uint32(0); i < n && !r.err; i++ {
-			s.refOffsets = append(s.refOffsets, r.se())
+		s.deltaAlwaysZero = r.Flag()
+		s.offNonRef, s.offTopBottom = r.SE(), r.SE()
+		n := r.UEMax(255)
+		for i := uint32(0); i < n && !r.Err; i++ {
+			s.refOffsets = append(s.refOffsets, r.SE())
 		}
 	}
-	r.ue() // max_num_ref_frames
-	r.u(1) // gaps_in_frame_num_value_allowed_flag
-	s.widthMbs = r.ueMax(1<<16) + 1
-	mapUnits := r.ueMax(1<<16) + 1
-	s.frameMbsOnly = r.flag()
+	r.UE() // max_num_ref_frames
+	r.U(1) // gaps_in_frame_num_value_allowed_flag
+	s.widthMbs = r.UEMax(1<<16) + 1
+	mapUnits := r.UEMax(1<<16) + 1
+	s.frameMbsOnly = r.Flag()
 	s.heightMbs = mapUnits
 	if !s.frameMbsOnly {
 		s.heightMbs *= 2
-		r.u(1) // mb_adaptive_frame_field_flag
+		r.U(1) // mb_adaptive_frame_field_flag
 	}
-	r.u(1) // direct_8x8_inference_flag
+	r.U(1) // direct_8x8_inference_flag
 	s.width, s.height = s.widthMbs*16, s.heightMbs*16
-	if r.flag() { // frame_cropping_flag, counted in chroma units
+	if r.Flag() { // frame_cropping_flag, counted in chroma units
 		cx, cy := uint32(2), uint32(2)
 		switch {
 		case s.chroma == 0 || s.sepColour:
@@ -169,84 +170,84 @@ func parseAVCSPS(rbsp []byte) (*avcSPS, error) {
 		if !s.frameMbsOnly {
 			cy *= 2
 		}
-		l, rt, t, b := r.ue(), r.ue(), r.ue(), r.ue()
+		l, rt, t, b := r.UE(), r.UE(), r.UE(), r.UE()
 		cw, ch := uint64(cx)*(uint64(l)+uint64(rt)), uint64(cy)*(uint64(t)+uint64(b))
 		if cw >= uint64(s.width) || ch >= uint64(s.height) {
 			return nil, errors.New("its SPS crops away the whole picture")
 		}
 		s.width, s.height = s.width-uint32(cw), s.height-uint32(ch)
 	}
-	if r.flag() {
+	if r.Flag() {
 		parseAVCVUI(r, s)
 	}
-	if r.err {
+	if r.Err {
 		return nil, errAVCSPS
 	}
 	return s, nil
 }
 
 // parseAVCVUI reads the VUI through its bitstream restriction: the timing and the reorder depth.
-func parseAVCVUI(r *h26xBits, s *avcSPS) {
-	if r.flag() { // aspect_ratio_info_present_flag
-		if r.u(8) == 255 {
-			r.u(32)
+func parseAVCVUI(r *bits.Reader, s *avcSPS) {
+	if r.Flag() { // aspect_ratio_info_present_flag
+		if r.U(8) == 255 {
+			r.U(32)
 		}
 	}
-	if r.flag() { // overscan_info_present_flag
-		r.u(1)
+	if r.Flag() { // overscan_info_present_flag
+		r.U(1)
 	}
-	if r.flag() { // video_signal_type_present_flag
-		r.u(4)
-		if r.flag() {
-			r.u(24)
+	if r.Flag() { // video_signal_type_present_flag
+		r.U(4)
+		if r.Flag() {
+			r.U(24)
 		}
 	}
-	if r.flag() { // chroma_loc_info_present_flag
-		r.ue()
-		r.ue()
+	if r.Flag() { // chroma_loc_info_present_flag
+		r.UE()
+		r.UE()
 	}
-	if r.flag() { // timing_info_present_flag
-		s.units, s.scale = r.u(32), r.u(32)
-		s.fixedRate = r.flag()
-		s.timing = !r.err && s.units > 0 && s.scale > 0
+	if r.Flag() { // timing_info_present_flag
+		s.units, s.scale = r.U(32), r.U(32)
+		s.fixedRate = r.Flag()
+		s.timing = !r.Err && s.units > 0 && s.scale > 0
 	}
-	nal, vcl := r.flag(), false
+	nal, vcl := r.Flag(), false
 	if nal {
 		avcSkipHRD(r)
 	}
-	if vcl = r.flag(); vcl {
+	if vcl = r.Flag(); vcl {
 		avcSkipHRD(r)
 	}
 	if nal || vcl {
-		r.u(1) // low_delay_hrd_flag
+		r.U(1) // low_delay_hrd_flag
 	}
-	r.u(1)        // pic_struct_present_flag
-	if r.flag() { // bitstream_restriction_flag
-		r.u(1)
-		r.ue()
-		r.ue()
-		r.ue()
-		r.ue()
-		n := r.ue() // max_num_reorder_frames
-		r.ue()      // max_dec_frame_buffering
-		if !r.err {
+	r.U(1)        // pic_struct_present_flag
+	if r.Flag() { // bitstream_restriction_flag
+		r.U(1)
+		r.UE()
+		r.UE()
+		r.UE()
+		r.UE()
+		n := r.UE() // max_num_reorder_frames
+		r.UE()      // max_dec_frame_buffering
+		if !r.Err {
 			s.reorder = int(min(n, 16))
 		}
 	}
-	if r.err { // a VUI cut short keeps what came before it
-		r.err = false
+	if r.Err { // a VUI cut short keeps what came before it
+		r.Err = false
 	}
 }
 
-func avcSkipHRD(r *h26xBits) {
-	n := r.ueMax(31) + 1
-	r.u(8)
-	for i := uint32(0); i < n && !r.err; i++ {
-		r.ue()
-		r.ue()
-		r.u(1)
+func avcSkipHRD(r *bits.Reader) {
+	n := r.UEMax(31) + 1
+	r.U(8)
+	for i := uint32(0); i < n && !r.Err; i++ {
+		r.UE()
+		r.UE()
+		r.U(1)
 	}
-	r.u(20)
+	r.U(20)
 }
 
 // sameSequence reports whether o describes the stream s does, as far as a decoder record states it.
@@ -281,11 +282,11 @@ func (c *avcCodec) parse(nal []byte) (h26xNAL, error) {
 	case 8:
 		info := h26xNAL{kind: h26xOpener, param: true}
 		c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[1:min(len(nal), 64)])
-		r := &h26xBits{data: c.rbsp}
-		id, sps := r.ueMax(255), r.ueMax(31)
-		r.u(1) // entropy_coding_mode_flag
-		bfpo := r.flag()
-		if r.err {
+		r := &bits.Reader{Data: c.rbsp}
+		id, sps := r.UEMax(255), r.UEMax(31)
+		r.U(1) // entropy_coding_mode_flag
+		bfpo := r.Flag()
+		if r.Err {
 			return info, h26xShort("its PPS cannot be read")
 		}
 		c.pps[id] = avcPPS{sps: sps, bfpo: bfpo}
@@ -293,9 +294,9 @@ func (c *avcCodec) parse(nal []byte) (h26xNAL, error) {
 		return info, nil
 	case 13:
 		c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[1:min(len(nal), 16)])
-		r := &h26xBits{data: c.rbsp}
-		id := r.ueMax(31)
-		return h26xNAL{kind: h26xTail, param: !r.err, paramKey: 13<<16 | id}, nil
+		r := &bits.Reader{Data: c.rbsp}
+		id := r.UEMax(31)
+		return h26xNAL{kind: h26xTail, param: !r.Err, paramKey: 13<<16 | id}, nil
 	case 6, 9, 14, 15, 16, 17, 18:
 		return h26xNAL{kind: h26xOpener}, nil
 	}
@@ -311,12 +312,12 @@ func (s *avcSPS) String() string {
 func (c *avcCodec) parseSlice(nal []byte) (h26xNAL, error) {
 	info := h26xNAL{kind: h26xSlice}
 	c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[1:min(len(nal), 96)])
-	r := &h26xBits{data: c.rbsp}
+	r := &bits.Reader{Data: c.rbsp}
 	sl := avcSlice{nalType: nal[0] & 0x1F, refIdc: nal[0] >> 5 & 3}
-	info.newPic = r.ue() == 0 && !r.err // first_mb_in_slice: provisional, for a header cut short
-	sl.sliceType = r.ueMax(9)
-	sl.pps = r.ueMax(255)
-	if r.err {
+	info.newPic = r.UE() == 0 && !r.Err // first_mb_in_slice: provisional, for a header cut short
+	sl.sliceType = r.UEMax(9)
+	sl.pps = r.UEMax(255)
+	if r.Err {
 		return info, h26xShort("its slice header cannot be read")
 	}
 	pps, ok := c.pps[sl.pps]
@@ -328,33 +329,33 @@ func (c *avcCodec) parseSlice(nal []byte) (h26xNAL, error) {
 		return info, fmt.Errorf("its slice's PPS names SPS %d, which the stream has not carried before it", pps.sps)
 	}
 	if sps.sepColour {
-		r.u(2)
+		r.U(2)
 	}
-	sl.frameNum = r.u(sps.log2MaxFrameNum)
+	sl.frameNum = r.U(sps.log2MaxFrameNum)
 	if !sps.frameMbsOnly {
-		if sl.field = r.flag(); sl.field {
-			sl.bottom = r.flag()
+		if sl.field = r.Flag(); sl.field {
+			sl.bottom = r.Flag()
 		}
 	}
 	if sl.nalType == 5 {
-		sl.idrPicID = r.ueMax(65535)
+		sl.idrPicID = r.UEMax(65535)
 	}
 	sl.pocType = sps.pocType
 	switch sps.pocType {
 	case 0:
-		sl.lsb = r.u(sps.log2MaxPOCLsb)
+		sl.lsb = r.U(sps.log2MaxPOCLsb)
 		if sl.hasDeltaBottom = pps.bfpo && !sl.field; sl.hasDeltaBottom {
-			sl.deltaBottom = r.se()
+			sl.deltaBottom = r.SE()
 		}
 	case 1:
 		if !sps.deltaAlwaysZero {
-			sl.d0 = r.se()
+			sl.d0 = r.SE()
 			if sl.hasD1 = pps.bfpo && !sl.field; sl.hasD1 {
-				sl.d1 = r.se()
+				sl.d1 = r.SE()
 			}
 		}
 	}
-	if r.err {
+	if r.Err {
 		return info, h26xShort("its slice header is cut short")
 	}
 	sl.intra = sl.sliceType%5 == 2 || sl.sliceType%5 == 4

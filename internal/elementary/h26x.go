@@ -20,61 +20,6 @@ var (
 	h26xMaxPendingBytes = 256 << 20
 )
 
-// h26xBits reads an RBSP bit by bit; a read past its end sets err and returns zeros.
-type h26xBits struct {
-	data []byte
-	pos  int
-	err  bool
-}
-
-func (r *h26xBits) u(n int) uint32 {
-	if n < 0 || n > 32 || r.pos+n > len(r.data)*8 {
-		r.err = true
-		r.pos = len(r.data) * 8
-		return 0
-	}
-	var v uint32
-	for i := 0; i < n; i++ {
-		v = v<<1 | uint32(r.data[r.pos>>3]>>(7-uint(r.pos&7))&1)
-		r.pos++
-	}
-	return v
-}
-
-func (r *h26xBits) flag() bool { return r.u(1) == 1 }
-
-// ue reads an Exp-Golomb code of at most 32 bits.
-func (r *h26xBits) ue() uint32 {
-	zeros := 0
-	for !r.err && r.u(1) == 0 {
-		if zeros++; zeros > 31 {
-			r.err = true
-		}
-	}
-	if r.err {
-		return 0
-	}
-	return uint32((uint64(1)<<zeros)-1) + r.u(zeros)
-}
-
-// ueMax reads a ue(v) a syntax bounds, so a forged count cannot make a loop spin.
-func (r *h26xBits) ueMax(max uint32) uint32 {
-	v := r.ue()
-	if v > max {
-		r.err = true
-		return 0
-	}
-	return v
-}
-
-func (r *h26xBits) se() int32 {
-	k := r.ue()
-	if k&1 == 1 {
-		return int32(k/2) + 1
-	}
-	return -int32(k / 2)
-}
-
 // h26xNALs splits an Annex-B byte stream into NAL units, forward only: bytes up to the next start code, less the
 // zero bytes ahead of it (trailing_zero_8bits and a 4-byte start code's first byte).
 type h26xNALs struct {

@@ -8,6 +8,7 @@ import (
 	"math/bits"
 	"slices"
 
+	cbits "github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -255,74 +256,51 @@ func m4vEachStartCode(p []byte, fn func(c byte, body []byte)) {
 	}
 }
 
-// m4vBits reads a header MSB first; reading past its end sets err and yields zeros.
-type m4vBits struct {
-	p   []byte
-	pos int
-	err bool
-}
-
-func (r *m4vBits) bits(n int) uint32 {
-	var v uint32
-	for range n {
-		if r.pos >= len(r.p)*8 {
-			r.err = true
-			return 0
-		}
-		v = v<<1 | uint32(r.p[r.pos/8]>>(7-r.pos%8)&1)
-		r.pos++
-	}
-	return v
-}
-
-// marker reads a marker bit, which must be 1.
-func (r *m4vBits) marker() bool { return r.bits(1) == 1 }
-
 var errM4VVOL = errors.New("the VOL header is cut short or breaks its marker bits")
 
 // parseM4VVOL reads a video_object_layer header's body (ISO/IEC 14496-2 6.2.3) as far as its picture size.
 func parseM4VVOL(p []byte, verid uint32) (m4vVOL, error) {
-	r := &m4vBits{p: p}
-	r.bits(1) // random_accessible_vol
-	if r.bits(8) == 0 {
+	r := &cbits.Reader{Data: p}
+	r.U(1) // random_accessible_vol
+	if r.U(8) == 0 {
 		return m4vVOL{}, errors.New("the VOL states no video object type")
 	}
-	if r.bits(1) == 1 { // is_object_layer_identifier
-		verid = r.bits(4)
-		r.bits(3) // video_object_layer_priority
+	if r.U(1) == 1 { // is_object_layer_identifier
+		verid = r.U(4)
+		r.U(3) // video_object_layer_priority
 	}
-	if r.bits(4) == 0xF { // aspect_ratio_info: extended PAR
-		r.bits(16)
+	if r.U(4) == 0xF { // aspect_ratio_info: extended PAR
+		r.U(16)
 	}
-	if r.bits(1) == 1 { // vol_control_parameters
-		r.bits(3) // chroma_format, low_delay
-		if r.bits(1) == 1 {
-			r.bits(79) // vbv_parameters with their marker bits
+	if r.U(1) == 1 { // vol_control_parameters
+		r.U(3) // chroma_format, low_delay
+		if r.U(1) == 1 {
+			r.Skip(79) // vbv_parameters with their marker bits
 		}
 	}
-	shape := r.bits(2)
+	shape := r.U(2)
 	if shape == 3 && verid != 1 {
-		r.bits(4) // video_object_layer_shape_extension
+		r.U(4) // video_object_layer_shape_extension
 	}
 	var v m4vVOL
-	ok := r.marker()
-	v.resolution = r.bits(16)
-	ok = r.marker() && ok
+	ok := r.Flag()
+	v.resolution = r.U(16)
+	ok = r.Flag() && ok
 	if v.resolution == 0 {
 		return m4vVOL{}, errors.New("the VOL states a vop_time_increment_resolution of 0")
 	}
 	v.incBits = max(bits.Len32(v.resolution-1), 1)
-	if r.bits(1) == 1 { // fixed_vop_rate
-		v.fixedInc = r.bits(v.incBits)
+	if r.U(1) == 1 { // fixed_vop_rate
+		v.fixedInc = r.U(v.incBits)
 	}
 	if shape == 0 { // rectangular
-		ok = r.marker() && ok
-		v.width = r.bits(13)
-		ok = r.marker() && ok
-		v.height = r.bits(13)
-		ok = r.marker() && ok
+		ok = r.Flag() && ok
+		v.width = r.U(13)
+		ok = r.Flag() && ok
+		v.height = r.U(13)
+		ok = r.Flag() && ok
 	}
-	if r.err || !ok {
+	if r.Err || !ok {
 		return m4vVOL{}, errM4VVOL
 	}
 	return v, nil
@@ -446,10 +424,10 @@ func (s *m4vStream) readFrameHeaders(p []byte, start int64) error {
 // vopTime reads a VOP header's vop_coding_type and its time in milliseconds: modulo_time_base seconds past the time
 // base (an I, P or S VOP's own, a B-VOP's the one before), then vop_time_increment ticks of the VOL's clock.
 func (s *m4vStream) vopTime(p []byte) (uint32, int64, error) {
-	r := &m4vBits{p: p}
-	vopType := r.bits(2)
+	r := &cbits.Reader{Data: p}
+	vopType := r.U(2)
 	if s.vol == nil {
-		if r.err {
+		if r.Err {
 			return 0, 0, errors.New("its header is cut short")
 		}
 		if vopType == 2 {
@@ -462,12 +440,12 @@ func (s *m4vStream) vopTime(p []byte) (uint32, int64, error) {
 		return vopType, tc, nil
 	}
 	var incr int64
-	for r.bits(1) == 1 && !r.err {
+	for r.U(1) == 1 && !r.Err {
 		incr++
 	}
-	r.marker()
-	inc := r.bits(s.vol.incBits)
-	if r.err {
+	r.Flag()
+	inc := r.U(s.vol.incBits)
+	if r.Err {
 		return 0, 0, errors.New("its header is cut short")
 	}
 	base := s.lastBase + incr

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
@@ -57,50 +58,50 @@ func (c *hevcCodec) name() string { return "HEVC" }
 var errHEVCSPS = h26xShort("its SPS cannot be read")
 
 // hevcSkipPTL skips a profile_tier_level past its general part for maxSub sub-layers.
-func hevcSkipSubLayers(r *h26xBits, maxSub uint32) {
+func hevcSkipSubLayers(r *bits.Reader, maxSub uint32) {
 	prof := make([]bool, maxSub)
 	lvl := make([]bool, maxSub)
 	for i := range prof {
-		prof[i], lvl[i] = r.flag(), r.flag()
+		prof[i], lvl[i] = r.Flag(), r.Flag()
 	}
 	if maxSub > 0 {
-		r.u(2 * (8 - int(maxSub)))
+		r.U(2 * (8 - int(maxSub)))
 	}
 	for i := range prof {
 		if prof[i] {
-			r.u(32)
-			r.u(32)
-			r.u(24)
+			r.U(32)
+			r.U(32)
+			r.U(24)
 		}
 		if lvl[i] {
-			r.u(8)
+			r.U(8)
 		}
 	}
 }
 
 // parseHEVCSPS reads an SPS RBSP (the 2-byte NAL header left out) through its VUI timing.
 func parseHEVCSPS(rbsp []byte) (*hevcSPS, error) {
-	r := &h26xBits{data: rbsp}
+	r := &bits.Reader{Data: rbsp}
 	s := &hevcSPS{}
-	s.vps = r.u(4)
-	s.maxSub = r.u(3)
-	s.nesting = r.flag()
+	s.vps = r.U(4)
+	s.maxSub = r.U(3)
+	s.nesting = r.Flag()
 	if s.maxSub > 6 || len(rbsp) < 13 {
 		return nil, errHEVCSPS
 	}
 	s.ptl = append([]byte(nil), rbsp[1:13]...)
-	r.u(32)
-	r.u(32)
-	r.u(32)
+	r.U(32)
+	r.U(32)
+	r.U(32)
 	hevcSkipSubLayers(r, s.maxSub)
-	s.id = r.ueMax(15)
-	s.chroma = r.ueMax(3)
+	s.id = r.UEMax(15)
+	s.chroma = r.UEMax(3)
 	if s.chroma == 3 {
-		s.sepColour = r.flag()
+		s.sepColour = r.Flag()
 	}
-	s.picWidth, s.picHeight = r.ueMax(1<<16), r.ueMax(1<<16)
+	s.picWidth, s.picHeight = r.UEMax(1<<16), r.UEMax(1<<16)
 	s.width, s.height = s.picWidth, s.picHeight
-	if r.flag() { // conformance_window_flag, counted in chroma units
+	if r.Flag() { // conformance_window_flag, counted in chroma units
 		cx, cy := uint64(2), uint64(2)
 		switch {
 		case s.chroma == 0 || s.sepColour || s.chroma == 3:
@@ -108,31 +109,31 @@ func parseHEVCSPS(rbsp []byte) (*hevcSPS, error) {
 		case s.chroma == 2:
 			cy = 1
 		}
-		l, rt, t, b := r.ue(), r.ue(), r.ue(), r.ue()
+		l, rt, t, b := r.UE(), r.UE(), r.UE(), r.UE()
 		cw, ch := cx*(uint64(l)+uint64(rt)), cy*(uint64(t)+uint64(b))
 		if cw >= uint64(s.width) || ch >= uint64(s.height) {
 			return nil, errors.New("its SPS crops away the whole picture")
 		}
 		s.width, s.height = s.width-uint32(cw), s.height-uint32(ch)
 	}
-	s.depthY, s.depthC = r.ueMax(8)+8, r.ueMax(8)+8
-	s.log2MaxPOCLsb = int(r.ueMax(12)) + 4
+	s.depthY, s.depthC = r.UEMax(8)+8, r.UEMax(8)+8
+	s.log2MaxPOCLsb = int(r.UEMax(12)) + 4
 	from := s.maxSub
-	if r.flag() { // sps_sub_layer_ordering_info_present_flag
+	if r.Flag() { // sps_sub_layer_ordering_info_present_flag
 		from = 0
 	}
-	for i := from; i <= s.maxSub && !r.err; i++ {
-		r.ue()                  // sps_max_dec_pic_buffering_minus1
-		s.reorder = int(r.ue()) // sps_max_num_reorder_pics
-		r.ue()                  // sps_max_latency_increase_plus1
+	for i := from; i <= s.maxSub && !r.Err; i++ {
+		r.UE()                  // sps_max_dec_pic_buffering_minus1
+		s.reorder = int(r.UE()) // sps_max_num_reorder_pics
+		r.UE()                  // sps_max_latency_increase_plus1
 	}
-	minCb := int(r.ueMax(3)) + 3
-	ctb := minCb + int(r.ueMax(3))
-	r.ue() // log2_min_luma_transform_block_size_minus2
-	r.ue() // log2_diff_max_min_luma_transform_block_size
-	r.ue() // max_transform_hierarchy_depth_inter
-	r.ue() // max_transform_hierarchy_depth_intra
-	if r.err || ctb > 6 || s.picWidth == 0 || s.picHeight == 0 {
+	minCb := int(r.UEMax(3)) + 3
+	ctb := minCb + int(r.UEMax(3))
+	r.UE() // log2_min_luma_transform_block_size_minus2
+	r.UE() // log2_diff_max_min_luma_transform_block_size
+	r.UE() // max_transform_hierarchy_depth_inter
+	r.UE() // max_transform_hierarchy_depth_intra
+	if r.Err || ctb > 6 || s.picWidth == 0 || s.picHeight == 0 {
 		return nil, errHEVCSPS
 	}
 	size := uint32(1) << ctb
@@ -140,121 +141,121 @@ func parseHEVCSPS(rbsp []byte) (*hevcSPS, error) {
 	for ctbs > 1<<s.sliceAddrBits {
 		s.sliceAddrBits++
 	}
-	if r.flag() { // scaling_list_enabled_flag
-		if present := r.flag(); present { // sps_scaling_list_data_present_flag
+	if r.Flag() { // scaling_list_enabled_flag
+		if present := r.Flag(); present { // sps_scaling_list_data_present_flag
 			hevcSkipScalingLists(r)
 		}
 	}
-	r.u(1)        // amp_enabled_flag
-	r.u(1)        // sample_adaptive_offset_enabled_flag
-	if r.flag() { // pcm_enabled_flag
-		r.u(8)
-		r.ue()
-		r.ue()
-		r.u(1)
+	r.U(1)        // amp_enabled_flag
+	r.U(1)        // sample_adaptive_offset_enabled_flag
+	if r.Flag() { // pcm_enabled_flag
+		r.U(8)
+		r.UE()
+		r.UE()
+		r.U(1)
 	}
-	hevcSkipShortTermRPS(r, r.ueMax(64))
-	if r.flag() { // long_term_ref_pics_present_flag
-		for n := r.ueMax(32); n > 0 && !r.err; n-- {
-			r.u(s.log2MaxPOCLsb)
-			r.u(1)
+	hevcSkipShortTermRPS(r, r.UEMax(64))
+	if r.Flag() { // long_term_ref_pics_present_flag
+		for n := r.UEMax(32); n > 0 && !r.Err; n-- {
+			r.U(s.log2MaxPOCLsb)
+			r.U(1)
 		}
 	}
-	r.u(1) // sps_temporal_mvp_enabled_flag
-	r.u(1) // strong_intra_smoothing_enabled_flag
-	if r.err {
+	r.U(1) // sps_temporal_mvp_enabled_flag
+	r.U(1) // strong_intra_smoothing_enabled_flag
+	if r.Err {
 		return nil, errHEVCSPS
 	}
-	if r.flag() { // vui_parameters_present_flag
+	if r.Flag() { // vui_parameters_present_flag
 		parseHEVCVUI(r, s)
 	}
 	return s, nil
 }
 
-func hevcSkipScalingLists(r *h26xBits) {
+func hevcSkipScalingLists(r *bits.Reader) {
 	for size := 0; size < 4; size++ {
 		step := 1
 		if size == 3 {
 			step = 3
 		}
-		for m := 0; m < 6 && !r.err; m += step {
-			if !r.flag() { // scaling_list_pred_mode_flag
-				r.ue()
+		for m := 0; m < 6 && !r.Err; m += step {
+			if !r.Flag() { // scaling_list_pred_mode_flag
+				r.UE()
 				continue
 			}
 			coefs := min(64, 1<<(4+size<<1))
 			if size > 1 {
-				r.se()
+				r.SE()
 			}
-			for i := 0; i < coefs && !r.err; i++ {
-				r.se()
+			for i := 0; i < coefs && !r.Err; i++ {
+				r.SE()
 			}
 		}
 	}
 }
 
-func hevcSkipShortTermRPS(r *h26xBits, num uint32) {
+func hevcSkipShortTermRPS(r *bits.Reader, num uint32) {
 	deltas := make([]uint32, num)
-	for i := uint32(0); i < num && !r.err; i++ {
-		if i != 0 && r.flag() { // inter_ref_pic_set_prediction_flag
-			r.u(1)
-			r.ue()
+	for i := uint32(0); i < num && !r.Err; i++ {
+		if i != 0 && r.Flag() { // inter_ref_pic_set_prediction_flag
+			r.U(1)
+			r.UE()
 			var keep uint32
-			for j := uint32(0); j <= deltas[i-1] && !r.err; j++ {
-				used := r.flag() // used_by_curr_pic_flag, else use_delta_flag
-				if used || r.flag() {
+			for j := uint32(0); j <= deltas[i-1] && !r.Err; j++ {
+				used := r.Flag() // used_by_curr_pic_flag, else use_delta_flag
+				if used || r.Flag() {
 					keep++
 				}
 			}
 			deltas[i] = keep
 			continue
 		}
-		neg, pos := r.ueMax(16), r.ueMax(16)
+		neg, pos := r.UEMax(16), r.UEMax(16)
 		deltas[i] = neg + pos
-		for j := uint32(0); j < neg+pos && !r.err; j++ {
-			r.ue()
-			r.u(1)
+		for j := uint32(0); j < neg+pos && !r.Err; j++ {
+			r.UE()
+			r.U(1)
 		}
 	}
 }
 
 // parseHEVCVUI reads the VUI through its timing: field_seq_flag and the picture clock. A VUI cut short keeps what
 // came before.
-func parseHEVCVUI(r *h26xBits, s *hevcSPS) {
-	if r.flag() { // aspect_ratio_info_present_flag
-		if r.u(8) == 255 {
-			r.u(32)
+func parseHEVCVUI(r *bits.Reader, s *hevcSPS) {
+	if r.Flag() { // aspect_ratio_info_present_flag
+		if r.U(8) == 255 {
+			r.U(32)
 		}
 	}
-	if r.flag() { // overscan_info_present_flag
-		r.u(1)
+	if r.Flag() { // overscan_info_present_flag
+		r.U(1)
 	}
-	if r.flag() { // video_signal_type_present_flag
-		r.u(4)
-		if r.flag() {
-			r.u(24)
+	if r.Flag() { // video_signal_type_present_flag
+		r.U(4)
+		if r.Flag() {
+			r.U(24)
 		}
 	}
-	if r.flag() { // chroma_loc_info_present_flag
-		r.ue()
-		r.ue()
+	if r.Flag() { // chroma_loc_info_present_flag
+		r.UE()
+		r.UE()
 	}
-	r.u(1) // neutral_chroma_indication_flag
-	fieldSeq := r.flag()
-	r.u(1)        // frame_field_info_present_flag
-	if r.flag() { // default_display_window_flag
-		r.ue()
-		r.ue()
-		r.ue()
-		r.ue()
+	r.U(1) // neutral_chroma_indication_flag
+	fieldSeq := r.Flag()
+	r.U(1)        // frame_field_info_present_flag
+	if r.Flag() { // default_display_window_flag
+		r.UE()
+		r.UE()
+		r.UE()
+		r.UE()
 	}
-	if r.err {
+	if r.Err {
 		return
 	}
 	s.fieldSeq = fieldSeq
-	if r.flag() { // vui_timing_info_present_flag
-		units, scale := r.u(32), r.u(32)
-		if !r.err && units > 0 && scale > 0 {
+	if r.Flag() { // vui_timing_info_present_flag
+		units, scale := r.U(32), r.U(32)
+		if !r.Err && units > 0 && scale > 0 {
 			s.timing, s.units, s.scale = true, units, scale
 		}
 	}
@@ -262,39 +263,39 @@ func parseHEVCVUI(r *h26xBits, s *hevcSPS) {
 
 // parseHEVCVPSTiming reads a VPS RBSP's id and, when it states one, its picture clock.
 func parseHEVCVPSTiming(rbsp []byte) (id uint32, units, scale uint32, err error) {
-	r := &h26xBits{data: rbsp}
-	id = r.u(4)
-	r.u(2)
-	r.u(6) // vps_max_layers_minus1
-	maxSub := r.u(3)
-	r.u(17)
+	r := &bits.Reader{Data: rbsp}
+	id = r.U(4)
+	r.U(2)
+	r.U(6) // vps_max_layers_minus1
+	maxSub := r.U(3)
+	r.U(17)
 	if maxSub > 6 {
 		return 0, 0, 0, h26xShort("its VPS cannot be read")
 	}
-	r.u(32)
-	r.u(32)
-	r.u(32)
+	r.U(32)
+	r.U(32)
+	r.U(32)
 	hevcSkipSubLayers(r, maxSub)
 	from := maxSub
-	if r.flag() {
+	if r.Flag() {
 		from = 0
 	}
 	for i := from; i <= maxSub; i++ {
-		r.ue()
-		r.ue()
-		r.ue()
+		r.UE()
+		r.UE()
+		r.UE()
 	}
-	maxLayerID := int(r.u(6))
-	sets := r.ueMax(1023)
-	for i := uint32(0); i < sets && !r.err; i++ {
-		r.u(maxLayerID + 1)
+	maxLayerID := int(r.U(6))
+	sets := r.UEMax(1023)
+	for i := uint32(0); i < sets && !r.Err; i++ {
+		r.U(maxLayerID + 1)
 	}
-	if r.err {
+	if r.Err {
 		return id, 0, 0, nil // the id is enough; a VPS read short states no clock
 	}
-	if r.flag() {
-		units, scale = r.u(32), r.u(32)
-		if r.err {
+	if r.Flag() {
+		units, scale = r.U(32), r.U(32)
+		if r.Err {
 			units, scale = 0, 0
 		}
 	}
@@ -388,10 +389,10 @@ func (c *hevcCodec) parse(nal []byte) (h26xNAL, error) {
 	case t == 34:
 		info := h26xNAL{kind: h26xOpener, param: true}
 		c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[2:min(len(nal), 64)])
-		r := &h26xBits{data: c.rbsp}
-		id, sps := r.ueMax(63), r.ueMax(15)
-		p := hevcPPS{sps: sps, dependentSliceEnabled: r.flag(), outputFlagPresent: r.flag(), extraSliceHeaderBits: int(r.u(3))}
-		if r.err {
+		r := &bits.Reader{Data: c.rbsp}
+		id, sps := r.UEMax(63), r.UEMax(15)
+		p := hevcPPS{sps: sps, dependentSliceEnabled: r.Flag(), outputFlagPresent: r.Flag(), extraSliceHeaderBits: int(r.U(3))}
+		if r.Err {
 			return info, h26xShort("its PPS cannot be read")
 		}
 		c.pps[id] = p
@@ -414,15 +415,15 @@ func (c *hevcCodec) parse(nal []byte) (h26xNAL, error) {
 func (c *hevcCodec) parseSlice(nal []byte, t byte, tid int) (h26xNAL, error) {
 	info := h26xNAL{kind: h26xSlice}
 	c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[2:min(len(nal), 96)])
-	r := &h26xBits{data: c.rbsp}
-	first := r.flag()
+	r := &bits.Reader{Data: c.rbsp}
+	first := r.Flag()
 	info.newPic = first // provisional, for a header cut short
 	irap := t >= 16 && t <= 21
 	if irap {
-		r.u(1) // no_output_of_prior_pics_flag
+		r.U(1) // no_output_of_prior_pics_flag
 	}
-	ppsID := r.ueMax(63)
-	if r.err {
+	ppsID := r.UEMax(63)
+	if r.Err {
 		return info, h26xShort("its slice header cannot be read")
 	}
 	pps, ok := c.pps[ppsID]
@@ -440,33 +441,33 @@ func (c *hevcCodec) parseSlice(nal []byte, t byte, tid int) (h26xNAL, error) {
 	dependent := false
 	if !first {
 		if pps.dependentSliceEnabled {
-			dependent = r.flag()
+			dependent = r.Flag()
 		}
-		r.u(sps.sliceAddrBits)
+		r.U(sps.sliceAddrBits)
 	}
 	if !first && !c.lastSlice {
 		return info, errors.New("its slice segment continues a picture whose first segment the stream lacks")
 	}
 	if dependent {
-		if r.err {
+		if r.Err {
 			return info, h26xShort("its slice header is cut short")
 		}
 		info.intra, info.newPic = c.lastIntra, false
 		return info, nil
 	}
-	r.u(pps.extraSliceHeaderBits)
-	sliceType := r.ueMax(2)
+	r.U(pps.extraSliceHeaderBits)
+	sliceType := r.UEMax(2)
 	if pps.outputFlagPresent {
-		r.u(1)
+		r.U(1)
 	}
 	if sps.sepColour {
-		r.u(2)
+		r.U(2)
 	}
 	var lsb int64
 	if t != 19 && t != 20 {
-		lsb = int64(r.u(sps.log2MaxPOCLsb))
+		lsb = int64(r.U(sps.log2MaxPOCLsb))
 	}
-	if r.err {
+	if r.Err {
 		return info, h26xShort("its slice header is cut short")
 	}
 	info.intra = sliceType == 2
