@@ -311,6 +311,9 @@ func buildMuxTracks(inputs []mkv.TrackInput, opened map[string]*assemble.Opened)
 			t.Name = inp.Name
 		}
 		t.IsDefault = inp.IsDefault
+		if ns := opened[inp.SourcePath].PrimingNs[srcTrack.ID]; ns > 0 {
+			t.CodecDelay = ns // the samples a raw audio file states ahead of its audio, which a decoder then skips
+		}
 		if inp.IsForced != nil {
 			t.IsForced = *inp.IsForced
 		}

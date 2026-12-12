@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/mkv"
+	"github.com/gravity-zero/mkvgo/mkv/reader"
 )
 
 // lameMP3 is a raw MP3 of n frames (MPEG-1 layer 3, 44.1 kHz) behind an encoder's Info frame that states delay and
@@ -65,5 +66,34 @@ func TestDemuxOfMP3KeepsTheInfoFrameItsTrackOpensOn(t *testing.T) {
 	src := buildMultiClusterMKV(t, t.TempDir(), "src.mkv", []mkv.Track{tr}, [][]mkv.Block{blocks}, 104)
 	if got := readAll(t, filepath.Join(demuxTo(t, src, false), "1.mp3")); !bytes.Equal(got, raw) {
 		t.Fatalf("%d bytes written, want the %d stored", len(got), len(raw))
+	}
+}
+
+// TestMuxOfARawMP3StatesItsDelay: the samples a raw MP3's Info frame says come ahead of the audio (the encoder's
+// delay and the decoder's 529) are the track's CodecDelay, and survive a demux and a second mux.
+func TestMuxOfARawMP3StatesItsDelay(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	raw, first, second := filepath.Join(dir, "in.mp3"), filepath.Join(dir, "first.mkv"), filepath.Join(dir, "second.mkv")
+	mustNil(t, os.WriteFile(raw, lameMP3(20, 576, 1404), 0o644))
+	mustNil(t, Mux(ctx, mkv.MuxOptions{OutputPath: first, Tracks: []mkv.TrackInput{{SourcePath: raw}}}))
+	out := filepath.Join(dir, "out")
+	mustNil(t, Demux(ctx, mkv.DemuxOptions{SourcePath: first, OutputDir: out}))
+	mustNil(t, Mux(ctx, mkv.MuxOptions{OutputPath: second, Tracks: []mkv.TrackInput{{SourcePath: filepath.Join(out, "1.mp3")}}}))
+	const want = (576 + 529) * 1_000_000_000 / 44100 // ns, to the nanosecond below
+	for _, path := range []string{first, second} {
+		c, err := reader.OpenWithFS(ctx, path, nil)
+		mustNil(t, err)
+		if d := c.Tracks[0].CodecDelay; d < want || d > want+1 {
+			t.Errorf("%s: CodecDelay %d ns, want the %d ns of 576+529 samples at 44.1 kHz", filepath.Base(path), d, want)
+		}
+	}
+	plain := filepath.Join(dir, "plain.mp3")
+	mustNil(t, os.WriteFile(plain, lameMP3(20, 576, 1404)[417:], 0o644)) // the same frames with no Info frame
+	mustNil(t, Mux(ctx, mkv.MuxOptions{OutputPath: second, Tracks: []mkv.TrackInput{{SourcePath: plain}}}))
+	c, err := reader.OpenWithFS(ctx, second, nil)
+	mustNil(t, err)
+	if d := c.Tracks[0].CodecDelay; d != 0 {
+		t.Errorf("an MP3 that states no delay: CodecDelay %d ns, want none", d)
 	}
 }

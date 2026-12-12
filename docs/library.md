@@ -2664,7 +2664,8 @@ err = matroska.Mux(ctx, opts)
 A source of `matroska.Mux` and `AddTrack` is told by its content: a Matroska/WebM file, an MP4/MOV, a text subtitle file
 (SRT, ASS/SSA, WebVTT), one of the files `Demux` writes (ADTS `.aac`, AC-3 `.ac3`, E-AC-3 `.eac3`, MPEG audio
 `.mp3`/`.mp2` (the padding an encoder's Xing/LAME frame counts after the audio becomes the `DiscardPadding` of the last
-blocks; `mp4.Mux` skips the samples it counts ahead of the audio with the track's edit list), DTS `.dts`, TrueHD and
+blocks, the samples it counts ahead of the audio the track's `CodecDelay`, which `mp4.Mux` skips with the track's edit
+list), DTS `.dts`, TrueHD and
 MLP, FLAC, Ogg Opus, Vorbis or Theora, WAV, ALAC in CAF, IVF (VP8, VP9, AV1), raw H.264 `.h264` and HEVC `.hevc`, a
 bare AV1 stream `.obu`, MPEG-4
 Part 2 `.m4v`, MPEG-1 and MPEG-2 video, Motion JPEG `.mjpeg` (its images followed segment by segment, timed by

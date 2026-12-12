@@ -55,10 +55,11 @@ there are any; an older version moves to its series' file in
   pictures of a frame coded as fields together, a repeated field
   counted in the times): the files `Demux` writes for those tracks.
   The end padding an MP3 encoder's Xing/LAME frame counts is the
-  `DiscardPadding` of the last blocks; in an MP4, the samples that frame says
-  come ahead of the audio are skipped by the track's edit list. `Demux`
-  writes an MP3 track behind an Info frame that states its `CodecDelay` and
-  `DiscardPadding`, so the file muxed again drops the same samples.
+  `DiscardPadding` of the last blocks, and the samples that frame says come
+  ahead of the audio are the track's `CodecDelay` in Matroska, skipped by
+  the track's edit list in an MP4. `Demux` writes an MP3 track behind an
+  Info frame that states both, so the `.mp3` decodes to the length of the
+  one that was muxed, and muxed again gives the same track.
 - `Demux` writes a WavPack track as a `.wv` file and `Mux` reads it back; a
   hybrid stream goes through as the lossy stream it is; `Demux` refuses a
   block that carries correction data, `Mux` a `.wv` whose `.wvc` is beside
