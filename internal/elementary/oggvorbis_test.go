@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"io"
 	"testing"
+
+	"github.com/gravity-zero/mkvgo/internal/codec/vorbis"
 )
 
 // vorbisIdent is an identification header: 2 channels, the rate, block sizes 1<<e0 and 1<<e1.
@@ -51,7 +53,7 @@ func vorbisSetup(long ...bool) []byte {
 var vorbisComment = []byte("\x03vorbis\x05\x00\x00\x00mkvgo\x00\x00\x00\x00\x01")
 
 func vorbisCodecPrivate(ident, setup []byte) []byte {
-	cp := xiphLace(xiphLace([]byte{2}, len(ident)), len(vorbisComment))
+	cp := vorbis.XiphLace(vorbis.XiphLace([]byte{2}, len(ident)), len(vorbisComment))
 	return append(append(append(cp, ident...), vorbisComment...), setup...)
 }
 

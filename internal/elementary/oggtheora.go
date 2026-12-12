@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/vorbis"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -50,7 +51,7 @@ func openOggTheora(o *oggReader, ident []byte) (Stream, error) {
 		return nil, errors.New("the Ogg Theora file lacks its comment or setup header: the file is damaged; re-create it")
 	}
 	cp := []byte{2}
-	cp = xiphLace(xiphLace(cp, len(ident)), len(comment))
+	cp = vorbis.XiphLace(vorbis.XiphLace(cp, len(ident)), len(comment))
 	cp = append(append(append(cp, ident...), comment...), setup...)
 	w := uint32(ident[14])<<16 | uint32(ident[15])<<8 | uint32(ident[16])
 	h := uint32(ident[17])<<16 | uint32(ident[18])<<8 | uint32(ident[19])
