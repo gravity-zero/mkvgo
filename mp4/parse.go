@@ -85,6 +85,7 @@ type inTrack struct {
 	bitDepth      uint8  // PCM bits per sample; 0 otherwise
 	videoBitDepth uint16 // the bit depth a video entry's fourcc states (ProRes); 0 when it states none
 	pcmFrame      uint32 // PCM bytes per frame (one sample of every channel); 0 when not PCM
+	soundFrame    uint32 // bytes per frame of an uncompressed sound entry, one the remux cannot carry included
 	fragDecodeEnd int64  // where the track's last fragment ended (ticks): the next one's base when it has no tfdt
 
 	// language and selection flags read from the track header / media header.

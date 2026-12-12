@@ -144,6 +144,9 @@ func parsePCM(tr *inTrack, typ string, payload []byte, headerLen int) {
 			return
 		}
 	}
+	if bits%8 == 0 && bits <= 64 {
+		tr.soundFrame = uint32(tr.channels) * bits / 8
+	}
 	switch {
 	case bits == 0 || bits%8 != 0 || bits > 64:
 		tr.unsupported = "PCM entry " + quoteFourcc(typ) + " of " + strconv.Itoa(int(bits)) + " bits per sample"

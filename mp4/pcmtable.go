@@ -29,7 +29,7 @@ func readPCMTable(tr *inTrack, stblBoxes []memBox) (*pcmTable, bool, error) {
 	if !ok || len(stsz.payload) < 12 || binary.BigEndian.Uint32(stsz.payload[4:8]) == 0 {
 		return nil, false, nil
 	}
-	t := &pcmTable{size: binary.BigEndian.Uint32(stsz.payload[4:8]), count: binary.BigEndian.Uint32(stsz.payload[8:12])}
+	t := &pcmTable{size: storedSampleSize(binary.BigEndian.Uint32(stsz.payload[4:8]), tr.pcmFrame), count: binary.BigEndian.Uint32(stsz.payload[8:12])}
 	var err error
 	if t.chunks, err = parseChunkOffsets(stblBoxes); err != nil {
 		return nil, false, err

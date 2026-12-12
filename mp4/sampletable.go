@@ -92,7 +92,7 @@ func buildSampleTable(tr *inTrack, stblBoxes []memBox, fileSize int64) error {
 	if !ok {
 		return errf("stbl without stsz")
 	}
-	sizes, err := parseStsz(stsz.payload, fileSize)
+	sizes, err := parseStsz(stsz.payload, fileSize, tr.soundFrame)
 	if err != nil {
 		return err
 	}
@@ -239,12 +239,13 @@ func mustFind(boxes []memBox, typ string) []byte {
 // not be trusted to declare more samples than the file can physically hold - the
 // classic complexity DoS that maxSamples alone (16M) does not stop. Pass
 // fileSize == 0 to disable that bound (callers with no file size). The allocation
-// happens only after the count is validated, in both paths.
-func parseStsz(payload []byte, fileSize int64) ([]uint32, error) {
+// happens only after the count is validated, in both paths. frame is the track's
+// soundFrame, which a constant size of 1 stands for (storedSampleSize).
+func parseStsz(payload []byte, fileSize int64, frame uint32) ([]uint32, error) {
 	if len(payload) < 12 {
 		return nil, errf("stsz too short")
 	}
-	sampleSize := binary.BigEndian.Uint32(payload[4:8])
+	sampleSize := storedSampleSize(binary.BigEndian.Uint32(payload[4:8]), frame)
 	count := binary.BigEndian.Uint32(payload[8:12])
 	if count > maxSamples {
 		return nil, errf("stsz sample_count %d exceeds limit", count)
@@ -267,6 +268,27 @@ func parseStsz(payload []byte, fileSize int64) ([]uint32, error) {
 		sizes[i] = binary.BigEndian.Uint32(payload[12+i*4 : 16+i*4])
 	}
 	return sizes, nil
+}
+
+// storedSampleSize is the bytes a constant stsz sample size states for a track of frame bytes a frame: the
+// QuickTime sound descriptions count uncompressed audio one sample a frame and write that size as 1, whatever the
+// frame's bytes. A size of 1 for frames of several bytes is that count, never a byte size.
+func storedSampleSize(size, frame uint32) uint32 {
+	if size == 1 && frame > 1 {
+		return frame
+	}
+	return size
+}
+
+// stblSoundFrame is the soundFrame of the track a stbl's boxes describe, 0 for anything but uncompressed sound.
+func stblSoundFrame(sb []memBox) uint32 {
+	stsd, ok := findMemBox(sb, "stsd")
+	if !ok {
+		return 0
+	}
+	var tr inTrack
+	_, _, _ = parseSampleEntry(&tr, stsd.payload)
+	return tr.soundFrame
 }
 
 // tableFits reports whether payload holds count entries of size bytes after its hdr-byte header, without overflowing int on 32-bit targets.

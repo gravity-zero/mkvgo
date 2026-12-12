@@ -534,7 +534,7 @@ func trakChunks(trak []byte, limit int64) ([]rwChunk, error) {
 	if !ok {
 		return nil, noStsz(sb)
 	}
-	sizes, err := parseStsz(stsz.payload, limit)
+	sizes, err := parseStsz(stsz.payload, limit, stblSoundFrame(sb))
 	if err != nil {
 		return nil, err
 	}

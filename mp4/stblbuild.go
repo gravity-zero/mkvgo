@@ -42,7 +42,7 @@ func readTrakTable(trak []byte, base, limit int64, budget *int64, mdats [][2]int
 	if !ok {
 		return nil, noStsz(sb)
 	}
-	sizes, err := parseStsz(stsz.payload, limit-base)
+	sizes, err := parseStsz(stsz.payload, limit-base, stblSoundFrame(sb))
 	if err != nil {
 		return nil, err
 	}

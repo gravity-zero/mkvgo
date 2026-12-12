@@ -18,7 +18,7 @@ func TestTableCountOverflow32Bit(t *testing.T) {
 		name string
 		run  func() error
 	}{
-		{"stsz", func() error { _, err := parseStsz(stsz, 0); return err }},
+		{"stsz", func() error { _, err := parseStsz(stsz, 0, 0); return err }},
 		{"stco", func() error {
 			_, err := parseChunkOffsets([]memBox{{typ: "stco", payload: table(0x40000000, 24)}})
 			return err

@@ -107,10 +107,10 @@ func TestParseStszConstantSizeOverflowBoundary(t *testing.T) {
 	binary.BigEndian.PutUint32(stsz[4:8], 100) // sample_size
 	binary.BigEndian.PutUint32(stsz[8:12], 10) // count -> 1000 bytes total
 
-	if _, err := parseStsz(stsz, 1000); err != nil {
+	if _, err := parseStsz(stsz, 1000, 0); err != nil {
 		t.Errorf("count*size == fileSize must be accepted, got %v", err)
 	}
-	if _, err := parseStsz(stsz, 999); err == nil {
+	if _, err := parseStsz(stsz, 999, 0); err == nil {
 		t.Error("count*size == fileSize+1 must be rejected")
 	}
 }
