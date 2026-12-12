@@ -121,6 +121,26 @@ there are any; an older version moves to its series' file in
 
 ### Fixed
 
+- A PCM track of a QuickTime file whose `stsz` counts one sample a frame at
+  a size of 1, as cameras write it, is read, muxed, edited and joined with
+  every byte: 16-bit stereo lost three bytes in four.
+- An MP4 output (remux, mux, metadata edit, join, split) is written to
+  `<output>.mkvgo.tmp` and moved into place once complete, as a Matroska
+  one: a write that fails leaves the file already there as it was. A fast
+  start of a raw stream cut short emptied then removed it.
+- The temporary files of a mux to MP4 are created exclusively as
+  `<output>.tracks-<random>.tmp` and `<output>.mdat-<random>.tmp`: a file
+  named `<output>.tracks.tmp` or `.mdat.tmp` was written over, then removed.
+- A mux to MP4 closes the reader its head sniff kept open for a remote
+  MP4/MOV source, on success and on every refusal.
+- The `Edit` of a mux of Matroska sources to MP4 can no longer change a
+  field it may not through a pointer or a slice (`*t.SampleRate = ...`).
+- A WavPack file ending in an APE or ID3v1 tag is muxed: the tag was taken
+  for a loss of sync. Anything else after the last block still is one.
+- `mp4.Mux` takes the only track of an MP4 source by a `TrackID` of 0, as
+  `matroska.Mux` does and as the CLI's bare file name asks.
+- `mkvgo.MuxOptionsFrom` reads its source through `Options.MP4.FS` when
+  `Matroska.FS` is not set, the sniff included.
 - `tracks` and `probe` list a track by the language their JSON resolves:
   `eng` for a Matroska track that stores none, `und` for an MP4 one. The
   timed text of an MP4 is listed as `mov_text` (it read `srt`).
