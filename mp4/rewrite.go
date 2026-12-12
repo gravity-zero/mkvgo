@@ -257,18 +257,11 @@ func writeRelocated(ctx context.Context, vs vsource, payload []byte, drop map[in
 	}
 
 	fs := o.FS
-	dst, err := fs.DoCreate(dstPath)
+	dst, err := createOutput(fs, dstPath)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if cerr := dst.Close(); cerr != nil && err == nil {
-			err = errf("close output: %w", cerr)
-		}
-		if err != nil {
-			_ = fs.DoRemove(dstPath)
-		}
-	}()
+	defer finishOutput(dst, &err) // a write that fails leaves the output's name as it was
 	out := bufio.NewWriterSize(dst, 256<<10)
 	for _, b := range [][]byte{ftyp, moov, lay.top, mdatHeader(mediaLen)} {
 		if _, err := out.Write(b); err != nil {

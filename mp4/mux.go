@@ -229,22 +229,11 @@ func RemuxToMP4(ctx context.Context, srcPath, dstPath string, opts ...Options) (
 			o.OnTruncated(t)
 		}
 	}()
-	dst, err := fs.DoCreate(dstPath)
+	dst, err := createOutput(fs, dstPath)
 	if err != nil {
 		return err
 	}
-	// A remux that fails leaves no truncated file under the output's name
-	// (runs after the close below; never touches a file it did not create).
-	defer func() {
-		if err != nil {
-			_ = fs.DoRemove(dstPath)
-		}
-	}()
-	defer func() {
-		if cerr := dst.Close(); cerr != nil && err == nil {
-			err = errf("close output: %w", cerr)
-		}
-	}()
+	defer finishOutput(dst, &err) // a remux that fails leaves the output's name as it was
 
 	meta := movieMeta{
 		title:    c.Info.Title,

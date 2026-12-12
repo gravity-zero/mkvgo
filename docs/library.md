@@ -4008,6 +4008,12 @@ and `RetimeTracksReplace` follow the same rule). On a file system without locks 
 this user cannot read (another user's run) cannot be checked, and is refused like a link or any non-regular file under
 that name. A custom `Create` gets the output's own name, removed on failure.
 
+The MP4 engine writes the one file of a remux, a mux, a metadata edit, a join or a split the same way, without the
+flush (`mp4.Options` has no `SyncOutput`). The temporary files a mux needs beside its output (the tracks of a mix of
+sources, the media of a fast start read once) are files of their own, `<output>.tracks-<random>.tmp` and
+`<output>.mdat-<random>.tmp`, created exclusively and removed on every exit: a file already there is never written
+over.
+
 ### In-memory FS (`mkv.MemFS`)
 
 A ready-made implementation covering the whole port: every operation runs on
