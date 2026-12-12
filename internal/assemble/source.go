@@ -79,6 +79,20 @@ func (m *Merged) Next() (mkv.Block, error) {
 	return blk, nil
 }
 
+// ReuseBuffers makes the Matroska files among the inputs read the blocks of the output tracks reusable names into
+// buffers they use again: a block's bytes then last until the next call of Next, the merge holding one block of
+// each input ahead, and no longer.
+func (m *Merged) ReuseBuffers(reusable func(track uint64) bool) {
+	for _, in := range m.inputs {
+		if f, ok := in.Source.(*File); ok {
+			f.ReuseBuffers(func(track uint64) bool {
+				out, taken := in.Remap[track]
+				return taken && reusable(out)
+			})
+		}
+	}
+}
+
 // CloseAll closes every source of inputs: what a caller does with the ones it opened when Merge is not reached.
 func CloseAll(inputs []Input) {
 	for _, in := range inputs {

@@ -42,13 +42,56 @@ func openMuxSources(ctx context.Context, o *Options, tracks []mkv.TrackInput) (m
 			return nil, nil, errf("mux: %s: %w", shown.Path(path), err)
 		}
 		src.RefuseGaps = len(tracks) > 1
-		// The movie header states its length before the samples: an elementary stream is read through for it.
-		if err := src.MeasureEnd(ctx); err != nil { // the error names the file it read
-			return nil, nil, errf("mux: %w", err)
+		// The movie header states its length before the samples: an elementary stream is read through for it, but
+		// where a fast start's sizing pass reads it through anyway (measuredBySizing).
+		if !o.FastStart || src.Subtitle != nil || hintsRanges(o.FS, path) {
+			if err := src.MeasureEnd(ctx); err != nil { // the error names the file it read
+				return nil, nil, errf("mux: %w", err)
+			}
 		}
 		opened[path] = src
 	}
 	return opened, native, nil
+}
+
+// measuredBySizing is whether the sources left unmeasured can stay so: a fast start of block sources alone, none
+// of whose tracks is text (a cue that states no end stops at the sources' end, which the sizing pass would not
+// know yet), learns each end as its sizing pass reads the source through.
+func measuredBySizing(tracks []mkv.TrackInput, opened map[string]*assemble.Opened, native map[string]bool) bool {
+	if len(native) > 0 {
+		return false
+	}
+	for _, ti := range tracks {
+		src := opened[ti.SourcePath]
+		if st, err := sourceTrack(ti, src); src.Subtitle != nil || err != nil || st.Type == mkv.SubtitleTrack {
+			return false
+		}
+	}
+	return true
+}
+
+// measureEnds reads through the sources of tracks whose end is still unknown, in the order tracks names them.
+func measureEnds(ctx context.Context, tracks []mkv.TrackInput, opened map[string]*assemble.Opened) error {
+	for _, ti := range tracks {
+		if src := opened[ti.SourcePath]; src != nil {
+			if err := src.MeasureEnd(ctx); err != nil {
+				return errf("mux: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// sizingSource is a fast start's sizing pass over sources it measures as it reads: what a source refuses is told
+// as the measuring pass told it.
+type sizingSource struct{ blockSource }
+
+func (s sizingSource) Next() (mkv.Block, error) {
+	b, err := s.blockSource.Next()
+	if err == nil || isSourceEnd(err) {
+		return b, err
+	}
+	return b, sourceError{errf("mux: %w", err)}
 }
 
 // blockInput is one source of the block path and the output track of each of its tracks taken.
@@ -233,7 +276,11 @@ func (m *blockMux) paths() []string {
 
 // opener opens the sources' blocks merged in the order of time, numbered for the output, in one pass.
 func (m *blockMux) opener(fs *mkv.FS) blockOpener {
-	return func(_, _ int) (blockSource, func(), error) {
+	return func(pass, passes int) (blockSource, func(), error) {
+		late := false
+		for _, in := range m.inputs {
+			late = late || !in.src.EndKnown()
+		}
 		ins := make([]assemble.Input, 0, len(m.inputs))
 		for _, in := range m.inputs {
 			src, err := in.src.Source(fs, in.path)
@@ -249,6 +296,9 @@ func (m *blockMux) opener(fs *mkv.FS) blockOpener {
 			return nil, nil, err
 		}
 		m.live = ins
+		if late && pass == 0 && passes == 2 {
+			return sizingSource{merged}, merged.Close, nil
+		}
 		return merged, merged.Close, nil
 	}
 }

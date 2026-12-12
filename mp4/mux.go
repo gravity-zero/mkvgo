@@ -496,6 +496,11 @@ func headerSized(tracks []*outTrack) (ids, sized []uint64) {
 	return ids, sized
 }
 
+// sourceError is a source's refusal that goes out as it stands, not as a block that failed to read.
+type sourceError struct{ error }
+
+func (e sourceError) Unwrap() error { return e.error }
+
 // twoPass is what a fast start read twice needs beyond the blocks.
 type twoPass struct {
 	// path is the one file the sizing pass may walk by its block headers, the first frames read from it; "" for none.
@@ -730,6 +735,12 @@ func streamSamples(ctx context.Context, br blockSource, tracks []*outTrack, rout
 			return blockBuf
 		})
 	}
+	if r, ok := br.(interface{ ReuseBuffers(func(track uint64) bool) }); ok { // a mux's merged sources
+		r.ReuseBuffers(func(track uint64) bool {
+			t := routing[track]
+			return t != nil && !t.spec.text && t.sampleEntry != nil
+		})
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return 0, err
@@ -737,6 +748,9 @@ func streamSamples(ctx context.Context, br blockSource, tracks []*outTrack, rout
 		b, err := br.Next()
 		if isSourceEnd(err) {
 			break
+		}
+		if own, ok := err.(sourceError); ok {
+			return 0, own.error
 		}
 		if err != nil {
 			return 0, errf("read block: %w", err)

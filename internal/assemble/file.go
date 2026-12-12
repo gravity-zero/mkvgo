@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/poison"
 	"github.com/gravity-zero/mkvgo/internal/shown"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
@@ -50,6 +51,21 @@ func (s *File) HeadersOnly(keep, sized []uint64) {
 	s.br.SetHeaderOnly(true)
 	s.br.SetHeaderOnlyTracks(sized...)
 	s.br.SetSparse(true)
+}
+
+// ReuseBuffers makes the walk read the blocks of the tracks reusable names into two buffers used in turn: a block's
+// bytes last until the second block read after it, and no longer.
+func (s *File) ReuseBuffers(reusable func(track uint64) bool) {
+	var bufs [2][]byte
+	turn := 0
+	s.br.SetBlockBuffer(func(track uint64, size int) []byte {
+		if !reusable(track) {
+			return nil
+		}
+		turn ^= 1
+		bufs[turn] = poison.Reuse(bufs[turn], size)
+		return bufs[turn]
+	})
 }
 
 // Close closes the file.

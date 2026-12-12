@@ -124,6 +124,9 @@ there are any; an older version moves to its series' file in
 - `tracks` and `probe` list a track that states no language as `und`,
   an MP4 one as a Matroska one, and the timed text of an MP4 as `mov_text`
   (it read `srt`).
+- `mux` to a fast-start MP4 reads a raw stream twice, not three times:
+  the pass that sizes the samples measures its length; a mux of Matroska
+  sources to MP4 no longer allocates a buffer per block.
 - The cover of an MP4 source is kept by a mux, to MP4 and to Matroska: with
   no `Attachments` given (nil) both engines write it, `mp4.MuxOptionsFrom`
   lists it (`cover.jpg`/`cover.png`, as `OpenMeta`), and an empty list

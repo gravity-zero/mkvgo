@@ -1,13 +1,16 @@
 package mp4
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/gravity-zero/mkvgo/internal/poison"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -104,5 +107,121 @@ func TestMuxFastStartRunsEditOnce(t *testing.T) {
 	a, b := walkFile(t, out[false]), walkFile(t, out[true])
 	for i, g := range b.tracks {
 		sameBlocks(t, "track "+g.Codec, b.blocks[g.ID], a.blocks[a.tracks[i].ID])
+	}
+}
+
+// readCount counts the bytes read from the files opened through its FS.
+type readCount struct {
+	mkv.ReadSeekCloser
+	n *atomic.Int64
+}
+
+func (r readCount) Read(p []byte) (int, error) {
+	n, err := r.ReadSeekCloser.Read(p)
+	r.n.Add(int64(n))
+	return n, err
+}
+
+// TestFastStartOfARawStreamReadsItTwice: a raw stream states no length, so a mux reads it through to measure it;
+// a fast start, whose sizing pass reads it through anyway, takes the measure from that pass: two readings and not
+// three, the file byte for byte the one written before, and a stream cut short refused in the same words.
+func TestFastStartOfARawStreamReadsItTwice(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	aac := filepath.Join(dir, "audio.aac")
+	stream := bytes.Repeat(adts(t, realFixture("gop2s_aac.mkv"), trackOfType(t, mkvTracks(t, realFixture("gop2s_aac.mkv")), mkv.AudioTrack).ID), 40) // long enough for the heads read on opening not to count
+	if err := os.WriteFile(aac, stream, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var read atomic.Int64
+	counted := &mkv.FS{Open: func(p string) (mkv.ReadSeekCloser, error) {
+		f, err := os.Open(p)
+		if err != nil {
+			return nil, err
+		}
+		return readCount{f, &read}, nil
+	}}
+	mux := func(dst, src string, o Options) error {
+		return Mux(ctx, mkv.MuxOptions{OutputPath: dst, Tracks: []mkv.TrackInput{{SourcePath: src}}}, o)
+	}
+	fast, last := filepath.Join(dir, "fast.mp4"), filepath.Join(dir, "last.mp4")
+	if err := mux(fast, aac, Options{FS: counted, FastStart: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, most := read.Load(), int64(len(stream))*5/2; got > most {
+		t.Errorf("the fast start read %d bytes of a %d-byte stream: want two readings, under %d", got, len(stream), most)
+	}
+	if err := mux(last, aac, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	// Through a temporary file, the layout of a source read once, the stream is measured ahead: the same file.
+	viaTemp := filepath.Join(dir, "temp.mp4")
+	if err := mux(viaTemp, aac, Options{FS: hintedFS(), FastStart: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []string{last, viaTemp} {
+		if a, b := topBox(t, fast, "mdat"), topBox(t, other, "mdat"); !bytes.Equal(a, b) {
+			t.Errorf("media of %d bytes, %s holds %d: want the same", len(a), filepath.Base(other), len(b))
+		}
+	}
+	if a, b := topBox(t, fast, "moov"), topBox(t, viaTemp, "moov"); !bytes.Equal(a, b) {
+		t.Errorf("the moov differs from the one of a stream measured ahead (%d and %d bytes)", len(a), len(b))
+	}
+
+	cut := filepath.Join(dir, "cut.aac")
+	if err := os.WriteFile(cut, stream[:len(stream)-3], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	errFast, errLast := mux(filepath.Join(dir, "a.mp4"), cut, Options{FastStart: true}), mux(filepath.Join(dir, "b.mp4"), cut, Options{})
+	if errFast == nil || errLast == nil || errFast.Error() != errLast.Error() {
+		t.Errorf("a stream cut short: fast start says %v, moov last says %v: want the same refusal", errFast, errLast)
+	}
+	onlyFiles(t, dir, "audio.aac", "cut.aac", "fast.mp4", "last.mp4", "temp.mp4")
+}
+
+// topBox is the payload of the first top-level box of type typ in the file.
+func topBox(t *testing.T, path, typ string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxes, err := iterBoxes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, ok := findMemBox(boxes, typ)
+	if !ok {
+		t.Fatalf("%s: no %s box", path, typ)
+	}
+	return b.payload
+}
+
+// TestMuxOfAMatroskaSourceAllocatesNoBufferPerBlock: a mux reads the blocks of a Matroska source into buffers it
+// uses again, as RemuxToMP4 does, where it allocated one per block.
+func TestMuxOfAMatroskaSourceAllocatesNoBufferPerBlock(t *testing.T) {
+	if poison.On {
+		t.Skip("poisoning allocates a buffer per block on purpose")
+	}
+	ctx := context.Background()
+	src := realFixture("gop2s_aac.mkv")
+	blocks := 0
+	for _, tr := range mkvTracks(t, src) {
+		blocks += len(mkvFrames(t, src, tr.ID))
+	}
+	dir := t.TempDir()
+	inputs := everyTrackOf(t, src)
+	remux := testing.AllocsPerRun(3, func() {
+		if err := RemuxToMP4(ctx, src, filepath.Join(dir, "remux.mp4")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	mux := testing.AllocsPerRun(3, func() {
+		if err := Mux(ctx, mkv.MuxOptions{OutputPath: filepath.Join(dir, "mux.mp4"), Tracks: inputs}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if mux > remux+float64(blocks)/2 {
+		t.Errorf("the mux of %d blocks allocates %.0f times, the remux %.0f: want no buffer per block", blocks, mux, remux)
 	}
 }

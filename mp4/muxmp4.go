@@ -68,6 +68,11 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) (err error)
 	if err != nil {
 		return err
 	}
+	if !measuredBySizing(opts.Tracks, opened, native) {
+		if err := measureEnds(ctx, opts.Tracks, opened); err != nil {
+			return err
+		}
+	}
 	defer func() {
 		if err == nil { // only once the output is written
 			assemble.TellSkips(opts.Tracks, opened, o.OnSkip)
