@@ -157,7 +157,7 @@ func planBlockMux(opts mkv.MuxOptions, picks []int, opened map[string]*assemble.
 			ti := opts.Tracks[i]
 			src := opened[ti.SourcePath]
 			st, _ := sourceTrack(ti, src)
-			t := *st
+			t := cloneTrack(st) // an Edit writing through a pointer reaches neither the source nor the state it is checked against
 			t.ID = uint64(i + 1)
 			if meta {
 				trackInputOverride(ti)(&t)

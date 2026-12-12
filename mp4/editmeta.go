@@ -167,6 +167,67 @@ type unstorable struct{ error }
 
 func (u unstorable) Unwrap() error { return u.error }
 
+// cloneTrack copies t down to what its pointers, slices and maps hold, so a change made through one copy leaves
+// the other as it was.
+func cloneTrack(t *mkv.Track) mkv.Track {
+	return deepCopy(reflect.ValueOf(*t)).Interface().(mkv.Track)
+}
+
+// deepCopy copies v with everything its exported fields point to; what an unexported field points to stays
+// shared, out of an edit's reach.
+func deepCopy(v reflect.Value) reflect.Value {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.New(v.Type().Elem())
+		out.Elem().Set(deepCopy(v.Elem()))
+		return out
+	case reflect.Slice:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		for i := 0; i < v.Len(); i++ {
+			out.Index(i).Set(deepCopy(v.Index(i)))
+		}
+		return out
+	case reflect.Map:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		for it := v.MapRange(); it.Next(); {
+			out.SetMapIndex(deepCopy(it.Key()), deepCopy(it.Value()))
+		}
+		return out
+	case reflect.Interface:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.New(v.Type()).Elem()
+		out.Set(deepCopy(v.Elem()))
+		return out
+	case reflect.Struct:
+		out := reflect.New(v.Type()).Elem()
+		out.Set(v)
+		for i := 0; i < v.NumField(); i++ {
+			if f := out.Field(i); f.CanSet() {
+				f.Set(deepCopy(v.Field(i)))
+			}
+		}
+		return out
+	case reflect.Array:
+		out := reflect.New(v.Type()).Elem()
+		for i := 0; i < v.Len(); i++ {
+			out.Index(i).Set(deepCopy(v.Index(i)))
+		}
+		return out
+	}
+	return v
+}
+
 // checkEditable refuses an edit that changes a field outside the editable set, or a value MP4 cannot store.
 func checkEditable(before, after *mkv.Container) error {
 	if len(after.Tracks) != len(before.Tracks) {
