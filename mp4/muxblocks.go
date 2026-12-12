@@ -18,40 +18,48 @@ import (
 
 // openMuxSources opens each source a mux names once. An MP4/MOV, or a file whose head cannot be read (the
 // sample-copying mux then says what is wrong with it), is listed in native; any other is opened as matroska.Mux
-// opens it. o.FS is replaced where the sniff kept a reader.
-func openMuxSources(ctx context.Context, o *Options, tracks []mkv.TrackInput) (map[string]*assemble.Opened, map[string]bool, error) {
-	opened, native := map[string]*assemble.Opened{}, map[string]bool{}
+// opens it. o.FS is replaced where the sniff kept a reader, for the first open of that source; release, never nil,
+// closes the readers no open took, once the mux is over.
+func openMuxSources(ctx context.Context, o *Options, tracks []mkv.TrackInput) (opened map[string]*assemble.Opened, native map[string]bool, release func(), err error) {
+	opened, native = map[string]*assemble.Opened{}, map[string]bool{}
+	var kept []func()
+	release = func() {
+		for _, drop := range kept {
+			drop()
+		}
+	}
 	for _, ti := range tracks {
 		path := ti.SourcePath
 		if opened[path] != nil || native[path] {
 			continue
 		}
-		head, fs, err := sniff.Head(ctx, path, o.FS, textSniffBytes)
+		head, fs, drop, err := sniff.Head(ctx, path, o.FS, textSniffBytes)
+		kept = append(kept, drop)
+		o.FS = fs
 		if err != nil || len(head) == 0 || OpensLikeISOBMFF(head) {
 			native[path] = true
 			continue
 		}
-		o.FS = fs
 		// The track description RemuxToMP4 reads: colour and channels completed from the first frames.
 		rate, err := assemble.FrameRateFor(tracks, path)
 		if err != nil {
-			return nil, nil, errf("mux: %w", err)
+			return nil, nil, release, errf("mux: %w", err)
 		}
 		src, err := assemble.Open(ctx, path, o.FS, nil, rate, reader.WithInBandColourFallback(), reader.WithInBandChannels())
 		if err != nil {
-			return nil, nil, errf("mux: %s: %w", shown.Path(path), err)
+			return nil, nil, release, errf("mux: %s: %w", shown.Path(path), err)
 		}
 		src.RefuseGaps = len(tracks) > 1
 		// The movie header states its length before the samples: an elementary stream is read through for it, but
 		// where a fast start's sizing pass reads it through anyway (measuredBySizing).
 		if !o.FastStart || src.Subtitle != nil || hintsRanges(o.FS, path) {
 			if err := src.MeasureEnd(ctx); err != nil { // the error names the file it read
-				return nil, nil, errf("mux: %w", err)
+				return nil, nil, release, errf("mux: %w", err)
 			}
 		}
 		opened[path] = src
 	}
-	return opened, native, nil
+	return opened, native, release, nil
 }
 
 // measuredBySizing is whether the sources left unmeasured can stay so: a fast start of block sources alone, none

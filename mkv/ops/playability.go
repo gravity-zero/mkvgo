@@ -370,7 +370,7 @@ func pickRemuxContainer(target Target, tracks []mkv.Track, verdicts []TrackVerdi
 // chooses the reader, never the name. The returned FS is the one to read path with: a remote source reads on from
 // the response the sniff opened (sniff.Head), so the sniff costs no request. A source that cannot be read is an error.
 func opensLikeMP4(ctx context.Context, path string, fs *mkv.FS) (bool, *mkv.FS, error) {
-	head, fs, err := sniff.Head(ctx, path, fs, 8)
+	head, fs, _, err := sniff.Head(ctx, path, fs, 8) // the caller opens path next, which takes the reader
 	if err != nil {
 		return false, fs, err
 	}

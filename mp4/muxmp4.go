@@ -64,7 +64,8 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...Options) (err error)
 	if err != nil {
 		return err
 	}
-	opened, native, err := openMuxSources(ctx, &o, opts.Tracks)
+	opened, native, release, err := openMuxSources(ctx, &o, opts.Tracks)
+	defer release()
 	if err != nil {
 		return err
 	}
@@ -259,7 +260,8 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	if err != nil {
 		return errf("add-track: %w", err)
 	}
-	added, err := trackInput(ctx, &o, input, dstPath)
+	added, release, err := trackInput(ctx, &o, input, dstPath)
+	defer release()
 	if err != nil {
 		return errf("add-track: %w", err)
 	}
@@ -270,26 +272,27 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 const textSniffBytes = 4096
 
 // trackInput is ti as an input of the mux: a track of an MP4/MOV source, or a text subtitle file (SRT, WebVTT,
-// ASS/SSA under FlattenStyledSubs) built into a timed-text track. o.FS is replaced where the sniff kept a reader.
-func trackInput(ctx context.Context, o *Options, ti mkv.TrackInput, dstPath string) (muxInput, error) {
+// ASS/SSA under FlattenStyledSubs) built into a timed-text track. o.FS is replaced where the sniff kept a reader,
+// which release closes once the mux is over if nothing opened it.
+func trackInput(ctx context.Context, o *Options, ti mkv.TrackInput, dstPath string) (in muxInput, release func(), err error) {
 	source := muxInput{path: ti.SourcePath, id: ti.TrackID, apply: trackInputOverride(ti)}
-	head, fs, err := sniff.Head(ctx, ti.SourcePath, o.FS, textSniffBytes)
+	head, fs, release, err := sniff.Head(ctx, ti.SourcePath, o.FS, textSniffBytes)
 	if err != nil {
-		return source, nil // the mux says what is wrong with the source
+		return source, release, nil // the mux says what is wrong with the source
 	}
 	o.FS = fs
 	if OpensLikeISOBMFF(head) || len(head) == 0 || bytes.IndexByte(head, 0) >= 0 {
-		return source, nil
+		return source, release, nil
 	}
 	if ti.TrackID > 1 {
-		return muxInput{}, oneTrackFile(ti.SourcePath)
+		return muxInput{}, release, oneTrackFile(ti.SourcePath)
 	}
-	in, err := subtitleFileTrak(ctx, *o, ti.SourcePath, dstPath, "", "")
+	in, err = subtitleFileTrak(ctx, *o, ti.SourcePath, dstPath, "", "")
 	if errors.Is(err, assemble.ErrNotSubtitle) {
-		return source, nil
+		return source, release, nil
 	}
 	in.apply = source.apply
-	return in, err
+	return in, release, err
 }
 
 // subtitleFileTrak builds the timed-text track of the subtitle file at path, its format told by its content.

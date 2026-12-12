@@ -92,7 +92,8 @@ func Open(ctx context.Context, path string, fs *mkv.FS, openMP4 MP4Opener, frame
 	if err == nil {
 		return &Opened{Tracks: c.Tracks, Scale: c.Info.TimecodeScale, DurationMs: c.DurationMs}, nil
 	}
-	head, fs, herr := sniff.Head(ctx, path, fs, elementary.SniffLen)
+	head, fs, release, herr := sniff.Head(ctx, path, fs, elementary.SniffLen)
+	defer release() // a source no reader below opens leaves none behind
 	if herr != nil || len(head) == 0 {
 		return nil, err
 	}

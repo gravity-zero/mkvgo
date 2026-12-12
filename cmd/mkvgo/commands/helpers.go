@@ -442,7 +442,7 @@ func sniffSource(path string) (bool, *mkv.FS) {
 	if isRemoteURL(path) {
 		port = remotePort(path)
 	}
-	head, fs, err := sniff.Head(cliCtx, path, port, 8)
+	head, fs, _, err := sniff.Head(cliCtx, path, port, 8) // the command opens path next, or exits
 	if err != nil {
 		return false, port // the engine reopens and says what failed
 	}
