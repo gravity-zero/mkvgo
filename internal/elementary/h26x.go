@@ -75,24 +75,6 @@ func (r *h26xBits) se() int32 {
 	return -int32(k / 2)
 }
 
-// h26xRBSP appends a NAL payload to dst less its emulation prevention bytes.
-func h26xRBSP(dst, b []byte) []byte {
-	zeros := 0
-	for _, c := range b {
-		if zeros >= 2 && c == 3 {
-			zeros = 0
-			continue
-		}
-		if c == 0 {
-			zeros++
-		} else {
-			zeros = 0
-		}
-		dst = append(dst, c)
-	}
-	return dst
-}
-
 // h26xNALs splits an Annex-B byte stream into NAL units, forward only: bytes up to the next start code, less the
 // zero bytes ahead of it (trailing_zero_8bits and a 4-byte start code's first byte).
 type h26xNALs struct {

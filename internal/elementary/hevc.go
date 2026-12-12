@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -363,7 +364,7 @@ func (c *hevcCodec) parse(nal []byte) (h26xNAL, error) {
 		return h26xNAL{kind: h26xSlice}, fmt.Errorf("it is a slice of the reserved NAL unit type %d, which no decoder reads", t)
 	case t == 32:
 		info := h26xNAL{kind: h26xOpener, param: true}
-		c.rbsp = h26xRBSP(c.rbsp[:0], nal[2:])
+		c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[2:])
 		id, units, scale, err := parseHEVCVPSTiming(c.rbsp)
 		if err != nil {
 			return info, err
@@ -373,7 +374,7 @@ func (c *hevcCodec) parse(nal []byte) (h26xNAL, error) {
 		return info, nil
 	case t == 33:
 		info := h26xNAL{kind: h26xOpener, param: true}
-		c.rbsp = h26xRBSP(c.rbsp[:0], nal[2:])
+		c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[2:])
 		s, err := parseHEVCSPS(c.rbsp)
 		if err != nil {
 			return info, err
@@ -386,7 +387,7 @@ func (c *hevcCodec) parse(nal []byte) (h26xNAL, error) {
 		return info, nil
 	case t == 34:
 		info := h26xNAL{kind: h26xOpener, param: true}
-		c.rbsp = h26xRBSP(c.rbsp[:0], nal[2:min(len(nal), 64)])
+		c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[2:min(len(nal), 64)])
 		r := &h26xBits{data: c.rbsp}
 		id, sps := r.ueMax(63), r.ueMax(15)
 		p := hevcPPS{sps: sps, dependentSliceEnabled: r.flag(), outputFlagPresent: r.flag(), extraSliceHeaderBits: int(r.u(3))}
@@ -400,7 +401,7 @@ func (c *hevcCodec) parse(nal []byte) (h26xNAL, error) {
 		c.afterEOS = true
 		return h26xNAL{kind: h26xTail}, nil
 	case t == 39:
-		c.rbsp = h26xRBSP(c.rbsp[:0], nal[2:])
+		c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[2:])
 		return h26xNAL{kind: h26xOpener, recordSEI: hevcRecordSEI(c.rbsp)}, nil
 	case t == 35, t >= 41 && t <= 44, t >= 48 && t <= 55:
 		return h26xNAL{kind: h26xOpener}, nil
@@ -412,7 +413,7 @@ func (c *hevcCodec) parse(nal []byte) (h26xNAL, error) {
 // count it derives (8.3.1).
 func (c *hevcCodec) parseSlice(nal []byte, t byte, tid int) (h26xNAL, error) {
 	info := h26xNAL{kind: h26xSlice}
-	c.rbsp = h26xRBSP(c.rbsp[:0], nal[2:min(len(nal), 96)])
+	c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[2:min(len(nal), 96)])
 	r := &h26xBits{data: c.rbsp}
 	first := r.flag()
 	info.newPic = first // provisional, for a header cut short
@@ -608,7 +609,7 @@ func sniffHEVC(head []byte) bool {
 		}
 		switch t := n[0] >> 1; {
 		case t == 33 && n[0]&1 == 0 && n[1]>>3 == 0:
-			_, err := parseHEVCSPS(h26xRBSP(nil, n[2:]))
+			_, err := parseHEVCSPS(h26x.AppendRBSP(nil, n[2:]))
 			return err == nil
 		case t <= 31:
 			return false

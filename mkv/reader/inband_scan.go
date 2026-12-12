@@ -3,6 +3,7 @@ package reader
 import (
 	"math"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -125,7 +126,7 @@ func (s *avcScan) addPPS(nal []byte) {
 	if len(nal) < 2 {
 		return
 	}
-	r := &bitReader{data: unescapeRBSP(nal[1:min(len(nal), maxSliceHeader)])}
+	r := &bitReader{data: h26x.RBSP(nal[1:min(len(nal), maxSliceHeader)])}
 	id := r.ue()
 	p := avcPPSInfo{spsID: r.ue()}
 	r.bit() // entropy_coding_mode_flag
@@ -209,7 +210,7 @@ func (s *avcScan) walk(frame []byte, truncated bool) {
 		}
 		switch nal[0] & 0x1f {
 		case 7:
-			if bc := parseAVCSPS(unescapeRBSP(nal[1:])); bc != nil {
+			if bc := parseAVCSPS(h26x.RBSP(nal[1:])); bc != nil {
 				s.addSPS(bc)
 				if s.firstSPS == nil {
 					s.firstSPS = bc
@@ -229,7 +230,7 @@ func (s *avcScan) walk(frame []byte, truncated bool) {
 	})
 	if picSPS != nil && picSPS.picStruct {
 		for _, sei := range seis {
-			forEachSEIMessage(unescapeRBSP(sei[1:]), func(pt int, payload []byte) {
+			forEachSEIMessage(h26x.RBSP(sei[1:]), func(pt int, payload []byte) {
 				if pt == 1 { // pic_timing
 					s.picTiming(payload, picSPS)
 				}
@@ -241,7 +242,7 @@ func (s *avcScan) walk(frame []byte, truncated bool) {
 // slice reads the header of a picture's first slice and records what it proves;
 // it returns the SPS the slice uses, nil when unreadable or not a first slice.
 func (s *avcScan) slice(nal []byte) *avcSPSInfo {
-	r := &bitReader{data: unescapeRBSP(nal[1:min(len(nal), maxSliceHeader)])}
+	r := &bitReader{data: h26x.RBSP(nal[1:min(len(nal), maxSliceHeader)])}
 	if r.ue() != 0 { // first_mb_in_slice: the rest of the picture says the same
 		return nil
 	}
@@ -636,12 +637,12 @@ func (s *hevcScan) walk(frame []byte, truncated bool) {
 		switch (nal[0] >> 1) & 0x3f {
 		case 33: // SPS in-band
 			bc := &bitstreamColour{}
-			parseHEVCSPS(unescapeRBSP(nal[2:]), bc)
+			parseHEVCSPS(h26x.RBSP(nal[2:]), bc)
 			s.frameFieldInfo = bc.hevcFrameFieldInfo
 			s.interlaced = s.interlaced || bc.hevcFieldSeq
 		case 39: // prefix SEI
 			if s.frameFieldInfo {
-				forEachSEIMessage(unescapeRBSP(nal[2:]), func(pt int, payload []byte) {
+				forEachSEIMessage(h26x.RBSP(nal[2:]), func(pt int, payload []byte) {
 					if pt == 1 { // pic_timing
 						s.picTiming(payload)
 					}

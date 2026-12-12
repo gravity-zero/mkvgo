@@ -1,6 +1,9 @@
 package dovi
 
-import "github.com/gravity-zero/mkvgo/mkv"
+import (
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
+	"github.com/gravity-zero/mkvgo/mkv"
+)
 
 // TailBytes is how much of a sample's end TailLayer wants: the RPU closes the access unit and is far smaller.
 const TailBytes = 8 << 10
@@ -42,7 +45,7 @@ func chainRPU(b []byte, lenSize int) (found RPU, ok bool) {
 			return RPU{}, false
 		}
 		if nal := b[:n]; !ok && nal[0]>>1&0x3F == nalRPU {
-			r, err := Read(unescape(nal[2:]))
+			r, err := Read(h26x.RBSP(nal[2:]))
 			found, ok = r, err == nil
 		}
 		b = b[n:]

@@ -3,6 +3,8 @@ package ops
 import (
 	"bytes"
 	"testing"
+
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 )
 
 // bitWriter builds RBSPs for synthetic parameter sets and slice headers.
@@ -43,7 +45,7 @@ func (w *bitWriter) rbsp() []byte {
 }
 
 func hevcNAL(typ byte, rbsp []byte) []byte {
-	return appendEPB([]byte{typ << 1, 0x01}, rbsp)
+	return h26x.AppendEPB([]byte{typ << 1, 0x01}, rbsp, true)
 }
 
 // 64x48, 8-bit POC LSB, 16x16 CTBs, one PPS.
@@ -120,7 +122,7 @@ func sliceLSB(t *testing.T, sample []byte) uint32 {
 	found := false
 	_ = forEachNAL(sample, 4, func(nal []byte) bool {
 		if typ := (nal[0] >> 1) & 0x3F; typ >= 16 && typ <= 21 {
-			r := expGolomb{data: appendRBSP(nil, nal[2:])}
+			r := expGolomb{data: h26x.AppendRBSP(nil, nal[2:])}
 			r.bits(2)
 			r.ue()
 			r.ue()
@@ -200,7 +202,7 @@ func testAVCSPS() []byte {
 	w.ue(19)
 	w.ue(14)
 	w.u(1, 1) // frame_mbs_only_flag
-	return appendEPB([]byte{0x67}, w.rbsp())
+	return h26x.AppendEPB([]byte{0x67}, w.rbsp(), true)
 }
 
 func testAVCPPS() []byte {
@@ -208,7 +210,7 @@ func testAVCPPS() []byte {
 	w.ue(0)
 	w.ue(0)
 	w.u(2, 0)
-	return appendEPB([]byte{0x68}, w.rbsp())
+	return h26x.AppendEPB([]byte{0x68}, w.rbsp(), true)
 }
 
 // testAVCSlice is a slice NAL (header byte hdr) of slice_type st with the
@@ -224,7 +226,7 @@ func testAVCSlice(hdr byte, st, frameNum, lsb uint32) []byte {
 	}
 	w.u(6, lsb)
 	w.u(16, 0xBEEF)
-	return appendEPB([]byte{hdr}, w.rbsp())
+	return h26x.AppendEPB([]byte{hdr}, w.rbsp(), true)
 }
 
 // Non-IDR I keyframes get frame_num counting reference keyframes since the

@@ -11,6 +11,7 @@ import (
 	"errors"
 
 	"github.com/gravity-zero/mkvgo/internal/codec/av1"
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 )
 
 // Access point kinds a batch sample reports (KeyframeBatchSample.Access).
@@ -85,7 +86,7 @@ func avcAccess(data []byte, lenSize int) (string, error) {
 		case 1:
 			// slice_header: first_mb_in_slice ue(v), slice_type ue(v).
 			var buf [16]byte
-			r := expGolomb{data: rbspPrefix(buf[:0], nal[1:])}
+			r := expGolomb{data: h26x.AppendRBSPPrefix(buf[:0], nal[1:])}
 			r.ue()
 			st := r.ue()
 			switch {
@@ -314,27 +315,4 @@ func (r *expGolomb) se() int32 {
 		return int32(v/2 + 1)
 	}
 	return -int32(v / 2)
-}
-
-// rbspPrefix appends to out (up to its capacity) the start of a NAL payload
-// with the emulation prevention bytes (00 00 03) removed - enough for the
-// first header fields.
-func rbspPrefix(out, b []byte) []byte {
-	zeros := 0
-	for _, c := range b {
-		if len(out) == cap(out) {
-			break
-		}
-		if zeros >= 2 && c == 3 {
-			zeros = 0
-			continue
-		}
-		if c == 0 {
-			zeros++
-		} else {
-			zeros = 0
-		}
-		out = append(out, c)
-	}
-	return out
 }

@@ -2,6 +2,7 @@ package reader
 
 import (
 	"github.com/gravity-zero/mkvgo/internal/codec/av1"
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -87,7 +88,7 @@ func hdrFromHEVCFrame(frame []byte, nalLen int, out *mkv.HDRStaticMetadata) {
 		if nt != 39 && nt != 40 { // PREFIX_SEI_NUT / SUFFIX_SEI_NUT
 			return false
 		}
-		forEachSEIMessage(unescapeRBSP(nal[2:]), func(pt int, payload []byte) {
+		forEachSEIMessage(h26x.RBSP(nal[2:]), func(pt int, payload []byte) {
 			switch pt {
 			case 137:
 				if md := masteringFromSEI(payload); md != nil {

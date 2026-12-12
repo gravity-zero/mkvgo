@@ -23,7 +23,11 @@ package ops
 // one keyframe names another. An IDR resets the count. The pixels do not
 // depend on the POC of an intra picture: measured identical to a full decode.
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
+)
 
 var errSliceHeader = errors.New("slice header names a parameter set the stream did not carry")
 
@@ -76,7 +80,7 @@ func (h *hevcPOCRenumber) learn(nal []byte) {
 	if len(nal) < 3 || (nal[0]&1)<<5|nal[1]>>3 != 0 {
 		return
 	}
-	h.rbsp = appendRBSP(h.rbsp[:0], nal[2:])
+	h.rbsp = h26x.AppendRBSP(h.rbsp[:0], nal[2:])
 	switch (nal[0] >> 1) & 0x3F {
 	case 33:
 		if id, s, ok := parseHEVCSPSForPOC(h.rbsp); ok {
@@ -138,7 +142,7 @@ func (h *hevcPOCRenumber) renumber(dst, data []byte, lenSize int) ([]byte, error
 // the keyframe count (the NAL itself when the slice segment is dependent and
 // carries none).
 func (h *hevcPOCRenumber) rewriteSlice(nal []byte) ([]byte, error) {
-	h.rbsp = appendRBSP(h.rbsp[:0], nal[2:])
+	h.rbsp = h26x.AppendRBSP(h.rbsp[:0], nal[2:])
 	r := expGolomb{data: h.rbsp}
 	first := r.bits(1) == 1
 	r.bits(1) // no_output_of_prior_pics_flag (IRAP)
@@ -180,7 +184,7 @@ func (h *hevcPOCRenumber) rewriteSlice(nal []byte) ([]byte, error) {
 	}
 	out := make([]byte, 0, len(nal)+8)
 	out = append(out, nal[0], nal[1])
-	return appendEPB(out, h.rbsp), nil
+	return h26x.AppendEPB(out, h.rbsp, true), nil
 }
 
 // parseHEVCSPSForPOC reads the SPS fields a slice header up to its POC LSB
@@ -243,46 +247,6 @@ func parseHEVCSPSForPOC(rbsp []byte) (uint32, hevcSPSInfo, bool) {
 		s.sliceAddrBits++
 	}
 	return id, s, true
-}
-
-// appendRBSP appends a NAL payload to dst with its emulation prevention bytes
-// removed.
-func appendRBSP(dst, b []byte) []byte {
-	zeros := 0
-	for _, c := range b {
-		if zeros >= 2 && c == 3 {
-			zeros = 0
-			continue
-		}
-		if c == 0 {
-			zeros++
-		} else {
-			zeros = 0
-		}
-		dst = append(dst, c)
-	}
-	return dst
-}
-
-// appendEPB appends an RBSP to dst with emulation prevention bytes inserted.
-func appendEPB(dst, rbsp []byte) []byte {
-	zeros := 0
-	for _, c := range rbsp {
-		if zeros >= 2 && c <= 3 {
-			dst = append(dst, 3)
-			zeros = 0
-		}
-		if c == 0 {
-			zeros++
-		} else {
-			zeros = 0
-		}
-		dst = append(dst, c)
-	}
-	if zeros > 0 {
-		dst = append(dst, 3) // a NAL unit never ends on a zero byte
-	}
-	return dst
 }
 
 func appendLengthPrefixed(dst, nal []byte, lenSize int) []byte {

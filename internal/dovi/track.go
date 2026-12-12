@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -75,11 +76,11 @@ func (k *Track) sample(dst, src []byte) ([]byte, error) {
 			if !k.to81 {
 				continue
 			}
-			rpu, err := To81(unescape(nal[2:]))
+			rpu, err := To81(h26x.RBSP(nal[2:]))
 			if err != nil {
 				return nil, err
 			}
-			nal = escape(nal[:2:2], rpu)
+			nal = h26x.AppendEPB(nal[:2:2], rpu, false)
 		case typ == nalEL || layer != 0:
 			continue
 		}
@@ -109,7 +110,7 @@ func SampleRPU(sample []byte, lenSize int) (RPU, bool) {
 			break
 		}
 		if nal := sample[:n]; nal[0]>>1&0x3F == nalRPU {
-			r, err := Read(unescape(nal[2:]))
+			r, err := Read(h26x.RBSP(nal[2:]))
 			return r, err == nil
 		}
 		sample = sample[n:]
@@ -117,42 +118,5 @@ func SampleRPU(sample []byte, lenSize int) (RPU, bool) {
 	return RPU{}, false
 }
 
-// unescape returns a NAL unit's payload without its emulation prevention bytes.
-func unescape(b []byte) []byte {
-	out := make([]byte, 0, len(b))
-	zeros := 0
-	for _, c := range b {
-		if zeros >= 2 && c == 3 {
-			zeros = 0
-			continue
-		}
-		if c == 0 {
-			zeros++
-		} else {
-			zeros = 0
-		}
-		out = append(out, c)
-	}
-	return out
-}
-
-// escape appends payload to dst with the emulation prevention bytes a NAL unit needs.
-func escape(dst, payload []byte) []byte {
-	zeros := 0
-	for _, c := range payload {
-		if zeros >= 2 && c <= 3 {
-			dst = append(dst, 3)
-			zeros = 0
-		}
-		if c == 0 {
-			zeros++
-		} else {
-			zeros = 0
-		}
-		dst = append(dst, c)
-	}
-	return dst
-}
-
 // NAL returns rpu as an HEVC NAL unit: its header, then the RPU with its emulation prevention bytes.
-func NAL(rpu []byte) []byte { return escape([]byte{nalRPU << 1, 1}, rpu) }
+func NAL(rpu []byte) []byte { return h26x.AppendEPB([]byte{nalRPU << 1, 1}, rpu, false) }

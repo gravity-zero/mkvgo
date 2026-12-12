@@ -3,6 +3,8 @@ package ops
 import (
 	"bytes"
 	"testing"
+
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 )
 
 // The POC/frame_num rewrite works on the RBSP (emulation prevention bytes
@@ -21,7 +23,7 @@ func canonicalNAL(t *testing.T, nal []byte, skip int) {
 			t.Fatalf("start code emulation at %d in %x", i, nal)
 		}
 	}
-	if !bytes.Equal(appendEPB(nil, appendRBSP(nil, body)), body) {
+	if !bytes.Equal(h26x.AppendEPB(nil, h26x.AppendRBSP(nil, body), true), body) {
 		t.Fatalf("not canonically escaped: %x", nal)
 	}
 }
@@ -247,7 +249,7 @@ func (p avcParams) sps() []byte {
 		w.u(1, 0) // mb_adaptive_frame_field_flag
 	}
 	w.u(1, 1)
-	return appendEPB([]byte{0x67}, w.rbsp())
+	return h26x.AppendEPB([]byte{0x67}, w.rbsp(), true)
 }
 
 func (p avcParams) record() []byte {
@@ -278,7 +280,7 @@ func (p avcParams) slice(firstMb, frameNum, lsb uint32, field bool, tail []byte)
 	for _, b := range tail {
 		w.u(8, uint32(b))
 	}
-	return appendEPB([]byte{0x41}, w.rbsp())
+	return h26x.AppendEPB([]byte{0x41}, w.rbsp(), true)
 }
 
 // (a) emulation prevention, H.264. 16-bit frame_num and POC LSB: renumbered

@@ -16,6 +16,8 @@ package ops
 // frame_num). Field-coded pictures are not renumbered (an error: the sample is
 // skipped). IDR pictures reset both counters and are left untouched.
 
+import "github.com/gravity-zero/mkvgo/internal/codec/h26x"
+
 type avcSPSInfo struct {
 	separateColourPlane bool
 	log2MaxFrameNum     int
@@ -63,7 +65,7 @@ func (a *avcPOCRenumber) learn(nal []byte) {
 	if len(nal) < 2 {
 		return
 	}
-	a.rbsp = appendRBSP(a.rbsp[:0], nal[1:])
+	a.rbsp = h26x.AppendRBSP(a.rbsp[:0], nal[1:])
 	switch nal[0] & 0x1F {
 	case 7:
 		if id, s, ok := parseAVCSPSForPOC(a.rbsp); ok {
@@ -125,7 +127,7 @@ func (a *avcPOCRenumber) renumber(dst, data []byte, lenSize int) ([]byte, error)
 }
 
 func (a *avcPOCRenumber) rewriteSlice(nal []byte, frameNum, pic uint32) ([]byte, error) {
-	a.rbsp = appendRBSP(a.rbsp[:0], nal[1:])
+	a.rbsp = h26x.AppendRBSP(a.rbsp[:0], nal[1:])
 	r := expGolomb{data: a.rbsp}
 	r.ue() // first_mb_in_slice
 	r.ue() // slice_type
@@ -169,7 +171,7 @@ func (a *avcPOCRenumber) rewriteSlice(nal []byte, frameNum, pic uint32) ([]byte,
 	}
 	out := make([]byte, 0, len(nal)+8)
 	out = append(out, nal[0])
-	return appendEPB(out, a.rbsp), nil
+	return h26x.AppendEPB(out, a.rbsp, true), nil
 }
 
 // parseAVCSPSForPOC reads the SPS fields a slice header up to its POC LSB

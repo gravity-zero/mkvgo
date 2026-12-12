@@ -15,6 +15,7 @@ package reader
 
 import (
 	"github.com/gravity-zero/mkvgo/internal/codec/av1"
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -388,26 +389,6 @@ func (r *bitReader) se() int32 {
 	return -int32(k / 2)
 }
 
-// unescapeRBSP removes emulation_prevention_three_byte (0x03 following 0x00 0x00)
-// from a H.264/HEVC NAL payload, yielding the RBSP.
-func unescapeRBSP(b []byte) []byte {
-	out := make([]byte, 0, len(b))
-	zeros := 0
-	for i := 0; i < len(b); i++ {
-		if zeros >= 2 && b[i] == 0x03 {
-			zeros = 0
-			continue // drop the emulation-prevention byte
-		}
-		out = append(out, b[i])
-		if b[i] == 0 {
-			zeros++
-		} else {
-			zeros = 0
-		}
-	}
-	return out
-}
-
 // nonEmpty reports whether bc carries at least one value worth returning.
 func (bc *bitstreamColour) nonEmpty() bool {
 	return bc.primaries != nil || bc.transfer != nil || bc.matrix != nil ||
@@ -453,7 +434,7 @@ func forEachAVCSPS(cp []byte, fn func(*bitstreamColour) bool) bool {
 		if sps[0]&0x1f != 7 { // nal_unit_type 7 = SPS
 			continue
 		}
-		if bc := parseAVCSPS(unescapeRBSP(sps[1:])); bc != nil && fn(bc) {
+		if bc := parseAVCSPS(h26x.RBSP(sps[1:])); bc != nil && fn(bc) {
 			return true
 		}
 	}
@@ -825,7 +806,7 @@ func hevcColour(cp []byte) *bitstreamColour {
 			nal := cp[off : off+ln]
 			off += ln
 			if nalType == 33 { // SPS_NUT
-				parseHEVCSPS(unescapeRBSP(nal[2:]), bc) // strip 2-byte NAL header
+				parseHEVCSPS(h26x.RBSP(nal[2:]), bc) // strip 2-byte NAL header
 			}
 		}
 	}

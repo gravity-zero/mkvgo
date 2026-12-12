@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/internal/dovi"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
@@ -521,7 +522,7 @@ func applyInBandSPSColour(t *mkv.Track, frame []byte) {
 	nalLen := hevcNALLen(t)
 	if sps := firstHEVCNAL(frame, nalLen, 33); len(sps) >= 3 { // 33 = SPS_NUT
 		bc := &bitstreamColour{}
-		parseHEVCSPS(unescapeRBSP(sps[2:]), bc) // strip the 2-byte NAL header
+		parseHEVCSPS(h26x.RBSP(sps[2:]), bc) // strip the 2-byte NAL header
 		mergeBitstreamColour(t, bc)
 	}
 	// The Alternative Transfer Characteristics SEI (payload type 147) is HLG's
@@ -585,7 +586,7 @@ func firstHEVCNAL(frame []byte, nalLen, want int) []byte {
 func atcTransferFromFrame(frame []byte, nalLen int) (transfer uint16, ok bool) {
 	forEachHEVCNAL(frame, nalLen, func(nt int, nal []byte) bool {
 		if nt == 39 || nt == 40 { // PREFIX_SEI_NUT / SUFFIX_SEI_NUT
-			if tc, found := atcFromSEI(unescapeRBSP(nal[2:])); found {
+			if tc, found := atcFromSEI(h26x.RBSP(nal[2:])); found {
 				transfer, ok = tc, true
 				return true
 			}

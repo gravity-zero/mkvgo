@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -266,7 +267,7 @@ func (c *avcCodec) parse(nal []byte) (h26xNAL, error) {
 		return h26xNAL{kind: h26xSlice}, errors.New("it is a data-partitioned slice (Extended profile), which is not supported; re-encode the stream without data partitioning")
 	case 7:
 		info := h26xNAL{kind: h26xOpener, param: true}
-		c.rbsp = h26xRBSP(c.rbsp[:0], nal[1:])
+		c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[1:])
 		s, err := parseAVCSPS(c.rbsp)
 		if err != nil {
 			return info, err
@@ -279,7 +280,7 @@ func (c *avcCodec) parse(nal []byte) (h26xNAL, error) {
 		return info, nil
 	case 8:
 		info := h26xNAL{kind: h26xOpener, param: true}
-		c.rbsp = h26xRBSP(c.rbsp[:0], nal[1:min(len(nal), 64)])
+		c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[1:min(len(nal), 64)])
 		r := &h26xBits{data: c.rbsp}
 		id, sps := r.ueMax(255), r.ueMax(31)
 		r.u(1) // entropy_coding_mode_flag
@@ -291,7 +292,7 @@ func (c *avcCodec) parse(nal []byte) (h26xNAL, error) {
 		info.paramKey = 8<<16 | id
 		return info, nil
 	case 13:
-		c.rbsp = h26xRBSP(c.rbsp[:0], nal[1:min(len(nal), 16)])
+		c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[1:min(len(nal), 16)])
 		r := &h26xBits{data: c.rbsp}
 		id := r.ueMax(31)
 		return h26xNAL{kind: h26xTail, param: !r.err, paramKey: 13<<16 | id}, nil
@@ -309,7 +310,7 @@ func (s *avcSPS) String() string {
 // it does, derives the picture's order count (8.2.1).
 func (c *avcCodec) parseSlice(nal []byte) (h26xNAL, error) {
 	info := h26xNAL{kind: h26xSlice}
-	c.rbsp = h26xRBSP(c.rbsp[:0], nal[1:min(len(nal), 96)])
+	c.rbsp = h26x.AppendRBSP(c.rbsp[:0], nal[1:min(len(nal), 96)])
 	r := &h26xBits{data: c.rbsp}
 	sl := avcSlice{nalType: nal[0] & 0x1F, refIdc: nal[0] >> 5 & 3}
 	info.newPic = r.ue() == 0 && !r.err // first_mb_in_slice: provisional, for a header cut short
@@ -564,7 +565,7 @@ func buildAVCC(rec [][]byte) ([]byte, error) {
 	}
 	switch sps[0][1] {
 	case 100, 110, 122, 144:
-		rbsp := h26xRBSP(nil, sps[0][1:])
+		rbsp := h26x.AppendRBSP(nil, sps[0][1:])
 		s, err := parseAVCSPS(rbsp)
 		if err != nil {
 			return nil, err
@@ -593,7 +594,7 @@ func sniffH264(head []byte) bool {
 	}
 	for _, n := range nals[:len(nals)-1] { // the last may be cut by the head's end
 		if n[0]&0x9F == 7 {
-			s, err := parseAVCSPS(h26xRBSP(nil, n[1:]))
+			s, err := parseAVCSPS(h26x.AppendRBSP(nil, n[1:]))
 			return err == nil && avcKnownProfile(s.profile)
 		}
 		if t := n[0] & 0x1F; t == 1 || t == 5 {
