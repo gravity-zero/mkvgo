@@ -965,8 +965,8 @@ func TestCovReindex_ClusterBodyTruncated(t *testing.T) {
 	os.WriteFile(src, raw.Bytes(), 0644)
 
 	err := Reindex(context.Background(), src, dst)
-	if err == nil || !strings.Contains(err.Error(), "read cluster body") {
-		t.Fatalf("expected 'read cluster body' error, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "cut short") {
+		t.Fatalf("expected 'cut short' error, got %v", err)
 	}
 }
 

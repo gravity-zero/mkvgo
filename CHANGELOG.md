@@ -260,6 +260,9 @@ there are any; an older version moves to its series' file in
   `--variant` and `--pattern` of the watermark commands. They exited `1`.
 - `concat-hls` and `concat-segment` refuse `--aes-key` and `--cenc-*` at
   once, exit `2`; `concat-segment` asked for `--cenc-iv` first, then refused.
+- `Reindex` and `RetimeTracks` name a file cut inside a cluster as cut
+  short, with what rewrites it (`Options.Resync`, `reindex --resync`); they
+  said `read cluster body: unexpected EOF`.
 - WASM: `openWatermark` and `openForensic` refuse the `encrypt` and `cenc`
   options, which a watermarked plan does not take; they were dropped and the
   segments served clear. The TypeScript wrapper no longer offers them there.

@@ -117,7 +117,7 @@ func reindexFastCopy(mw *writer.MKVWriter, srcPath string, timecodeScale int64, 
 
 			var err error
 			if clusterBuf, err = readBody(r, clusterBuf, h.Size); err != nil {
-				return fmt.Errorf("reindex: read cluster body: %w", err)
+				return clusterReadErr(err)
 			}
 			body := clusterBuf
 			consumed += int64(hdrBytes) + h.Size
@@ -920,7 +920,7 @@ func reindexCopyOut(ctx context.Context, srcPath, dstPath string, fs *mkv.FS, sy
 
 			var rerr error
 			if clusterBuf, rerr = readBody(r, clusterBuf, h.Size); rerr != nil {
-				return nil, 0, nil, fmt.Errorf("reindex: read cluster body: %w", rerr)
+				return nil, 0, nil, clusterReadErr(rerr)
 			}
 			body := clusterBuf
 			if cause := clusterBodyParses(body, elemStart+int64(hdrBytes)); cause != nil {
@@ -1387,4 +1387,13 @@ func reindexScanTimecodeScale(body []byte) int64 {
 			return 0
 		}
 	}
+}
+
+// clusterReadErr is the error of a cluster whose body cannot be read whole. One that stops with the file is a file
+// cut short: the error says so, and what rewrites it.
+func clusterReadErr(err error) error {
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+		return fmt.Errorf("reindex: the file is cut short (its last cluster runs past its end): Options.Resync (`mkvgo reindex --resync`) rewrites what it holds into a new file: %w", err)
+	}
+	return fmt.Errorf("reindex: read cluster body: %w", err)
 }
