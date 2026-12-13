@@ -228,6 +228,9 @@ there are any; an older version moves to its series' file in
   `.sup` header cannot time; it wrote it at a wrapped time. Use `--raw`.
 - `EditMetadata` and `EditInPlace` refuse an edit that adds a track; it was
   written with no block. Use `AddTrack` or `Mux`.
+- `--strict` of `validate` (`-strict` too), `reindex`, `reindex-inplace` and
+  `retime` applies: the flag was read as the global one alone and did nothing
+  there, so warnings did not fail `validate -strict`.
 - `mkvgo` with no command lists `abr-segment`, `cmaf-mpd`, `cmaf-hls`,
   `watermark-segment` and `forensic-segment`, and says which commands take
   an MP4. The README, the guides and the GoDoc are brought in line with the

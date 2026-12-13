@@ -16,6 +16,7 @@ func CmdValidate(args []string) {
 	fl := newFlags("CmdValidate")
 	fl.Bool(&strict, "-strict", "--strict")
 	rest = fl.Parse(args)
+	strict = strict || Strict
 	if len(rest) < 1 {
 		FatalUsage("usage: " + CmdUsage["validate"])
 	}

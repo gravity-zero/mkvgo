@@ -39,6 +39,7 @@ func CmdRetime(args []string) {
 	fl.String(&deltaPath, "--rollback-delta")
 	fl.Missing("--rollback-delta", "--rollback-delta needs a file path")
 	rest = fl.Parse(args)
+	strict = strict || Strict
 	if len(rest) != 1 {
 		FatalUsage(retimeUsage)
 	}

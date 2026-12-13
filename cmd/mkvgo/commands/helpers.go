@@ -39,7 +39,8 @@ var FrameRateReads bool
 var Force bool
 
 // Strict (--strict) fails an operation by name on any track it would leave out (mp4.Options.Strict,
-// DemuxOptions.Strict), where the default drops it with a dropped track line.
+// DemuxOptions.Strict), where the default drops it with a dropped track line. TakeGlobalFlags takes it out of the
+// arguments, so validate, reindex, reindex-inplace and retime, which give it their own meaning, read it here.
 var Strict bool
 
 // SyncOutput is the global --sync flag: a command writing a new Matroska file
