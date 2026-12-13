@@ -211,8 +211,16 @@ func exitWith(msg string, code int) {
 	} else {
 		fmt.Fprintln(os.Stderr, msg)
 	}
+	for _, undo := range onFatal {
+		undo()
+	}
+	onFatal = nil
 	osExit(code)
 }
+
+// onFatal is what a failing command undoes before it exits, where no defer runs: a file it created for a result
+// it will not have.
+var onFatal []func()
 
 // FatalErr is Fatal with err's message, naming the command that repairs a damaged file when err is one.
 func FatalErr(err error) {

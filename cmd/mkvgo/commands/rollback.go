@@ -76,9 +76,28 @@ func armRollbackDelta(opts *matroska.Options, written **rollbackDelta, path stri
 				path, FormatBytes((*written).Bytes), path)
 		}
 	}
+	closed := false
+	// A run that wrote no delta leaves none: an empty one refused the next run under this name, and restores nothing.
+	onFatal = append(onFatal, func() {
+		if closed {
+			return
+		}
+		closed = true
+		_ = f.Close()
+		if *written == nil {
+			_ = os.Remove(path)
+		}
+	})
 	closeFn = func() {
+		if closed {
+			return
+		}
+		closed = true
 		if err := f.Close(); err != nil {
 			Fatal(fmt.Sprintf("close rollback delta %s: %v", path, err))
+		}
+		if *written == nil {
+			_ = os.Remove(path)
 		}
 	}
 	return printSummary, closeFn
