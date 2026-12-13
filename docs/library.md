@@ -4568,7 +4568,7 @@ case matroska.StrategyTranscode:
   `Reasons` entry pointing at the fallback.
 - `Playability`: the full per-track report.
 - `Analysis`: populated only when `IngestOptions.IncludeAnalysis` is set.
-- `Ladder`: populated only when `Strategy` is `transcode`.
+- `Ladder`: populated only when `Strategy` is `transcode` and the file has a video track (an audio-only file gets no ladder).
 - `Reasons`: a short, human-readable decision trail - one line per decision
   `Ingest` made, in order (target/container resolved, why remux or transcode,
   seek-index status, reindex outcome).

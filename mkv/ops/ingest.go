@@ -69,7 +69,7 @@ type ServingPlan struct {
 	Playability            *PlayabilityReport `json:"playability,omitempty"`
 	// Analysis is populated only when IngestOptions.IncludeAnalysis is set.
 	Analysis *AnalyzeReport `json:"analysis,omitempty"`
-	// Ladder is populated only when Strategy is StrategyTranscode.
+	// Ladder is populated only when Strategy is StrategyTranscode and the file has a video track.
 	Ladder []Rung `json:"ladder,omitempty"`
 	// Reasons is the human-readable decision trail: one short line per
 	// decision Ingest made, in order.
@@ -185,6 +185,11 @@ func Ingest(ctx context.Context, path string, opts IngestOptions) (*ServingPlan,
 			return nil, err
 		}
 		ladder, err := RecommendLadderFor(ctx, path, opts.Options)
+		if errors.Is(err, ErrNoVideo) { // an audio-only file: a ladder is rungs of picture sizes, it has none
+			plan.Reasons = append(plan.Reasons,
+				fmt.Sprintf("the file has no video track and its audio is not carried by any container %q accepts; transcode the audio, no ladder", target.Name))
+			break
+		}
 		if err != nil {
 			return nil, fmt.Errorf("ingest: recommend ladder: %w", err)
 		}
