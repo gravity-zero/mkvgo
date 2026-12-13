@@ -84,12 +84,15 @@ func CmdMux(args []string) {
 	for i := range inputs {
 		inputs[i].FrameRate = rate // a source that states its frame rate keeps its own
 	}
-	err := mkvgo.Mux(cliCtx, matroska.MuxOptions{OutputPath: outPath, Tracks: inputs}, mf.options(inputPaths(inputs)...))
+	opts, dropped := mf.options(inputPaths(inputs)...), 0
+	tell := opts.MP4.OnDrop
+	opts.MP4.OnDrop = func(d mp4.DroppedTrack) { dropped++; tell(d) } // --skip-unsupported: the count is of the tracks written
+	err := mkvgo.Mux(cliCtx, matroska.MuxOptions{OutputPath: outPath, Tracks: inputs}, opts)
 	ClearProgress()
 	if err != nil {
 		FatalErr(FlagWords(err))
 	}
-	fmt.Print(muxedLine(len(inputs), outPath))
+	fmt.Print(muxedLine(len(inputs)-dropped, outPath))
 }
 
 // muxSpec splits a mux input into its file and track ID: file:trackID, or a bare file for its only track (ID 0).
