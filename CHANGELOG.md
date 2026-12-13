@@ -8,7 +8,7 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
-## [Unreleased]
+## [0.76.0] - 2026-12-14
 
 ### Breaking
 
@@ -273,67 +273,3 @@ there are any; an older version moves to its series' file in
   `watermark-segment` and `forensic-segment`, and says which commands take
   an MP4. The README, the guides and the GoDoc are brought in line with the
   commands; the README shows `MuxOptionsFrom` then `Mux` as a whole program.
-
-## [0.75.0] - 2026-12-06
-
-### Breaking
-
-- `EditMetadata` and `EditInPlace` on Matroska now refuse an edit whose
-  callback leaves a track out of `Tracks`; they wrote the file. Remove a
-  track with `RemoveTrack`.
-- `MergeSubtitle` and `MergeASS` given an `Options.FS` look for the subtitle
-  file there and no longer on the local disk.
-- On a Matroska whose timebase is not the millisecond, the bytes written by
-  an operation that rewrites the blocks change: a time is rounded up to the
-  timebase where it was truncated. A millisecond timebase is untouched.
-
-### Added
-
-- `subtitle.ParseASSReader` (and `matroska.ParseASSReader`) parses ASS/SSA
-  from a reader.
-- `subtitle.ReaderToWebVTT` (and `matroska.SubtitleReaderToWebVTT`) converts
-  an SRT, ASS/SSA or WebVTT sidecar from a reader, the file's extension
-  saying the format; content that yields no cue is `ErrNoCues` as for a file.
-- `matroska.MuxOptionsFrom` fills a `MuxOptions` from a file (tracks, title,
-  chapters, attachments, tags): drop, reorder or add tracks and change the
-  metadata there, then `Mux` writes the result once.
-- `TrackInput.IsForced` (a `*bool`) sets or clears a track's forced flag in
-  `Mux` and `AddTrack`, Matroska and MP4; nil keeps the source's.
-- `matroska.Reinterleave` and `mkvgo reinterleave` rewrite a Matroska whose
-  tracks are stored one after the other with its blocks in time order: one
-  read of the file per track, one frame per track in memory.
-- `matroska.FirstVideoFrameAtOrAfter` returns the earliest video frame
-  presented at or after an instant, the frame an accurate seek keeps, from
-  the Cues on Matroska and the sample tables on MP4.
-- `Analyze` reports an audio track's frame sizes (`MinFrameBytes`,
-  `MaxFrameBytes`, `DistinctFrameSizes`, `FrameSizeChanges`,
-  `FirstFrameSizeChangeMs`), on Matroska and MP4.
-- `mkvgo.AudioStartDelays` routes by content; `mp4.AudioStartDelays` reads
-  the edit lists from the moov alone. A track absent from the map was not
-  measured (a fragmented MP4).
-- `mkvgo.StartTimeMs` (and `matroska.StartTimeMs`, `mp4.StartTimeMs`) returns
-  where a file's presentation starts: the earliest first block of a video or
-  audio track on Matroska, the smallest leading empty edit on MP4.
-- `mp4.ReorderDepth` returns the frame reordering depth a video track's H.264
-  or HEVC parameter sets declare, and whether they declare one.
-- `matroska.VideoReorderDepth` returns a file's video reordering depth where
-  the configuration record declares none: from the parameter sets in the
-  first keyframe, else measured on the first 64 frames' order and times.
-
-### Fixed
-
-- `MergeSubtitle` and `MergeASS` on Matroska read the subtitle file through
-  `Options.FS` when one is given, as the source is read: they opened it on
-  the local disk, so a subtitle on a remote source was not found. With an FS,
-  the subtitle file is now looked for there and no longer on the local disk.
-- `EditMetadata` and `EditInPlace` on Matroska refuse an edit whose callback
-  leaves a track out of `Tracks`, removed or renumbered: they wrote a file
-  whose blocks named a track it no longer declared. Use `RemoveTrack`.
-- `Validate` reports blocks naming a track the file does not declare
-  (`blocks-undeclared-track`, a warning per track number, with the count).
-- `Mux`, `Merge` and `AddTrack` refusing a source stored one track after
-  the other now say to rewrite it with `reinterleave`.
-- On a Matroska whose timebase is not the millisecond, an operation that
-  rewrites the blocks (`RemoveTrack`, `Mux`, `Merge`, `Split`, ...) moved every
-  timestamp, duration and cue time back by one millisecond, on each pass. A
-  time now reads back as the millisecond it was written from.
