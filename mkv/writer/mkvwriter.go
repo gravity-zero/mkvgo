@@ -44,7 +44,8 @@ type MKVWriter struct {
 	infoDurMs     int64           // the duration WriteMetadata was given
 	infoWritten   bool
 	attachOpen    func(*mkv.Attachment) (io.Reader, error)
-	clusterBuf    ew // every cluster is assembled here, so its storage is allocated once
+	clusterBuf    ew    // every cluster is assembled here, so its storage is allocated once
+	posErr        error // the first position the output could not tell (pos)
 }
 
 // NewMKVWriter returns a writer that writes a Matroska file to w.
@@ -52,9 +53,23 @@ func NewMKVWriter(w io.WriteSeeker) *MKVWriter {
 	return &MKVWriter{W: w}
 }
 
+// pos is the write position. An output that cannot tell it fails the write: the error is kept, and returned by the
+// method that asked and by every one after it, Finalize included, so no file placed by a wrong position is
+// announced as written.
 func (m *MKVWriter) pos() int64 {
-	p, _ := m.W.Seek(0, io.SeekCurrent)
+	p, err := m.W.Seek(0, io.SeekCurrent)
+	if err != nil && m.posErr == nil {
+		m.posErr = err
+	}
 	return p
+}
+
+// placed is err or, when err is nil, the error of a position the output could not tell.
+func (m *MKVWriter) placed(err error) error {
+	if err == nil {
+		return m.posErr
+	}
+	return err
 }
 
 // RelPos is the write position relative to the start of the Segment's data, the base of every SeekHead and Cues
@@ -66,6 +81,13 @@ func (m *MKVWriter) RelPos() int64 {
 // WriteStart writes the EBML header (DocType "matroska") and opens the Segment, its size left open and room
 // reserved for the SeekHead.
 func (m *MKVWriter) WriteStart() error {
+	if m.posErr != nil {
+		return m.posErr
+	}
+	return m.placed(m.writeStartUnplaced())
+}
+
+func (m *MKVWriter) writeStartUnplaced() error {
 	if err := WriteEBMLHeader(m.W); err != nil {
 		return err
 	}
@@ -75,6 +97,13 @@ func (m *MKVWriter) WriteStart() error {
 // WriteStartWebM is WriteStart with a "webm" DocType header at the given
 // DocTypeVersion (see mkv.WebMDocTypeVersion).
 func (m *MKVWriter) WriteStartWebM(version uint64) error {
+	if m.posErr != nil {
+		return m.posErr
+	}
+	return m.placed(m.writeStartWebMUnplaced(version))
+}
+
+func (m *MKVWriter) writeStartWebMUnplaced(version uint64) error {
 	if err := writeEBMLHeaderDocType(m.W, "webm", version, 2); err != nil {
 		return err
 	}
@@ -98,6 +127,13 @@ const minCueIntervalMs = 500
 // WriteClusterWithCues writes one cluster at clusterTS (milliseconds) and records a cue point for its first video
 // keyframe; in a file without video, for its first block, at most one every 500 ms.
 func (m *MKVWriter) WriteClusterWithCues(clusterTS int64, timecodeScale int64, blocks []mkv.Block) error {
+	if m.posErr != nil {
+		return m.posErr
+	}
+	return m.placed(m.writeClusterWithCuesUnplaced(clusterTS, timecodeScale, blocks))
+}
+
+func (m *MKVWriter) writeClusterWithCuesUnplaced(clusterTS int64, timecodeScale int64, blocks []mkv.Block) error {
 	clusterOffset := m.RelPos()
 
 	// Cue the cluster's first VIDEO keyframe. Every audio block carries the
@@ -147,6 +183,13 @@ func (m *MKVWriter) WriteClusterWithCues(clusterTS int64, timecodeScale int64, b
 // per-track statistics) and records it for the SeekHead, so head-only readers
 // following SeekHead→Tags find it without a cluster scan.
 func (m *MKVWriter) WriteTagsElement(tags []mkv.Tag) error {
+	if m.posErr != nil {
+		return m.posErr
+	}
+	return m.placed(m.writeTagsElementUnplaced(tags))
+}
+
+func (m *MKVWriter) writeTagsElementUnplaced(tags []mkv.Tag) error {
 	if len(tags) == 0 {
 		return nil
 	}
@@ -163,6 +206,13 @@ func (m *MKVWriter) WriteTagsElement(tags []mkv.Tag) error {
 // Finalize writes the Cues, fills the reserved SeekHead with the positions of the top-level elements and seals the
 // Segment size.
 func (m *MKVWriter) Finalize() error {
+	if m.posErr != nil {
+		return m.posErr
+	}
+	return m.placed(m.finalizeUnplaced())
+}
+
+func (m *MKVWriter) finalizeUnplaced() error {
 	if len(m.Cues) > 0 {
 		m.CuesPos = m.RelPos()
 		if err := WriteCues(m.W, m.Cues, m.TimecodeScale); err != nil {
@@ -239,6 +289,13 @@ func (m *MKVWriter) sealSegmentSize(segSize int64) error {
 
 // WriteMetadata writes Info (duration durationMs), Tracks, and the chapters, attachments and tags of c.
 func (m *MKVWriter) WriteMetadata(c *mkv.Container, tracks []mkv.Track, durationMs int64) error {
+	if m.posErr != nil {
+		return m.posErr
+	}
+	return m.placed(m.writeMetadataUnplaced(c, tracks, durationMs))
+}
+
+func (m *MKVWriter) writeMetadataUnplaced(c *mkv.Container, tracks []mkv.Track, durationMs int64) error {
 	m.videoTracks = map[uint64]bool{}
 	for _, t := range tracks {
 		if t.Type == mkv.VideoTrack {
@@ -293,6 +350,13 @@ func (m *MKVWriter) WriteMetadata(c *mkv.Container, tracks []mkv.Track, duration
 // with. A rewrite that would not fit is refused rather than written over what
 // follows.
 func (m *MKVWriter) RestateDuration(durationMs int64) error {
+	if m.posErr != nil {
+		return m.posErr
+	}
+	return m.placed(m.restateDurationUnplaced(durationMs))
+}
+
+func (m *MKVWriter) restateDurationUnplaced(durationMs int64) error {
 	// Nothing was written to rewrite over, or nothing to say. The second case is
 	// an Info that carries NO Duration element - sources that declared none - and
 	// there is no room to add one in place: the output then declares nothing, as
@@ -342,6 +406,13 @@ func (m *MKVWriter) RestateDuration(durationMs int64) error {
 // overflow it, plus two bytes so the leftover can always hold a Void.
 // ReserveChapters is a no-op for an empty list, and so is its counterpart.
 func (m *MKVWriter) ReserveChapters(chapters []mkv.Chapter) error {
+	if m.posErr != nil {
+		return m.posErr
+	}
+	return m.placed(m.reserveChaptersUnplaced(chapters))
+}
+
+func (m *MKVWriter) reserveChaptersUnplaced(chapters []mkv.Chapter) error {
 	if len(chapters) == 0 {
 		return nil
 	}
@@ -365,6 +436,13 @@ func (m *MKVWriter) ReserveChapters(chapters []mkv.Chapter) error {
 // the SeekHead entry is dropped - writing a Chapters element whose EditionEntry
 // holds no atom would put a spec-invalid element at the end of an index.
 func (m *MKVWriter) WriteReservedChapters(chapters []mkv.Chapter) error {
+	if m.posErr != nil {
+		return m.posErr
+	}
+	return m.placed(m.writeReservedChaptersUnplaced(chapters))
+}
+
+func (m *MKVWriter) writeReservedChaptersUnplaced(chapters []mkv.Chapter) error {
 	if m.chaptersSlot == 0 {
 		return nil
 	}
@@ -419,6 +497,13 @@ func (m *MKVWriter) SetAttachmentSource(open func(*mkv.Attachment) (io.Reader, e
 // that was never sized for them, and finding them at all depends on the
 // SeekHead. upper must bound the real list - see ops.contentTagPlan.
 func (m *MKVWriter) ReserveTags(upper []mkv.Tag) error {
+	if m.posErr != nil {
+		return m.posErr
+	}
+	return m.placed(m.reserveTagsUnplaced(upper))
+}
+
+func (m *MKVWriter) reserveTagsUnplaced(upper []mkv.Tag) error {
 	if len(upper) == 0 {
 		return nil
 	}
@@ -438,6 +523,13 @@ func (m *MKVWriter) ReserveTags(upper []mkv.Tag) error {
 // rest of it. A list that does not fit is refused rather than written over what
 // follows.
 func (m *MKVWriter) WriteReservedTags(tags []mkv.Tag) error {
+	if m.posErr != nil {
+		return m.posErr
+	}
+	return m.placed(m.writeReservedTagsUnplaced(tags))
+}
+
+func (m *MKVWriter) writeReservedTagsUnplaced(tags []mkv.Tag) error {
 	if m.tagsSlot == 0 {
 		return nil
 	}
