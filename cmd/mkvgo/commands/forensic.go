@@ -3,7 +3,6 @@ package commands
 import (
 	"fmt"
 	"os"
-	"strconv"
 
 	"github.com/gravity-zero/mkvgo/mp4"
 )
@@ -52,23 +51,24 @@ func CmdForensicSegment(args []string) {
 	case "init":
 		data = plan.InitSegment()
 	default:
-		n, aerr := strconv.Atoi(what)
-		if aerr != nil || n < 1 || n > plan.NumSegments() {
-			Fatal(fmt.Sprintf("resource must be master|playlist|init|N (1..%d), got %q", plan.NumSegments(), what))
+		seg, shared := watermarkResource(what, plan)
+		if seg < 0 {
+			data = shared
+			break
 		}
 		if distinct {
-			d, derr := plan.Distinct(cliCtx, n-1)
+			d, derr := plan.Distinct(cliCtx, seg)
 			if derr != nil {
 				Fatal(derr.Error())
 			}
-			fmt.Printf("segment %d distinct: %v\n", n, d)
+			fmt.Printf("segment %d distinct: %v\n", seg+1, d)
 			return
 		}
-		fromB, serr := watermarkVariant(variant, patternHex, n-1)
+		fromB, serr := watermarkVariant(variant, patternHex, seg)
 		if serr != nil {
 			Fatal(serr.Error())
 		}
-		data, err = plan.Segment(cliCtx, n-1, fromB)
+		data, err = plan.Segment(cliCtx, seg, fromB)
 		if err != nil {
 			FatalErr(err)
 		}

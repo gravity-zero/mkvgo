@@ -250,6 +250,9 @@ there are any; an older version moves to its series' file in
   stayed at the path given, where it read as a result.
 - `mkvgo hls-segment` warns when the resource it built passed over a damaged
   region of its source, and exits `3` under `--exit-damaged`; it said nothing.
+- `watermark-segment` and `forensic-segment` take any name their playlists
+  give (`audio1.m3u8`, `iframe.m3u8`, `seg00001.m4s`); they refused all but
+  `master`, `playlist`, `init` and a segment number.
 - WASM: `openWatermark` and `openForensic` refuse the `encrypt` and `cenc`
   options, which a watermarked plan does not take; they were dropped and the
   segments served clear. The TypeScript wrapper no longer offers them there.

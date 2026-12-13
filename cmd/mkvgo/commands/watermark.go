@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -8,6 +9,35 @@ import (
 
 	"github.com/gravity-zero/mkvgo/mp4"
 )
+
+// watermarkPlan is what watermark-segment and forensic-segment serve from.
+type watermarkPlan interface {
+	NumSegments() int
+	SegmentName(n int) string
+	Resource(ctx context.Context, name string) ([]byte, string, error)
+}
+
+// watermarkResource reads what a watermark command is asked for: a video segment, by its number from 1 or by the
+// name the playlist gives it, returned as its index; or a resource every session shares, by its name, returned as
+// its bytes with index -1.
+func watermarkResource(what string, plan watermarkPlan) (seg int, shared []byte) {
+	if n, err := strconv.Atoi(what); err == nil {
+		if n < 1 || n > plan.NumSegments() {
+			Fatal(fmt.Sprintf("segment %d out of range (1..%d)", n, plan.NumSegments()))
+		}
+		return n - 1, nil
+	}
+	for i := 0; i < plan.NumSegments(); i++ {
+		if plan.SegmentName(i) == what {
+			return i, nil
+		}
+	}
+	data, _, err := plan.Resource(cliCtx, what)
+	if err != nil {
+		Fatal(fmt.Sprintf("%v (a resource is master, playlist, init, a segment number 1..%d, or a name the playlists give)", err, plan.NumSegments()))
+	}
+	return -1, data
+}
 
 // CmdWatermarkSegment serves one resource of a forensic A/B session-watermarking
 // presentation: two GOP-aligned encodes of one title (variant A and B) served as
@@ -51,15 +81,16 @@ func CmdWatermarkSegment(args []string) {
 	case "init":
 		data = plan.InitSegment()
 	default:
-		n, aerr := strconv.Atoi(what)
-		if aerr != nil || n < 1 || n > plan.NumSegments() {
-			Fatal(fmt.Sprintf("resource must be master|playlist|init|N (1..%d), got %q", plan.NumSegments(), what))
+		seg, shared := watermarkResource(what, plan)
+		if seg < 0 {
+			data = shared
+			break
 		}
-		fromB, serr := watermarkVariant(variant, patternHex, n-1)
+		fromB, serr := watermarkVariant(variant, patternHex, seg)
 		if serr != nil {
 			Fatal(serr.Error())
 		}
-		data, err = plan.Segment(cliCtx, n-1, fromB)
+		data, err = plan.Segment(cliCtx, seg, fromB)
 		if err != nil {
 			FatalErr(err)
 		}
