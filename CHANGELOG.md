@@ -137,6 +137,12 @@ there are any; an older version moves to its series' file in
   `.idx`: an output, or its temporary file, that is this `.sub` is refused
   (`mux -f -o a.sub a.idx:1` wrote over it), to Matroska and to MP4. A mux
   that gives up on a damaged first packet closes the readers of the `.sub`.
+  `add-track` of a `.idx` protects its `.sub` the same way.
+- `edit` with a patch that replaces every track of the file still refuses an
+  output whose temporary file is that file: it was removed.
+- `edit --skip-unsupported` to MP4 applies a track's patch to the track it
+  names when a track ahead of it is left out and a track of an MP4 is among
+  the sources: the patch went to the next track of the output.
 - The temporary files of a mux to MP4 are created exclusively as
   `<output>.tracks-<random>.tmp` and `<output>.mdat-<random>.tmp`: a file
   named `<output>.tracks.tmp` or `.mdat.tmp` was written over, then removed.

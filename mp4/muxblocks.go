@@ -424,13 +424,59 @@ func muxMixed(ctx context.Context, opts mkv.MuxOptions, opened map[string]*assem
 		}
 	}
 	// A track dropped (SkipUnsupported) or left without a sample is not in the output, as in RemuxToMP4.
-	kept := inputs[:0]
-	for _, in := range inputs {
+	var kept []muxInput
+	var places []int // the place in opts.Tracks of each track kept
+	for i, in := range inputs {
 		if in.path != "" || in.trak != nil {
-			kept = append(kept, in)
+			kept, places = append(kept, in), append(places, i)
 		}
 	}
+	if len(kept) < len(inputs) && opts.Edit != nil {
+		opts.Edit = editByPlace(opts.Edit, places, m.c.Tracks, len(inputs))
+	}
 	return muxInputs(ctx, opts, opened, kept, tags, cover, o)
+}
+
+// editByPlace is edit for a mux that left tracks out: edit sees every track of MuxOptions.Tracks at its place there,
+// numbered from 1, as when nothing is left out, so what it changes by place or by ID reaches the track it names;
+// what it writes on a track left out (described from planned, when it is there) goes nowhere. places are the places
+// of the tracks kept, in the order the output holds them, of n in all.
+func editByPlace(edit func(*mkv.Container), places []int, planned []mkv.Track, n int) func(*mkv.Container) {
+	return func(c *mkv.Container) {
+		out := c.Tracks
+		if len(out) != len(places) {
+			edit(c)
+			return
+		}
+		view := make([]mkv.Track, n)
+		for i := range view {
+			view[i].ID = uint64(i + 1)
+		}
+		for _, t := range planned {
+			if t.ID >= 1 && t.ID <= uint64(n) {
+				view[t.ID-1] = cloneTrack(&t)
+			}
+		}
+		ids := make([]uint64, len(out))
+		for k, at := range places {
+			ids[k] = out[k].ID
+			view[at] = out[k]
+			view[at].ID = uint64(at + 1)
+		}
+		c.Tracks = view
+		edit(c)
+		if len(c.Tracks) != n {
+			c.Tracks = c.Tracks[:0] // tracks added or removed: refused by the caller, which counts them
+			return
+		}
+		for k, at := range places {
+			out[k] = c.Tracks[at]
+			if out[k].ID == uint64(at+1) {
+				out[k].ID = ids[k] // not renumbered
+			}
+		}
+		c.Tracks = out
+	}
 }
 
 // checkNativeTrack refuses, before the temporary file is written, a track of an MP4/MOV source the sample-copying
