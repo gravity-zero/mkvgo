@@ -263,6 +263,9 @@ there are any; an older version moves to its series' file in
 - `Reindex` and `RetimeTracks` name a file cut inside a cluster as cut
   short, with what rewrites it (`Options.Resync`, `reindex --resync`); they
   said `read cluster body: unexpected EOF`.
+- Two refusals of a mux say what to give: a track its source leaves out
+  names the tracks it takes by their IDs, and an MP4 of subtitles alone asks
+  for an audio or video track from any source, not from an MP4 only.
 - WASM: `openWatermark` and `openForensic` refuse the `encrypt` and `cenc`
   options, which a watermarked plan does not take; they were dropped and the
   segments served clear. The TypeScript wrapper no longer offers them there.

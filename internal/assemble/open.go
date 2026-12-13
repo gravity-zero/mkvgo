@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/gravity-zero/mkvgo/internal/elementary"
@@ -154,8 +155,16 @@ func (s *Opened) Track(id uint64, path string) (*mkv.Track, error) {
 		return nil, fmt.Errorf("%s holds %d tracks: name the one to take by its track ID", shown.Path(path), len(s.Tracks))
 	}
 	if len(s.Dropped) > 0 {
-		return nil, fmt.Errorf("track %d of %s is not one a mux can take (it takes %d, numbered as `mkvgo tracks` lists them); left out: %s",
-			id, shown.Path(path), len(s.Tracks), droppedList(s.Dropped))
+		ids := make([]string, len(s.Tracks))
+		for i := range s.Tracks {
+			ids[i] = strconv.FormatUint(s.Tracks[i].ID, 10)
+		}
+		takes := "it takes none of this file's tracks"
+		if len(ids) > 0 {
+			takes = "it takes track " + strings.Join(ids, ", ") + ", by the IDs `mkvgo tracks` lists"
+		}
+		return nil, fmt.Errorf("track %d of %s is not one a mux can take (%s); left out: %s",
+			id, shown.Path(path), takes, droppedList(s.Dropped))
 	}
 	return nil, fmt.Errorf("track %d not found in %s", id, shown.Path(path))
 }

@@ -133,7 +133,7 @@ func muxNative(ctx context.Context, opts mkv.MuxOptions, opened map[string]*asse
 		inputs = append(inputs, in)
 	}
 	if !media {
-		return errf("mux: an MP4 of subtitle files alone has no track to time it by; give a track of an MP4/MOV source too, or mux to MKV")
+		return errf("mux: an MP4 of subtitle files alone has no track to time it by; give an audio or video track too, from any source, or mux to MKV")
 	}
 	return muxInputs(ctx, opts, opened, inputs, tags, cover, o)
 }
