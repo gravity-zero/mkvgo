@@ -12,6 +12,9 @@ there are any; an older version moves to its series' file in
 
 ### Breaking
 
+- `mkvgo hash` refuses a file whose content no longer matches the hashes it
+  carries, naming the tracks; it replaced them, and `verify` then passed on
+  the changed content. `-f` hashes the file as it is.
 - `MergeSubtitle` and `MergeASS` refuse a subtitle file past 64 MiB, as the
   MP4 side already does; split the file.
 - `Demux` of an MP4 takes and names tracks by `Track.ID`, the ID `tracks`

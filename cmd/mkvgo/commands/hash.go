@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/gravity-zero/mkvgo/matroska"
 	"github.com/gravity-zero/mkvgo/mp4"
@@ -26,6 +27,7 @@ func CmdHash(args []string) {
 		Fatal("mkvgo hashes an MP4 when it writes one, not in place: remux it hashed with mkvgo to-mp4 --hash <in.mkv> <out.mp4>; an edit, split, join or mux of a hashed MP4 stays hashed")
 	}
 	GuardOverwrite(outPath) // "" (in-place) passes through
+	refuseStaleHashes(source)
 
 	err := matroska.WriteContentHashes(cliCtx, source, outPath,
 		matroska.Options{Progress: NewProgressBar()})
@@ -37,6 +39,37 @@ func CmdHash(args []string) {
 		outPath = source
 	}
 	fmt.Printf("content hashes stored → %s (check them anytime with `mkvgo verify`)\n", outPath)
+}
+
+// refuseStaleHashes ends the command on a file whose content no longer matches the hashes it carries: hashing it
+// again would vouch for whatever changed it. -f hashes it as it is; a file never hashed passes.
+func refuseStaleHashes(source string) {
+	if Force {
+		return
+	}
+	c, err := matroska.Open(cliCtx, source, matroska.WithoutAttachmentData())
+	if err != nil {
+		return // the hash itself reports what it cannot read
+	}
+	hashed := false
+	for _, tag := range c.Tags {
+		for _, st := range tag.SimpleTags {
+			hashed = hashed || (st.Name == "CONTENT_SHA256" && st.Value != "")
+		}
+	}
+	if !hashed {
+		return
+	}
+	mismatches, err := matroska.VerifyContentHashes(cliCtx, source, matroska.Options{Progress: NewProgressBar()})
+	ClearProgress()
+	if err != nil || len(mismatches) == 0 {
+		return
+	}
+	lines := make([]string, len(mismatches))
+	for i, m := range mismatches {
+		lines[i] = m.String()
+	}
+	Fatal(fmt.Sprintf("%s no longer matches the hashes it carries, so it changed since it was hashed:\n%s\nhashing it again would vouch for that content: restore the file, or pass -f to hash it as it is", source, strings.Join(lines, "\n")))
 }
 
 // CmdVerify recomputes the per-track content hashes and compares them with the

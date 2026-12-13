@@ -281,7 +281,10 @@ Store each track's content SHA-256 as a `CONTENT_SHA256` tag, making the file
 self-verifying (`mkvgo verify`) - bit rot or transfer corruption is detectable
 with no external checksum file. Without `-o` the tags are written in place
 (instant on mkvgo-written files, which reserve metadata padding; a file with
-no room needs `-o` for a full rewrite). Re-hashing replaces the tags.
+no room needs `-o` for a full rewrite). Re-hashing replaces the tags, but a
+file whose content no longer matches the hashes it carries is refused, exit
+`1`, naming the tracks: new hashes would vouch for whatever changed it.
+`-f` hashes it as it is.
 
 ```
 mkvgo hash <file.mkv> [-o <out.mkv>]
