@@ -191,8 +191,20 @@ func TestMuxRefusesAHybridWavPackBesideItsCorrectionFile(t *testing.T) {
 				mustNil(t, err)
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), c.wvc) || !strings.Contains(err.Error(), "correction") || !strings.Contains(err.Error(), "lost") {
+			if err == nil || !strings.Contains(err.Error(), "correction") || !strings.Contains(err.Error(), "lost") {
 				t.Fatalf("%v; want a refusal that names %s and says its correction would be lost", err, c.wvc)
+			}
+			// The refusal names the correction file: under the name it was written with, or, in a directory that
+			// tells no case apart, under another spelling of it, which there is the same file.
+			written := filepath.Join(dir, c.wvc)
+			at := strings.Index(strings.ToLower(err.Error()), strings.ToLower(written))
+			if at < 0 {
+				t.Fatalf("%v; want a refusal that names %s", err, written)
+			}
+			named, nerr := os.Stat(err.Error()[at : at+len(written)])
+			want, werr := os.Stat(written)
+			if nerr != nil || werr != nil || !os.SameFile(named, want) {
+				t.Fatalf("%v; the file it names is not %s (%v, %v)", err, written, nerr, werr)
 			}
 			if _, serr := os.Stat(out); serr == nil {
 				t.Error("an output was left")

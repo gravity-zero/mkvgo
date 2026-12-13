@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -73,11 +74,23 @@ func TestFailedMP4OutputKeepsTheFileAlreadyThere(t *testing.T) {
 			}
 		})
 	}
-	// A write that succeeds replaces it, under the mode it had.
+	// A write that succeeds replaces it, under the mode it had: 0o640 where the system keeps such a mode, what it
+	// keeps of it elsewhere.
+	_ = os.Remove(dst)
+	if err := os.WriteFile(dst, []byte("the file already there"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	had, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && had.Mode().Perm() != 0o640 {
+		t.Fatalf("the file already there has mode %v, want 0640", had.Mode().Perm())
+	}
 	if err := Mux(ctx, mkv.MuxOptions{OutputPath: dst, Tracks: everyTrackOf(t, mkvSrc)}, Options{FastStart: true}); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := os.Stat(dst); err != nil || st.Size() < 1000 || st.Mode().Perm() != 0o640 {
+	if st, err := os.Stat(dst); err != nil || st.Size() < 1000 || st.Mode().Perm() != had.Mode().Perm() {
 		t.Errorf("after a mux that succeeds: %v, %v", st, err)
 	}
 	onlyFiles(t, dir, "cut.aac", "out.mp4")
