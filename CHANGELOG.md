@@ -38,6 +38,9 @@ there are any; an older version moves to its series' file in
 
 ### Added
 
+- `WatermarkPlan.Resource` and `ForensicPlan.Resource` serve, by name, what
+  every session shares: the audio and subtitle renditions and the I-frame
+  stream their master names, which nothing served.
 - `matroska.Mux` to a `.webm` converts an SRT track to WebVTT, and an ASS/SSA
   track to plain WebVTT under the new `Options.FlattenStyledSubs`
   (`mkvgo mux`/`edit --flatten-subs`); both were refused.

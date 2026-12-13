@@ -25,6 +25,7 @@ package mp4
 import (
 	"bytes"
 	"context"
+	"fmt"
 
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/internal/shown"
@@ -82,6 +83,23 @@ func assertSpliceable(a, b *HLSPlan) error {
 		return errf("watermark variants have different init segments (different decoder configuration): the two encodes must share the same codec/SPS/PPS so their segments are interchangeable")
 	}
 	return nil
+}
+
+// Resource serves, by the name the playlists give it, a resource every session shares: the playlists, the init
+// segments, the audio and subtitle renditions, the I-frame stream (variant A's). A video media segment is not one:
+// Segment and SegmentForPattern serve it from the session's variant.
+func (w *WatermarkPlan) Resource(ctx context.Context, name string) ([]byte, string, error) {
+	return sharedResource(ctx, w.a, name)
+}
+
+// sharedResource is p's resource of that name, a video media segment refused: a watermarked plan serves those by
+// variant.
+func sharedResource(ctx context.Context, p *HLSPlan, name string) ([]byte, string, error) {
+	var n int
+	if _, err := fmt.Sscanf(name, "seg%d.m4s", &n); err == nil && name == p.SegmentName(n-1) {
+		return nil, "", errf("%s is a video segment, served from the session's variant: call Segment or SegmentForPattern with index %d", name, n-1)
+	}
+	return p.Resource(ctx, name)
 }
 
 // NumSegments returns the (shared) media segment count.

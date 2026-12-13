@@ -71,6 +71,13 @@ func PlanForensic(ctx context.Context, src string, opts ...Options) (*ForensicPl
 	return &ForensicPlan{p: p}, nil
 }
 
+// Resource serves, by the name the playlists give it, a resource every session shares: the playlists, the init
+// segments, the audio and subtitle renditions, the I-frame stream. A video media segment is not one: Segment and
+// SegmentForPattern serve it from the session's variant.
+func (f *ForensicPlan) Resource(ctx context.Context, name string) ([]byte, string, error) {
+	return sharedResource(ctx, f.p, name)
+}
+
 // NumSegments returns the media segment count.
 func (f *ForensicPlan) NumSegments() int { return f.p.NumSegments() }
 
