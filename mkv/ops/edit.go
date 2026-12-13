@@ -151,7 +151,7 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	// A file with one more track is not the file it came from (derivedSegmentUID).
 	meta.Info.SegmentUID = derivedSegmentUID(&c.Info, srcPath, "add-track")
 
-	out, err := createOutput(fs, mkv.SyncOutputFrom(opts), dstPath, srcPath, input.SourcePath)
+	out, err := createOutput(fs, mkv.SyncOutputFrom(opts), dstPath, append([]string{srcPath, input.SourcePath}, srcAdd.Reads...)...)
 	if err != nil {
 		return err
 	}

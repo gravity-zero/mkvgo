@@ -467,3 +467,49 @@ func TestMuxToMP4KeepsTheSubOfAVobSubItDrops(t *testing.T) {
 		}
 	}
 }
+
+// TestAddTrackKeepsTheSubOfTheVobSubItAdds: the .sub of a VobSub .idx added as a track is an input of the write like
+// the .idx: an output that is this .sub, or whose temporary file is, is refused and the .sub is whole.
+func TestAddTrackKeepsTheSubOfTheVobSubItAdds(t *testing.T) {
+	ctx := context.Background()
+	data := filepath.Join("internal", "testdata")
+	for _, how := range []string{"the output is the .sub", "the output is a hard link to the .sub", "the temporary file is a hard link to the .sub"} {
+		t.Run(how, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, n := range []string{"vobsub.idx", "vobsub.sub"} {
+				b, err := os.ReadFile(filepath.Join(data, n))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, n), b, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := filesOf(t, dir)
+			sub := filepath.Join(dir, "vobsub.sub")
+			dst := sub
+			switch how {
+			case "the output is a hard link to the .sub":
+				dst = filepath.Join(dir, "out.mkv")
+				if err := os.Link(sub, dst); err != nil {
+					t.Skip(err)
+				}
+			case "the temporary file is a hard link to the .sub":
+				dst = filepath.Join(dir, "out.mkv")
+				if err := os.Link(sub, dst+".mkvgo.tmp"); err != nil {
+					t.Skip(err)
+				}
+			}
+			err := matroska.AddTrack(ctx, filepath.Join(data, "gop2s_aac.mkv"), dst, matroska.TrackInput{SourcePath: filepath.Join(dir, "vobsub.idx"), TrackID: 1})
+			if err == nil {
+				t.Errorf("the write succeeded")
+			}
+			got := filesOf(t, dir)
+			for _, n := range []string{"vobsub.idx", "vobsub.sub"} {
+				if !bytes.Equal(got[n], want[n]) {
+					t.Errorf("after the write (%v), %s holds %d bytes: want its %d bytes, unchanged", err, n, len(got[n]), len(want[n]))
+				}
+			}
+		})
+	}
+}
