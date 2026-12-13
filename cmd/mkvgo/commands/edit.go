@@ -58,6 +58,18 @@ func (p EditPatch) structural() bool {
 	return len(p.Remove) > 0 || len(p.Order) > 0 || len(p.AddTracks) > 0 || p.Attachments != nil
 }
 
+// structuralKeys names the keys of the patch that change what the file holds, as the JSON spells them.
+func (p EditPatch) structuralKeys() []string {
+	var keys []string
+	for key, set := range map[string]bool{"remove": len(p.Remove) > 0, "order": len(p.Order) > 0, "add_tracks": len(p.AddTracks) > 0, "attachments": p.Attachments != nil} {
+		if set {
+			keys = append(keys, strconv.Quote(key))
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
 type TrackPatch struct {
 	ID       uint64  `json:"id"`
 	Language *string `json:"language"`
@@ -443,6 +455,9 @@ MP4: appends a new moov and retires the old one (crash-ordered).`)
 	}
 
 	patch := decodePatch(raw)
+	if keys := patch.structuralKeys(); len(keys) > 0 {
+		FatalUsage(fmt.Sprintf("edit-inplace edits the metadata alone: %s changes what the file holds, which a rewrite does (mkvgo edit %s -o <out> '<json>')", strings.Join(keys, ", "), source))
+	}
 
 	edit := func(c *matroska.Container) { applyPatch(c, patch, isMP4Content(source)) }
 	var err error

@@ -231,6 +231,9 @@ there are any; an older version moves to its series' file in
 - `--strict` of `validate` (`-strict` too), `reindex`, `reindex-inplace` and
   `retime` applies: the flag was read as the global one alone and did nothing
   there, so warnings did not fail `validate -strict`.
+- `edit-inplace` refuses a patch with `remove`, `order`, `add_tracks` or
+  `attachments`, naming `edit`; it answered "edited in-place" and changed
+  nothing.
 - `mkvgo` with no command lists `abr-segment`, `cmaf-mpd`, `cmaf-hls`,
   `watermark-segment` and `forensic-segment`, and says which commands take
   an MP4. The README, the guides and the GoDoc are brought in line with the
