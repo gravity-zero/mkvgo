@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/gravity-zero/mkvgo/matroska"
 )
@@ -83,10 +84,15 @@ func CmdReindex(args []string) {
 	}
 	src, dst := rest[0], rest[1]
 	guardOutput(dst, src)
+	had, _ := os.Stat(dst)
 
 	err := matroska.Reindex(cliCtx, src, dst, opts)
 	ClearProgress()
 	if err != nil {
+		// Reindex leaves the output a verification refused to its caller: at the path asked for it reads as a result.
+		if now, serr := os.Stat(dst); serr == nil && (had == nil || !os.SameFile(had, now)) && os.Remove(dst) == nil {
+			err = fmt.Errorf("%w\nthe refused output %s was removed", err, dst)
+		}
 		FatalErr(err)
 	}
 	rep.Source, rep.Output = src, dst
