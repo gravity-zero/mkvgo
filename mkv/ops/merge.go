@@ -82,7 +82,7 @@ func Merge(ctx context.Context, opts mkv.MergeOptions, extra ...mkv.Options) err
 		Attachments: first.Attachments,
 	}
 
-	return Mux(ctx, muxOpts, extra...)
+	return muxReading(ctx, muxOpts, mergePaths(opts.Inputs), extra...)
 }
 
 // MergeWithSubtitles writes dstPath: basePath with the tracks of extraSources and the SRT file srtPath added as a
@@ -102,6 +102,13 @@ func MergeWithSubtitles(ctx context.Context, basePath, srtPath, dstPath string, 
 	tmpPath := dstPath + ".tmp"
 	if _, err := fs.DoStat(tmpPath); err == nil {
 		return fmt.Errorf("%s already exists and the merge needs it for its temporary file: move it, or write the output elsewhere", shown.Path(tmpPath))
+	}
+	// Each step writes through a temporary file of its own, which no file of the merge may be, whichever step reads it.
+	all := append([]string{basePath, srtPath}, mergePaths(extraSources)...)
+	for _, out := range []string{tmpPath, dstPath} {
+		if err := tempIsInput(fs, out, all); err != nil {
+			return err
+		}
 	}
 	defer func() { _ = fs.DoRemove(tmpPath) }()
 

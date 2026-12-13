@@ -45,6 +45,15 @@ func refuseInput(fs *mkv.FS, dst string, inputs ...string) error {
 	return outguard.Distinct(fs.DoStat, dst, inputs...)
 }
 
+// tempIsInput refuses an output whose temporary file is one of inputs (outfile.TempIsInput), on the OS, where an
+// output is written through one.
+func tempIsInput(fs *mkv.FS, dst string, inputs []string) error {
+	if fs != nil && fs.Create != nil {
+		return nil
+	}
+	return outfile.TempIsInput(fs, dst, inputs)
+}
+
 // sameFile reports whether a and b name one file (internal/outguard).
 func sameFile(fs *mkv.FS, a, b string) bool { return outguard.SameFile(fs.DoStat, a, b) }
 

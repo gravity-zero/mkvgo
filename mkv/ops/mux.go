@@ -25,6 +25,15 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 	if err := oneopt.Check(extra); err != nil {
 		return err
 	}
+	return muxReading(ctx, opts, nil, extra...)
+}
+
+// muxReading is Mux for a caller that read files the mux takes no track from (the input of a merge that gives its
+// title and attachments alone): also names them, inputs the output and its temporary file must not be.
+func muxReading(ctx context.Context, opts mkv.MuxOptions, also []string, extra ...mkv.Options) (err error) {
+	if err := oneopt.Check(extra); err != nil {
+		return err
+	}
 	fs := mkv.FSFrom(extra)
 	// The sources are read before the output is created: a request naming a
 	// missing file or track is refused without emptying whatever already
@@ -85,7 +94,7 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 		}
 	}
 
-	inputs := append(assemble.Inputs(opts.Tracks, opened), attachmentPaths(c.Attachments)...)
+	inputs := append(append(assemble.Inputs(opts.Tracks, opened), attachmentPaths(c.Attachments)...), also...)
 	out, err := createOutput(fs, mkv.SyncOutputFrom(extra), opts.OutputPath, inputs...)
 	if err != nil {
 		return fmt.Errorf("create output: %w", err)
