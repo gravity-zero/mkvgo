@@ -23,7 +23,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	iofs "io/fs"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -1477,13 +1479,16 @@ func leadingDigits(s string) (rest string, ok bool) {
 	return s[n:], n > 0
 }
 
-// refusePackagedSource refuses a source lying in outputDir under a name the packaging writes: it would be written
+// refusePackagedSource refuses a source lying in outputDir under a name the packaging writes, by its path or as a
+// file already there that is the source under another name (a hard link, a symbolic link): it would be written
 // over before, or while, its samples are read.
 func refusePackagedSource(outputDir string, sources ...string) error {
 	dir, err := filepath.Abs(outputDir)
 	if err != nil {
 		return nil
 	}
+	var infos []os.FileInfo
+	var named []string
 	for _, src := range sources {
 		abs, err := filepath.Abs(src)
 		if err != nil {
@@ -1492,8 +1497,52 @@ func refusePackagedSource(outputDir string, sources ...string) error {
 		if rel, err := filepath.Rel(dir, abs); err == nil && isPackagedName(filepath.ToSlash(rel)) {
 			return errf("%s would be written over by the packaging into %s: move it, or package into another directory", shown.Path(src), outputDir)
 		}
+		if st, err := os.Stat(src); err == nil {
+			infos, named = append(infos, st), append(named, src)
+		}
 	}
-	return nil
+	if len(infos) == 0 {
+		return nil
+	}
+	var found error
+	_ = filepath.WalkDir(dir, func(p string, d iofs.DirEntry, err error) error {
+		rel, rerr := filepath.Rel(dir, p)
+		if err != nil || rerr != nil {
+			return nil // what cannot be listed holds nothing this run can tell is the source
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if p != dir && !isPackagedDir(rel) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !isPackagedName(rel) {
+			return nil
+		}
+		st, err := os.Stat(p) // through a symbolic link, to the file a write would reach
+		if err != nil {
+			return nil
+		}
+		for i, src := range infos {
+			if os.SameFile(st, src) {
+				found = errf("%s in %s is %s under another name and would be written over by the packaging: remove it, or package into another directory", rel, outputDir, shown.Path(named[i]))
+				return filepath.SkipAll
+			}
+		}
+		return nil
+	})
+	return found
+}
+
+// isPackagedDir reports whether rel, relative to the output directory, is a directory a packaging pass writes
+// into: an ABR or concat prefix (v<n>, p<n>).
+func isPackagedDir(rel string) bool {
+	if len(rel) == 0 || (rel[0] != 'v' && rel[0] != 'p') {
+		return false
+	}
+	r, ok := leadingDigits(rel[1:])
+	return ok && r == ""
 }
 
 // windowEndIndex is where the window opening at start ends: the first sample at or past segEnd, a video frame tied
