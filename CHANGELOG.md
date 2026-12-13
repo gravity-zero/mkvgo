@@ -143,6 +143,21 @@ there are any; an older version moves to its series' file in
 - `edit --skip-unsupported` to MP4 applies a track's patch to the track it
   names when a track ahead of it is left out and a track of an MP4 is among
   the sources: the patch went to the next track of the output.
+- `merge` and a merge with subtitles refuse a temporary file that would
+  stand where a file they read is (an input that gives no track, the
+  subtitle file, a source in either step): it was removed. `reindex
+  --rollback-delta` refuses a delta named as the output's temporary file.
+- HLS, ABR and concat packaging refuse a file of the output directory that
+  is the source under another name (a hard link, a symbolic link), as
+  `extract-subtitle -format png`, `cmaf-hls` and `cmaf-mpd` do for the
+  files they read: it was written through.
+- The Matroska writer fails a write whose output cannot tell its position:
+  it was taken for 0 and the file announced as written.
+- A temporary file of an HLS packaging or a fast-start MP4 whose close
+  fails is closed once, not again by the cleanup.
+- Opening a Matroska file returns the error of a read its source fails in
+  the Segment walk: it was passed over as damage, the metadata behind it
+  missing without an error. `ebml.ErrMalformed` tells the two apart.
 - The temporary files of a mux to MP4 are created exclusively as
   `<output>.tracks-<random>.tmp` and `<output>.mdat-<random>.tmp`: a file
   named `<output>.tracks.tmp` or `.mdat.tmp` was written over, then removed.
