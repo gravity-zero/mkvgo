@@ -18,10 +18,12 @@ import (
 // OpenMeta opens the MP4 file at path and returns its metadata as a Container:
 // Info (including the title from ©nam), Tracks, Chapters, movie-level Tags
 // (mapped from the iTunes ilst atoms) and DurationMs are populated; Attachments
-// and Cues are left nil (MP4 has no attachment equivalent, and Cues are not
-// built on the metadata path). Only the moov box's headers are read - never
-// the mdat sample data, and never the per-sample tables unless keyframes are
-// requested - so it is fast and bounded regardless of file size.
+// holds the covr cover art when the file has one, and Cues are left nil (not
+// built on the metadata path). Only the moov is read - not the mdat sample
+// data, but for the titles of a QuickTime chapter track and the first sample
+// of a track under InBandColour or DolbyVisionLayer, and never the per-sample
+// tables unless keyframes are requested - so it is fast and bounded regardless
+// of file size.
 //
 // By default the keyframe index is NOT built: that requires expanding the full
 // sample table, which dominates the parse cost on a long movie. Pass

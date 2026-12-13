@@ -63,11 +63,13 @@ for _, t := range c.Tracks {
 
 > **CLI and library are equivalent.** The `-json` output is exactly
 > `json.Marshal` of the library's `*matroska.Container` - same field names and
-> json tags. The CLI only adds three convenience fields the library exposes as
-> *methods* instead of struct fields: `codec_long_name` (`Track.CodecLongName()`),
-> `channel_layout` (`Track.ChannelLayout()`) and `avg_frame_rate`
-> (`Track.AvgFrameRate()`). So `json.Marshal(c)` in your own code yields the
-> identical structure, minus those three derived fields.
+> json tags. The CLI adds, per track, values the library exposes as *methods*
+> instead of struct fields - `codec_name`, `codec_long_name`
+> (`Track.CodecLongName()`), `channel_layout` (`Track.ChannelLayout()`),
+> `avg_frame_rate` (`Track.AvgFrameRate()`), the aspect ratios, the colour
+> names, `hdr_format`, `resolved_language`, `effective_sample_rate` - and the
+> carriage verdicts `to_matroska` / `to_mp4` / `to_hls`. So `json.Marshal(c)` in
+> your own code yields the same structure, minus those derived fields.
 
 ## Index a media library - fast, head-only
 
@@ -131,7 +133,7 @@ c, _ := matroska.OpenMeta(ctx, "video.mkv", matroska.WithInBandColourFallback())
 mkvgo extract-subtitle video.mkv -t 3 -o subs.srt            # text → SRT
 mkvgo extract-subtitle video.mkv -t 3 -o subs.ass -format ass # styled → ASS
 mkvgo extract-subtitle video.mkv -t 3 -o subs.vtt -format vtt # → WebVTT
-mkvgo extract-subtitle video.mkv -t 4 -o subs/ -format png    # bitmap (PGS, VobSub, DVB) → PNGs + cues.json
+mkvgo extract-subtitle video.mkv -t 4 -o subs/ -format png    # bitmap (PGS, VobSub, DVB) → PNGs + cues.json; subs/ must not exist yet (or add -f)
 ```
 
 ```go
@@ -193,9 +195,12 @@ requested, an HTTP handler in one call:
 ```go
 plan, _ := mp4.PlanHLS(ctx, "video.mkv", mp4.Options{SegmentMs: 6000})
 data, mime, _ := plan.Resource(ctx, "seg00042.m4s") // name = what the player requests
+
+// package mkvhttp: ETag, Range, 404 on unknown names
+http.Handle("/hls/", http.StripPrefix("/hls", mkvhttp.Handler(plan)))
 ```
 
-Encrypt (AES-128) and sign URLs:
+Encrypt (AES-128), with key rotation or CENC (URL prefixes and per-URL tokens: `--url-prefix`, `mp4.Options.RewriteURL`, see [streaming.md](streaming.md#securing-delivery)):
 
 ```bash
 mkvgo to-hls video.mkv -o stream/ --aes-key <32-hex> --aes-key-uri https://…/key
@@ -268,9 +273,11 @@ ks, _ := matroska.ExtractKeyframeSample(ctx, "movie.mkv", 750_000) // ms
 
 ---
 
-> The editing and assembly recipes below (add/remove track, merge, split, join,
-> edit) operate on **Matroska**. To apply them to MP4 content, remux it to MKV
-> first (`from-mp4`), operate, then remux back (`to-mp4`) - every step is lossless.
+> The editing and assembly commands below work on MKV/WebM and MP4/MOV alike
+> (`add-track`, `merge` and `join` take sources of one container; `mux` and a
+> structural `edit` take any mix; `merge-subtitle` carries ASS into MKV only).
+> The Go snippets use the Matroska engine; for an MP4 use the `mp4` package, or
+> the root package (`mkvgo.Mux`, `mkvgo.EditInPlace`), which takes either.
 
 ## Add or remove a track
 
@@ -321,6 +328,56 @@ mkvgo join part1.mkv part2.mkv part3.mkv -o full.mkv
 ```go
 err := matroska.Join(ctx, []string{"part1.mkv", "part2.mkv"}, "full.mkv")
 ```
+
+## Change several things in one write
+
+`edit` with `remove` / `order` / `add_tracks` / `attachments` writes the file
+once, as a mux of itself - no intermediate file, whatever the number of
+changes. The output's name picks the container. In Go: `MuxOptionsFrom`, change
+the options, `Mux`.
+
+```bash
+mkvgo edit video.mkv -o out.mkv '{"title":"New Title","remove":[3],"order":[2,1],"add_tracks":[{"file":"subs.srt","language":"fre"}]}'
+```
+
+```go
+import "github.com/gravity-zero/mkvgo"
+
+opts, err := mkvgo.MuxOptionsFrom(ctx, "video.mkv") // every track, title, chapters, tags, attachments
+if err != nil {
+    return err
+}
+// Track 3 goes; name tracks by ID, never by their place in the slice.
+opts.Tracks = slices.DeleteFunc(opts.Tracks, func(t matroska.TrackInput) bool { return t.TrackID == 3 })
+opts.Tracks = append(opts.Tracks, matroska.TrackInput{SourcePath: "subs.srt", Language: "fre"})
+opts.Title = "New Title"
+opts.OutputPath = "out.mkv"
+err = mkvgo.Mux(ctx, opts)
+```
+
+The [README](../README.md#edit-a-file-in-one-write-muxoptionsfrom--mux) has a
+complete program (reorder, flags, cover).
+
+## Demux, then mux back
+
+Each track goes out as the file its codec's tools read; `mux` reads those
+files back.
+
+```bash
+mkvgo demux video.mkv -o tracks/                     # tracks/1.h264, tracks/2.aac, ...
+mkvgo mux -o out.mkv tracks/1.h264 tracks/2.aac      # a raw video that states no frame rate needs --frame-rate
+```
+
+```go
+err := matroska.Demux(ctx, matroska.DemuxOptions{SourcePath: "video.mkv", OutputDir: "tracks/"})
+err = mkvgo.Mux(ctx, matroska.MuxOptions{OutputPath: "out.mkv", Tracks: []matroska.TrackInput{
+    {SourcePath: "tracks/1.h264", IsDefault: true},
+    {SourcePath: "tracks/2.aac", Language: "eng", IsDefault: true},
+}})
+```
+
+A raw stream carries no language, name or flags: give them in the
+`TrackInput` (or `mkvgo edit-track` afterwards).
 
 ## Edit metadata - including instant in-place
 
@@ -383,5 +440,6 @@ c, _ := matroska.OpenMetaWithFS(ctx, "https://nas/movie.mkv", f.Port())
 fmt.Println(c.Tracks, f.BytesFetched()) // head-only: a few KB, whatever the size
 ```
 
-The CLI accepts `http(s)://` URLs on the inspection commands and as a `to-hls`/
-`hls-segment` source directly.
+The CLI accepts `http(s)://` and `s3://bucket/key` sources (credentials from the AWS environment) on the inspection
+commands, `fingerprint`/`playability`/`ladder`/`ingest`, and as the source of `to-mp4`, `from-mp4`, `to-hls`, `to-abr`,
+the segment commands and `serve`.

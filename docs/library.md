@@ -12,7 +12,12 @@ task-first starting point (CLI and Go side by side).
 | `mkv/writer` | `github.com/gravity-zero/mkvgo/mkv/writer` | Write `Container` to MKV bytes |
 | `mkv/ops` | `github.com/gravity-zero/mkvgo/mkv/ops` | High-level operations |
 | `mkv/subtitle` | `github.com/gravity-zero/mkvgo/mkv/subtitle` | SRT/ASS parsing, PGS/VobSub/DVB bitmap decoding |
-| `matroska` | `github.com/gravity-zero/mkvgo/matroska` | Facade -- re-exports everything |
+| `matroska` | `github.com/gravity-zero/mkvgo/matroska` | Facade over the `mkv/*` packages |
+| `mp4` | `github.com/gravity-zero/mkvgo/mp4` | MP4/MOV remux, probe, native editing and HLS/DASH packaging |
+| `mkvgo` | `github.com/gravity-zero/mkvgo` | Entry points that take either container (`Mux`, `MuxOptionsFrom`, `EditInPlace`, `Diagnose`...) |
+| `mkvhttp` | `github.com/gravity-zero/mkvgo/mkvhttp` | `http.Handler` over the on-demand plans |
+| `httpfs` | `github.com/gravity-zero/mkvgo/httpfs` | FS port over HTTP Range |
+| `s3fs` | `github.com/gravity-zero/mkvgo/s3fs` | FS port over S3 |
 | `ebml` | `github.com/gravity-zero/mkvgo/ebml` | Low-level EBML codec |
 
 `matroska` and `mp4` are the entry points for most use cases. The `mkv`, `mkv/reader`, `mkv/writer`, `mkv/ops` and
@@ -156,6 +161,10 @@ var buf bytes.Buffer
 err := writer.Write(&buf, container)
 ```
 
+`writer.Write` writes the metadata only (EBML header, Info, Tracks, Chapters, Attachments, Tags): no Clusters, Cues or
+SeekHead, so the result is not a playable file. To write a file with frames, remux or mux from sources, or use
+`writer.NewStreamWriter`.
+
 ---
 
 ## WebM Output
@@ -214,12 +223,12 @@ Each track's compressed samples are copied verbatim into MP4 sample tables. Supp
 - **Audio:** AAC, Opus, AC-3, E-AC-3, FLAC, MP3, DTS (incl. DTS-HD; carried as `mp4a`/`esds`), ALAC (`alac`, the
   24-byte ALACSpecificConfig), TrueHD (`mlpa`, its `dmlp` from the first access unit's major sync), PCM (under the
   QuickTime entries players read: `sowt` or `twos` for 16-bit mono or stereo up to 65535 Hz, else the version 2 `lpcm`
-  entry, which states any depth from 8 to 64 bits, float, the channel count and the rate; one sample a frame). These
-  last four are
+  entry, which states any depth from 8 to 64 bits, float, the channel count and the rate; one sample a frame). MPEG-4
+  Part 2, ALAC, TrueHD and PCM are
   the codecs `RemuxFromMP4` reads back as they were; HLS and DASH refuse them as before (`codec not supported for MP4`),
   no player of a presentation decoding them. A PCM track is timed by its bytes, frame-exact.
-- **Subtitles:** SRT (`S_TEXT/UTF8`) is carried as `tx3g` timed text. Bitmap/styled formats (PGS, VOBSUB, ASS) are
-  dropped.
+- **Subtitles:** SRT and WebVTT are carried as `tx3g` timed text (see Subtitles below for `NativeWebVTT` and
+  `FlattenStyledSubs`); PGS and VobSub are dropped, and so is ASS without `FlattenStyledSubs`.
 
 By default an unsupported audio/video codec (e.g. MLP, Vorbis) aborts the remux, so the output never silently omits
 content. Set `Options.SkipUnsupported` to drop such tracks instead; each dropped track is reported via `Options.OnDrop`:
@@ -272,7 +281,7 @@ empty sample tables (movie metadata - title and tags - rides on the video init; 
 player downloads the init before its first frame). `Options.SignedCompositionOffsets` writes a reordered video's
 composition offsets signed, with no composition shift and no video edit list (the CMAF `cmf2` form), for players that do
 not apply the video edit list and would show the picture late by the reordering depth; the default keeps non-negative
-offsets and the edit list. See [streaming.md](streaming.md#composition-offsets-and-the-edit-list---signed-offsets). No
+offsets and the edit list. See [streaming.md](streaming.md#composition-offsets-and-the-edit-list-----signed-offsets). No
 transcoding - samples are copied verbatim, so the codec set matches `RemuxToMP4`.
 
 Segments are cut on video keyframes at roughly `Options.SegmentMs` (default 6 s) and each is independently decodable, so
@@ -429,7 +438,7 @@ Two serving-side repairs, nothing written to the source:
   source on a read-only mount. Cache the plan to pay it once. A corrupt
   cluster stream still refuses (repair or salvage first); `mkvgo reindex`
   remains the persistent fix.
-- **`Options.AudioPresentationShift`** (`map[trackNum]ns`, positive = the
+- **`Options.AudioPresentationShift`** (`map[Track.ID]ns`, positive = the
   track's content starts late and is presented earlier - `AudioStartDelays`'
   values plug in directly) - cancels a constant A/V desync in the served
   segments: only the init segment's edit list moves, the samples are copied
@@ -769,7 +778,7 @@ streams as well: `Open` reads its video samples once to find their
 subsamples and frame the `moof` (`senc`, `saiz`, `saio`), then each write
 reads the samples again and encrypts them one at a time - memory bounded by
 the largest sample - skipping the samples before a range. A plan that cannot
-stream (a `FrameConverter`, a custom `Options.FS` without `StreamFromFS`)
+stream (an `Options.DolbyVision` conversion, a track stored compressed, a custom `Options.FS` without `StreamFromFS`)
 serves `Open` from memory and counts it in `Stats().StreamFallbacks`; an encrypted segment
 is never served in the clear, and the pooled buffers that held its plaintext
 go back zeroed. `mkvhttp.Handler` uses `Open` on its own; a write
@@ -982,8 +991,9 @@ vf,  _ := mp4.PlanHLS(ctx, "movie.mkv", mp4.Options{SegmentMs: 6000, KeepTracks:
 vo,  _ := mp4.PlanHLS(ctx, "movie.mkv", mp4.Options{SegmentMs: 6000, KeepTracks: []uint64{1, 4, 9}}) // VO + English subs
 ```
 
-`KeepTracks` restricts a presentation to a subset of the source's Matroska track
-IDs. `PlanHLS`/`RemuxToHLS`/`RemuxToABR` then package only those tracks - the
+`KeepTracks` restricts a presentation to a subset of the source's tracks, by `Track.ID`
+(the Matroska TrackNumber; for an MP4/MOV the track's position 1, 2, ... among the tracks `mp4.OpenMeta` lists, not its
+`tkhd` track ID). `PlanHLS`/`RemuxToHLS`/`RemuxToABR` then package only those tracks - the
 dropped renditions are simply never built, so a self-hosted server serves "VF
 only", "VO + English subs", "clean" (drop a logo/forced track) or a chosen
 camera angle from one file, at zero storage and near-zero latency to switch
@@ -1336,8 +1346,8 @@ DASH MPDs - says the same of a track, from one set of helpers
   Matroska TrackNumber, the MP4 `tkhd` track_ID, `Track.FileTrackID` in the
   probe - a client attribute players ignore (RFC 8216). It is read from the
   file, never assigned: the same whatever mkvgo keeps or drops and whatever
-  its version (an MP4's `Track.ID` is its position among the kept tracks, and
-  shifts when a track mkvgo dropped is kept). An integrator pairs a rendition
+  its version (an MP4's `Track.ID` is its position, 1, 2, ..., among the tracks
+  `mp4.OpenMeta` lists, and shifts when that list changes). An integrator pairs a rendition
   with its own track by it, whatever the `NAME` or the group. `HLSFromCMAF`
   has none: each of its representations is a file of its own. The DASH
   video Representation's `bandwidth` is the video alone.
@@ -1748,9 +1758,12 @@ for _, t := range c.Tracks {
     fmt.Printf("  #%d %s %s %s default=%v\n", t.ID, t.Type, t.Codec, t.Language, t.IsDefault)
 }
 for _, d := range dropped { // cover art / non-media tracks not in c.Tracks
-    fmt.Printf("  dropped #%d %s: %s\n", d.ID, d.Codec, d.Reason)
+    fmt.Printf("  dropped (file track %d) %s: %s\n", d.ID, d.Codec, d.Reason)
 }
 ```
+
+A dropped track's `ID` is the file's own `tkhd` track ID, where a `c.Tracks` entry's `ID` is its position (1, 2, ...) and
+its `FileTrackID` the `tkhd` track ID: match a dropped track against `FileTrackID`, not `ID`.
 
 The second return value lists tracks present in the file but not in `c.Tracks` - cover art / attached pictures and
 non-media tracks (hint, timecode, metadata) - so a probe can account for every stream probers report; it is nil when
@@ -1761,7 +1774,7 @@ channels and rate, picture size), and a protected entry (`encv`/`enca`) is read 
 
 `OpenMetaWithFS(ctx, path, fs)` runs it against a custom filesystem, and `ReadMeta(ctx, r, path)` reads from an
 `io.ReadSeeker` (the `moov` box may sit after the media, so seeking is required). Info, Tracks, Chapters, DurationMs and
-(for MP4) file-level Tags / `Info.Title` are populated; Attachments and Cues are left nil. The probe and `RemuxFromMP4`
+(for MP4) file-level Tags / `Info.Title` are populated; `Attachments` holds the `covr` cover art when the file has one, and Cues are left nil. The probe and `RemuxFromMP4`
 build their metadata from the same code, so they report identical tracks, chapters and duration. Two readings differ
 from a prober's on purpose. The duration is the presentation the file states - an edit list's segments when one is
 present, else the media - and does not add a stream's start offset (a video track whose first frame shows at 0.12 s
@@ -1880,7 +1893,7 @@ the stream whichever copy the source muxer kept.
 // MKV (Open and Read take the same options as OpenMeta)
 c, _ := matroska.OpenMeta(ctx, "video.mkv", matroska.WithInBandColourFallback())
 // MP4
-c, _, _ := mp4.OpenMeta(ctx, "video.mp4", mp4.Options{InBandColour: true})
+mc, _, _ := mp4.OpenMeta(ctx, "video.mp4", mp4.Options{InBandColour: true})
 ```
 
 CLI counterpart: `mkvgo probe -in-band <file>` (also `info`, `tracks`), which shows the colour and `hdr10:` line the
@@ -1916,7 +1929,7 @@ c, _ = matroska.OpenMeta(ctx, "video.mkv", matroska.WithKeyframeWalk())
 ks = c.Keyframes
 
 // MP4: opt-in, since building the sample table dominates the parse on a long movie.
-c, _, err := mp4.OpenMeta(ctx, "video.mp4", mp4.Options{Keyframes: true})
+c, _, err = mp4.OpenMeta(ctx, "video.mp4", mp4.Options{Keyframes: true})
 ks = c.Keyframes
 ```
 
@@ -2430,8 +2443,8 @@ What differs from PGS:
   was only erased reads as a clear.
 
 Both bound what a block can cost, as the PGS decoder does: a picture or a
-region is at most 4096 pixels a side, a DVB block fills and draws at most four
-such planes, an epoch's regions hold at most 16 MiB; past a bound, as on any
+region is at most 4096 pixels a side, a DVB block fills and draws at most two
+such planes (a full-size region and its picture) plus 1 Mi pixels, an epoch's regions hold at most 16 MiB; past a bound, as on any
 malformed block, `Decode` returns an error and the next block is decoded
 normally. A DVB block refused part-way returns, with the error, the sets it
 completed ahead of it and the one it was composing; bytes that are no segment,
@@ -2626,7 +2639,9 @@ err := matroska.Mux(ctx, matroska.MuxOptions{
 ```
 
 Mux writes the metadata you pass (title/chapters/tags/attachments) as-is; it
-does not read any of it from the sources. `MuxingApp`/`WritingApp` in the
+does not read any of it from the sources, but for the cover of an MP4/MOV
+source, kept when `Attachments` is nil (an empty list writes none).
+`MuxOptionsFrom`, below, is what carries a file's own metadata into a mux. `MuxingApp`/`WritingApp` in the
 output are `"mkvgo"`. The output also carries convention per-track
 statistics tags (`BPS`, `DURATION`, `NUMBER_OF_FRAMES`, `NUMBER_OF_BYTES`)
 accumulated during the stream - `WithBitrate()` reads them back head-only.
@@ -2651,16 +2666,42 @@ A refused Edit writes nothing and leaves a file already at the output path untou
 by field name a change an MP4 cannot store (only the title, the tags, the chapters and each track's language, name,
 default and forced flags).
 
-**MuxOptionsFrom** -- start from a file, change several things, write once:
+**MuxOptionsFrom** -- start from a file, change several things, write once. This is the edit session of the library:
+where chaining `RemoveTrack`, `AddTrack`, `AddAttachment` and `EditMetadata` rewrites the media once per call and
+leaves an intermediate file each time, `MuxOptionsFrom` then `Mux` writes the result in one pass.
 
 ```go
-opts, err := matroska.MuxOptionsFrom(ctx, "in.mkv")
-// opts.Tracks: every track of in.mkv, in its order. Drop, reorder, add:
-opts.Tracks = append(opts.Tracks[:2], matroska.TrackInput{SourcePath: "dub.mkv", TrackID: 1, Language: "ara"})
+opts, err := mkvgo.MuxOptionsFrom(ctx, "in.mkv") // or matroska.MuxOptionsFrom / mp4.MuxOptionsFrom
+if err != nil {
+    return err
+}
+// opts.Tracks: every track of in.mkv, in its order. Remove one by its ID (the one `mkvgo tracks` lists):
+opts.Tracks = slices.DeleteFunc(opts.Tracks, func(t matroska.TrackInput) bool { return t.TrackID == 3 })
+// Add tracks from other files, of any kind Mux takes:
+opts.Tracks = append(opts.Tracks,
+    matroska.TrackInput{SourcePath: "dub.mp4", TrackID: 2, Language: "ara", Name: "Arabic"},
+    matroska.TrackInput{SourcePath: "subs.ass", Language: "ara"},
+)
+// Reorder: the output's tracks follow the slice, numbered 1, 2, 3... in that order.
+// Here the last track added moves to the second place:
+last := opts.Tracks[len(opts.Tracks)-1]
+opts.Tracks = slices.Insert(opts.Tracks[:len(opts.Tracks)-1], 1, last)
 opts.Title = "My movie"
-opts.OutputPath = "out.mkv"
-err = matroska.Mux(ctx, opts)
+cover, err := matroska.AttachmentFromFile(ctx, "cover.jpg")
+if err != nil {
+    return err
+}
+opts.Attachments = append(opts.Attachments, cover)
+opts.OutputPath = "out.mkv" // .webm, .mp4 or .mov with mkvgo.Mux: the name picks the container
+err = mkvgo.Mux(ctx, opts)
 ```
+
+Choose tracks by `TrackID` (and `SourcePath`), not by their place in the slice: `opts.Tracks[:2]` keeps whatever the
+first two tracks of the file happen to be and drops every other one without a word, and
+`append(opts.Tracks[:2], ...)` also writes over the rest of the slice it was cut from. The
+[README](../README.md#edit-a-file-in-one-write-muxoptionsfrom--mux) holds this example as a complete program;
+`mkvgo edit` with `remove`, `order`, `add_tracks` or `attachments` is the same mux from the CLI
+([cli.md](cli.md#edit)).
 
 A source of `matroska.Mux` and `AddTrack` is told by its content: a Matroska/WebM file, an MP4/MOV, a text subtitle file
 (SRT, ASS/SSA, WebVTT), one of the files `Demux` writes (ADTS `.aac`, AC-3 `.ac3`, E-AC-3 `.eac3`, MPEG audio
@@ -2721,8 +2762,10 @@ it is asked, a remux what the WebM subset defines.
 
 `MuxOptionsFrom` fills the options that mux the file again as it is: each track with its language, name and default
 flag, the title, the chapters, the attachments (not loaded, copied from the source at write time) and the tags, less the
-statistics and content hash a mux measures for itself. `OutputPath` is left empty. A tag that targets a track you drop
-stays in `opts.Tags`: remove it there. The source is a Matroska/WebM, as every `Mux` source.
+statistics and content hash a mux measures for itself. `OutputPath` is left empty. The forced flag is not in the
+options: `TrackInput.IsForced` stays nil, which keeps the source's. A tag that targets a track you drop
+stays in `opts.Tags`: remove it there. `matroska.MuxOptionsFrom` reads a Matroska/WebM, `mp4.MuxOptionsFrom` an
+MP4/MOV, `mkvgo.MuxOptionsFrom` either.
 
 The root package gives the same pair whatever the container: `mkvgo.MuxOptionsFrom(ctx, "in.mp4")` reads a Matroska/WebM
 or an MP4/MOV, told by its content (`mp4.MuxOptionsFrom` for the latter, which lists the file's cover, its `covr`, as
@@ -2800,6 +2843,9 @@ tracks, not metadata.
 ---
 
 ## Editing
+
+Each operation below reads its source and writes a new file. To make several changes at once - tracks removed, ordered
+and added, attachments, title, chapters, tags - in a single write, use [`MuxOptionsFrom` then `Mux`](#mux--demux).
 
 ### Full rewrite (edit + copy clusters)
 
@@ -2899,7 +2945,7 @@ err = matroska.SetChapters(ctx, "in.mkv", "out.mkv", chaps)
 err := matroska.RemoveTrack(ctx, "in.mkv", "out.mkv", []uint64{3, 4})
 
 // Add a track from another file
-err := matroska.AddTrack(ctx, "in.mkv", "out.mkv", matroska.TrackInput{
+err = matroska.AddTrack(ctx, "in.mkv", "out.mkv", matroska.TrackInput{
     SourcePath: "commentary.mkv",
     TrackID:    1,
     Language:   "eng",
@@ -2928,6 +2974,9 @@ wrong tracks, so seeking lands mid-GOP while every "has an index?" check passes.
 
 ```go
 r, err := ops.CueHealth(ctx, "movie.mkv")
+if err != nil {
+    return err
+}
 if !r.Healthy {
     fmt.Println(r.Reason) // e.g. "the index keys on non-video tracks only (4210 cue(s), no video cue) - ... run mkvgo reindex"
 }
@@ -2940,7 +2989,7 @@ end from its statistics `DURATION` tag when the tag is shown to describe this fi
 as the file, not past the declared duration - else the declared duration), `TailGapMs` (last video cue to that end,
 always reported), `VideoShortfallMs` (picture the track's statistics say is missing from the stream: `NUMBER_OF_FRAMES`
 short of the duration at the frame rate), `Holes` (every hole wider than 30s in file order, tail included when it
-counts, capped at 16 - each a `CueHole{AtMs, GapMs, Content, VideoBlocks, Keyframes}`), `HasVideoTrack`, `Healthy`,
+counts, capped at 16 - each a `CueHole{AtMs, GapMs, Content, VideoBlocks, Keyframes, VideoAbsentMs}`), `HasVideoTrack`, `Healthy`,
 `Reason`. The facade re-exports `matroska.CueHealth`; the CLI is `cue-health` (exit 1 when unhealthy).
 
 `ProbeCueHoles(ctx, path, report)` then looks INSIDE each hole - and nowhere else: one bounded walk per hole over the
@@ -3014,6 +3063,9 @@ truncation or trailing junk. On a healthy file the whole call costs the head plu
 
 ```go
 d, err := ops.Diagnose(ctx, "movie.mkv")
+if err != nil {
+    return err
+}
 for _, f := range d.Findings {
     fmt.Printf("[%s] %s -> %s\n", f.Kind, f.Detail, f.Remedy)
 }
@@ -3378,7 +3430,7 @@ of the always-on read-back verification of every patch.
 
 The facade re-exports it all: `matroska.RetimeTracks` and the same sentinel names.
 
-**MP4/MOV counterpart - `mp4.RetimeTracks`, same signature**: the shift edits each track's presentation through its edit
+**MP4/MOV counterpart - `mp4.RetimeTracks`, same signature over `mp4.Options`**: the shift edits each track's presentation through its edit
 list (`edts`/`elst`) in the moov, the container's native mechanism for exactly this - no block or sample is touched at
 all, so the repair is a few bytes whatever the file size. An empty edit at the head of the track's list is grown, shrunk
 or created, and an empty edit after the media (a pause) stays where it is; track and movie durations follow. File-only
@@ -3416,7 +3468,7 @@ Cluster follows is reported as a `*reader.DamageError` (`errors.Is(err, reader.E
 which the remux paths tolerate by stopping there and report through `Options.OnTruncated`. The source's own failure
 (I/O, a cancelled context, a replaced file) is never taken for damage. `RemuxToMP4` and the full HLS packaging therefore
 refuse a file damaged in its middle instead of delivering its head. The on-demand window walks pass over a damaged
-region when it is short - under `Options.DamageBytes`, 64 MiB by default (`HLSPlanStats.DamageSkips`): the window
+region when it is short - under `mp4.Options.DamageBytes`, 64 MiB by default (`HLSPlanStats.DamageSkips`): the window
 holding its start serves what it read before it - less the block the region cuts, closing on the track's frame duration
 instead of a frame stretched over the hole -, a window whose cue points into it is timed where it starts, the video
 resumes on the first keyframe past the region and the lost stretch serves that keyframe (or the cut window's own opening
@@ -3506,7 +3558,10 @@ sha256 gates the rollback); the in-place path persists its crash journal as the 
 still allows undoing a failure.
 
 ```go
-delta, _ := os.Create("movie.rbd")
+delta, err := os.Create("movie.rbd")
+if err != nil {
+    return err
+}
 defer delta.Close()
 
 err := ops.Reindex(ctx, "movie.mkv", "repaired.mkv", mkv.Options{
@@ -3519,7 +3574,10 @@ err := ops.Reindex(ctx, "movie.mkv", "repaired.mkv", mkv.Options{
 })
 
 // Later, to undo the repair:
-d, _ := os.Open("movie.rbd")
+d, err := os.Open("movie.rbd")
+if err != nil {
+    return err
+}
 defer d.Close()
 err = ops.ApplyRollback(ctx, "repaired.mkv", d, "restored.mkv")
 ```
@@ -3625,8 +3683,9 @@ packet (`BlockCount`); `ClusterCount` and `ClusterTimecodeBackstepMs` are Matros
 
 ## Fingerprint (Content Identity / Dedup)
 
-`ops.Fingerprint` computes a container-independent content identity for a file: a per-track payload SHA-256 (the same
-digest `CompareBlocks` uses to prove a round-trip byte-identical), plus a single `Presentation` hash over all of them.
+`ops.Fingerprint` computes a container-independent content identity for a file: a per-track SHA-256 over each frame's content (a
+compressed track inflated, a stripped header put back; the digest `CompareBlocks` and `CONTENT_SHA256` compute over the
+stored bytes equals it only for a track stored as is), plus a single `Presentation` hash over all of them.
 Two files carrying the same audio/video/subtitle streams fingerprint identically even when their container metadata
 differs (title, muxing app), their tracks are stored in a different order, or one is Matroska/WebM and the other MP4/MOV -
 the use case is cross-container dedup in a media library: detect that a re-encode-free remux, or a re-mux with reordered
@@ -3669,7 +3728,7 @@ for _, tf := range fp.Tracks {
 | --- | --- |
 | `TrackID` | The track's ID (matches `Track.ID`, `TrackStats.TrackID`). |
 | `Type` / `Codec` | The track's type and codec string. |
-| `SHA256` | Hex SHA-256 over the track's frame payloads in decode order - the exact digest `CompareBlocks` computes to prove a lossless round-trip. |
+| `SHA256` | Hex SHA-256 over the track's frame content in decode order, decoded when the track is stored compressed or header-stripped - the digest `CompareBlocks` computes for a track stored as is. |
 
 **Presentation recipe** (reproducible independently of this implementation):
 
@@ -3734,7 +3793,7 @@ sw, err := writer.NewStreamWriter(w, info, tracks) // w is any io.Writer
 if err != nil { return err }
 defer sw.Close()
 
-// A new cluster opens automatically on the first keyframe block.
+// A cluster opens on the first block and on every keyframe block.
 if err := sw.WriteBlock(mkv.Block{
     TrackNumber: 1,
     Timecode:    0,
@@ -3996,6 +4055,7 @@ FS methods and their OS fallbacks:
 | `MkdirAll` | `os.MkdirAll` | Creating output directories |
 | `WriteFile` | `os.WriteFile` | Writing small files (attachments) |
 | `Remove` | `os.Remove` | Cleanup on error |
+| `Rename` | `os.Rename` | Moving a finished `.mkvgo.tmp` output into place |
 
 Without a `Create`, a Matroska operation (`mkv/ops`) writes its output to `<output>.mkvgo.tmp` and renames it into place
 once complete (`Options.SyncOutput` flushes the file and its directory to disk first, so a completed output survives a
@@ -4032,7 +4092,9 @@ mp4Bytes := m.Get("out.mp4")
 
 // Multi-file outputs land in the same map:
 err = mp4.RemuxToHLS(ctx, "in.mkv", "hls", mp4.Options{FS: m.FS()})
-for _, p := range m.Paths() { … }   // hls/master.m3u8, hls/init.mp4, hls/seg00001.m4s, …
+for _, p := range m.Paths() {
+    fmt.Println(p) // hls/master.m3u8, hls/init.mp4, hls/seg00001.m4s, ...
+}
 ```
 
 A file grows by doubling as it is written. When its size is known or can be
@@ -4144,6 +4206,7 @@ fmt.Println(c.Tracks, fs.BytesFetched()) // a window or two, whatever the file s
 | `AccessKey`, `SecretKey`, `SessionToken` | SigV4 credentials. Fall back to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`. |
 | `PathStyle` | `https://<host>/<bucket>/<key>` instead of the default virtual-hosted `https://<bucket>.<host>/<key>`. Needed by some S3-compatible services and by bucket names containing dots. |
 | `WindowSize` | Ranged-fetch granularity in bytes, passed through to `httpfs.Options.WindowSize`. |
+| `RequestTimeout` | Bounds each request, passed through to `httpfs.Options.RequestTimeout`: 0 means 60 s, negative none. |
 | `AllowHTTPSessionToken` | Sends a `SessionToken` to a plain `http://` endpoint, where it crosses the network in clear. Without it, a read through such an endpoint with a session token is refused; a read without a session token is not affected (SigV4 never sends the secret key). |
 
 Signing covers GET/HEAD with an unsigned payload (`x-amz-content-sha256: UNSIGNED-PAYLOAD` -- this package never needs
@@ -4205,7 +4268,11 @@ mux.HandleFunc("/hls/", func(w http.ResponseWriter, r *http.Request) {
     plan, err := current(r.Context())
     if err != nil { http.Error(w, "unavailable", http.StatusServiceUnavailable); return }
     if id != plan.SourceID() { http.Error(w, "gone", http.StatusGone); return }
-    if _, err := plan.Open(r.Context(), name); errors.Is(err, mp4.ErrSourceChanged) {
+    h, err := plan.Open(r.Context(), name)
+    if h != nil {
+        h.Close() // a handle left open holds its window
+    }
+    if errors.Is(err, mp4.ErrSourceChanged) {
         drop(plan) // the next request plans the new file, under a new SourceID
         http.Error(w, "gone", http.StatusGone); return
     }
@@ -4513,7 +4580,9 @@ case matroska.StrategyTranscode:
 
 ## Error Handling
 
-All functions return `error`. No panics, no logging.
+All functions return `error` and never log. The only panics are those of the four constructors that return no error
+(`httpfs.New`, `httpfs.Hybrid`, `mkvhttp.Handler`, `mkvhttp.FileHandler`) on a second `Options` value; their `Checked`
+variants return `mkv.ErrTooManyOptions` instead.
 
 The reader tolerates corrupted bodies: a zeroed or padded region between clusters (seen in some real-world rips), or
 junk between the Segment header and the metadata, does not abort the read -- the parser resyncs to the next valid
@@ -4527,8 +4596,10 @@ the Cues or Tags closing the Segment; a longer run there, and any between two Cl
 walk refuses. Telling those needs a look past the element, which a forward-only source does not allow: `ReadStream` and
 `NewStreamBlockReader` resync on an undecodable header only, and skip a header that decodes by the size it declares.
 `Container.ResyncedBytes` counts what was skipped (0 on a sound file; `Diagnosis.ResyncedBytes` is the same count for
-the head, `resynced_bytes` in JSON): the read succeeded, but a strict rewrite will refuse the file, and `Diagnose`,
-`CueHealth` and `Validate` then name `reindex --resync` instead of the strict reindex in their advice. A live or
+the head, `resynced_bytes` in JSON): the read succeeded, but a strict rewrite will refuse the file, and `Diagnose` (a
+`damaged` finding), `Validate` and `Analyze` (a warning) then add advice naming `reindex --resync`; `CueHealth`'s `Reason` is
+unchanged. A read the source itself fails (an I/O error, a cancelled context) is never taken for damage: its error is
+returned, and `errors.Is(err, ebml.ErrMalformed)` tells bytes that do not decode from a source that failed. A live or
 streamed recording - unknown-size Segment, unknown-size Clusters, no SeekHead, no Cues - reads like any other file: a
 Cluster of unknown size ends at the first element that is not one of its children. A file truncated mid-element after
 the head metadata likewise returns what was parsed (Info + Tracks) rather than failing. A damaged EBML/Segment header
@@ -4540,7 +4611,8 @@ if err != nil {
     // A misnamed .mkv that is actually an MP4-family file reports a typed error,
     // so a caller dispatching by extension can re-route to the mp4 reader.
     if errors.Is(err, matroska.ErrNotMatroska) {
-        return mp4.OpenMeta(ctx, path)
+        c, _, err = mp4.OpenMeta(ctx, path)
+        return err
     }
     // Could be: file not found, invalid EBML, truncated file, etc.
     return fmt.Errorf("open %s: %w", path, err)

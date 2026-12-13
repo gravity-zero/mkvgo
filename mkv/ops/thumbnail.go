@@ -28,9 +28,9 @@ import (
 // KeyframeSample is one extracted video keyframe, decoder-ready.
 type KeyframeSample struct {
 	PtsMs int64  // the keyframe's actual presentation time
-	Codec string // canonical codec ("h264", "hevc", "vp9", "av1")
+	Codec string // canonical codec ("h264", "hevc", "vp8", "vp9", "av1")
 	Ext   string // suggested file extension (".h264", ".hevc", ".ivf")
-	Data  []byte // Annex-B (H.264/HEVC, parameter sets prepended) or IVF (VP9/AV1)
+	Data  []byte // Annex-B (H.264/HEVC, parameter sets prepended) or IVF (VP8/VP9/AV1)
 }
 
 // ExtractKeyframeSample returns the video keyframe nearest atMs (the cued

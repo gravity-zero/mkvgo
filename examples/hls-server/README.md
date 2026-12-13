@@ -1,6 +1,6 @@
 # Example: on-demand HLS + DASH server
 
-A complete, runnable streaming server in ~90 lines. It packages a media file
+A complete, runnable streaming server in one file (~130 lines of code). It packages a media file
 into CMAF **on the fly** with [`mp4.PlanHLS`](../../docs/streaming.md) - nothing
 is pre-generated, and the same segments are served as both HLS and DASH.
 
@@ -30,12 +30,15 @@ The entire integration is the handler:
 
 ```go
 plan, _ := mp4.PlanHLS(ctx, src, opts)          // once per title
+base := "/hls/" + plan.SourceID() + "/"         // versioned: segments cache as immutable
 
-http.HandleFunc("/hls/", func(w, r) {
+mux.HandleFunc(base, func(w, r) {
     name := path.Base(r.URL.Path)               // master.m3u8, seg00042.m4s, sub1.vtt…
-    h, err := plan.Open(r.Context(), name)
+    h, err := plan.Open(r.Context(), name)      // mp4.ErrNoResource -> 404
+    defer h.Close()
     // …Content-Type h.ContentType(), Content-Length h.Size(), then h.WriteTo(ctx, w)
 })
+// /hls/master.m3u8 and /hls/manifest.mpd redirect to base
 ```
 
 `plan.Open(name)` serves whatever a player asks for - playlists, the DASH
@@ -43,7 +46,7 @@ manifest, init segments, media segments, audio renditions, subtitle WebVTT, the
 I-frame playlist - reading only that resource's bytes. Its exact size is known
 before the first byte, and a media segment is written from the source as it
 goes, so a client costs a pooled buffer, never a segment. The bytes are those
-of `plan.Resource(name)`, which returns the resource whole. The plan is
+of `plan.Resource(ctx, name)`, which returns the resource whole. The plan is
 immutable and safe for concurrent requests; a production server caches one plan
 per title (keyed by source URL).
 

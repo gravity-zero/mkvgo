@@ -28,12 +28,12 @@ mkvgo parses files it cannot trust, and reads them from sources it cannot
 trust. In scope:
 
 - **Parsing untrusted input**: Matroska, WebM, EBML, MP4 and fragmented MP4,
-  subtitles (SRT, ASS, WebVTT, PGS) - any panic, hang, out-of-bounds read, or
+  subtitles (SRT, ASS, WebVTT, PGS, VobSub, DVB) - any panic, hang, out-of-bounds read, or
   allocation a few bytes of input can size beyond the documented bounds.
 - **Remote sources**: `httpfs` and `s3fs` - a request to a host the caller did
   not choose, credentials or signed URLs reaching another host or an error
   message, allocations a server's claimed sizes drive.
-- **Serving**: `mkvhttp` and `mkvgo serve` - a path or resource name reaching
+- **Serving**: `mkvhttp`, `mkvgo serve` and `mkvgo serve-growing` - a path or resource name reaching
   outside what was meant to be served, a request that makes the server read or
   hold far more than it serves.
 - **Encryption**: HLS AES-128 and CENC (`cenc`, `cbcs`) packaging - key or IV

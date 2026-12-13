@@ -80,7 +80,9 @@ holds a pooled buffer, never a segment:
 ```go
 http.HandleFunc("/hls/", func(w http.ResponseWriter, r *http.Request) {
     h, err := plan.Open(r.Context(), path.Base(r.URL.Path))
-    if err != nil { http.NotFound(w, r); return }
+    if errors.Is(err, mp4.ErrNoResource) { http.NotFound(w, r); return }
+    if err != nil { http.Error(w, "unavailable", http.StatusInternalServerError); return }
+    defer h.Close() // gives back the window a kept segment holds
     w.Header().Set("Content-Type", h.ContentType())
     w.Header().Set("Content-Length", strconv.FormatInt(h.Size(), 10))
     if _, err := h.WriteTo(r.Context(), w); err != nil { panic(http.ErrAbortHandler) }
@@ -134,17 +136,30 @@ mkvgo serve-growing downloading.mkv -addr :8478 -segment 6
 ```
 ```go
 plan, err := mp4.PlanGrowingHLS(ctx, "downloading.mkv", mp4.Options{SegmentMs: 6000})
-for range time.Tick(time.Second) {
-    added, err := plan.Refresh(ctx)   // scan whatever whole clusters landed
-    if added > 0 {
-        // NumSegments() grew; player poll picks the new EXTINF lines up
-    }
+if err != nil {
+    return err
 }
-// once the downloader signals "done" (or Refresh auto-detects it: a Cues
-// index now parses, or a known-size Segment element's declared end is
-// reached with its last cluster whole):
-if err := plan.Complete(); err != nil {
-    log.Print(err) // a damaged tail: closed on what was published; an unreachable source: still open, call again
+tick := time.NewTicker(time.Second)
+defer tick.Stop()
+for {
+    select {
+    case <-tick.C:
+        added, err := plan.Refresh(ctx) // scan whatever whole clusters landed
+        if err != nil {
+            log.Print(err) // the source could not be read this time: the next tick tries again
+        }
+        if added > 0 {
+            // NumSegments() grew; player poll picks the new EXTINF lines up
+        }
+    case <-downloadDone:
+        // the downloader signals "done" (Refresh also detects it by itself: a Cues
+        // index now parses, or a known-size Segment element's declared end is
+        // reached with its last cluster whole)
+        if err := plan.Complete(); err != nil {
+            log.Print(err) // a damaged tail: closed on what was published; an unreachable source: still open, call again
+        }
+        return nil
+    }
 }
 ```
 

@@ -146,8 +146,8 @@ type TrackEndsReport struct {
 	ShortAudioTrack  uint64 `json:"short_audio_track,omitempty"`
 	// SkippedBytes is how many bytes the walk skipped, from an element it could
 	// not read to the next Cluster it could, to reach the ends it reports: the
-	// damage and any sound media between them, which a resync keeps (Salvage
-	// with DryRun maps the damage itself). 0 when the stretch walked is sound - which says
+	// damage and any sound media between them, which a resync keeps (MapDamage
+	// maps the damage itself). 0 when the stretch walked is sound - which says
 	// nothing of what was not walked (tracks settled by their statistics, or
 	// the file before the tail window). A copy of the file is refused there;
 	// Reindex with Resync repairs it.

@@ -78,7 +78,7 @@ A check that says no exits `1` so it can gate a script (`mkvgo validate f.mkv &&
 Show container info (title, duration, timebase, muxing/writing app).
 
 ```
-mkvgo info [-json] <file.mkv|->
+mkvgo info [-json] <file.mkv|.mp4|->
 ```
 
 `Timebase` (`timecode_scale` in JSON) is the declared TimecodeScale in nanoseconds
@@ -111,7 +111,7 @@ cat video.mkv | mkvgo info -
 List all tracks with codec, language, resolution/channels. On an MP4, a track `from-mp4` would not carry (a sample entry Matroska has no form for, an encrypted track) ends with `[not carried to Matroska: reason]`; `-json` carries `to_matroska` (true or false, per track) and `to_matroska_refusal` (the reason, when false). On a Matroska, the same for the other direction, one field per target since they differ (ASS rides as WebVTT in HLS but has no MP4 form unless flattened; HLS carries one video rendition): `[not carried to MP4: reason]` and `[not carried to HLS: reason]` in text, `to_mp4` / `to_mp4_refusal` and `to_hls` / `to_hls_refusal` in `-json`, the reasons naming the flags (`--flatten-subs`).
 
 ```
-mkvgo tracks [-json] <file.mkv|->
+mkvgo tracks [-json] <file.mkv|.mp4|->
 ```
 
 Pass `-` as the path to read from stdin.
@@ -126,7 +126,7 @@ cat video.mkv | mkvgo tracks -
 List chapters with start/end timestamps.
 
 ```
-mkvgo chapters [-json] <file.mkv|->
+mkvgo chapters [-json] <file.mkv|.mp4|->
 ```
 
 Pass `-` as the path to read from stdin.
@@ -449,7 +449,7 @@ mkvgo extract-subtitle <file.mkv|.mp4|.sup|.idx|.sub> -t <trackID> -o <out> [-fo
 
 | Flag | Description |
 |---|---|
-| `-t` | Track ID to extract (required) |
+| `-t` | Track ID to extract (required for an MKV or MP4; for a `.idx` the language's position, default 1; unused for a `.sup`) |
 | `-o` | Output file path, or directory for `png` and `pgs` (required) |
 | `-format` | Output format: `srt` (default), `ass`, `vtt`, `png` or `pgs` |
 | `-index` | Serve from a `subtitle-index` file instead of walking the source (`-format vtt`, `png` and `pgs`, MKV/WebM only) |
@@ -517,7 +517,7 @@ mkvgo to-vtt subs.fr.srt -o subs.fr.vtt
 
 ## Editing
 
-**MP4/MOV sources** (sniffed from the first bytes) are edited natively by `edit`, `edit-title`, `edit-track`, `edit-inplace`, `set-chapters`, `remove-track`, `add-track`, `mux`, `merge`, `merge-subtitle`, `split` and `join`: samples and sample descriptions are copied byte for byte, only new tables are written, and the output is a fast-start MP4 (an MP4 source with a `.mkv` output name is refused; mixing MP4 and Matroska inputs is refused). What can change on an MP4: the title, the file-level tags (`TITLE`, `ARTIST`, `ALBUM`, `DATE_RELEASED`, `GENRE`, `COMMENT`, `ENCODER`, `COMPOSER`, `DESCRIPTION`), the chapters and each track's `language` (3-letter ISO 639-2), `language_bcp47`, `name`, `is_default`, `is_forced`; anything else is refused by name. `edit-inplace` rewrites the moov alone (crash-ordered: the new moov is appended and synced, then the old one becomes a `free` box), so it is instant whatever the size; `to-mp4 in.mp4 out.mp4` compacts the file again. `edit-track -lang` on an MP4 takes either a 3-letter code (the `mdhd` language) or a BCP-47 tag (an `elng` box, which some players ignore: set both through `edit`). Fragmented and encrypted MP4 are refused. Tracks a split, join or mux does not carry (a timecode track) are reported as `dropped track N (codec): reason` on stderr, and refused by name under `--strict`. A split chains its parts by `org.mkvgo` tags (`SPLIT_UID`, `SPLIT_PREV`), so their join makes a chapter cut at a seam whole again and keeps a cue carried over a cut once; the joined file carries no link. `mux`, `merge`, `add-track` and `merge-subtitle` group the tracks by type (audio, subtitles), as `to-mp4` does. An output written from a hashed MP4 hashes its own tracks, so `verify` passes on it. See [library.md](library.md#editing-mp4mov-natively) for the cut and seam rules.
+**MP4/MOV sources** (sniffed from the first bytes) are edited natively by `edit`, `edit-title`, `edit-track`, `edit-inplace`, `set-chapters`, `remove-track`, `add-track`, `mux`, `merge`, `merge-subtitle`, `split` and `join`: samples and sample descriptions are copied byte for byte, only new tables are written, and the output is a fast-start MP4 (for `edit` of metadata alone, `edit-title`, `edit-track`, `set-chapters`, `remove-track`, `merge-subtitle` and `split`, an MP4 source with a `.mkv` output name is refused; `merge`, `join` and `add-track` refuse inputs that mix MP4 and Matroska; `mux`, and `edit` with `remove`, `order`, `add_tracks` or `attachments`, take any mix, and the output's name picks the container). What can change on an MP4: the title, the file-level tags (`TITLE`, `ARTIST`, `ALBUM`, `DATE_RELEASED`, `GENRE`, `COMMENT`, `ENCODER`, `COMPOSER`, `DESCRIPTION`), the chapters and each track's `language` (3-letter ISO 639-2), `language_bcp47`, `name`, `is_default`, `is_forced`; anything else is refused by name. `edit-inplace` rewrites the moov alone (crash-ordered: the new moov is appended and synced, then the old one becomes a `free` box), so it is instant whatever the size; `to-mp4 in.mp4 out.mp4` compacts the file again. `edit-track -lang` on an MP4 takes either a 3-letter code (the `mdhd` language) or a BCP-47 tag (an `elng` box, which some players ignore: set both through `edit`). Fragmented and encrypted MP4 are refused. Tracks a split, join or mux does not carry (a timecode track) are reported as `dropped track N (codec): reason` on stderr, and refused by name under `--strict`. A split chains its parts by `org.mkvgo` tags (`SPLIT_UID`, `SPLIT_PREV`), so their join makes a chapter cut at a seam whole again and keeps a cue carried over a cut once; the joined file carries no link. `mux`, `merge`, `add-track` and `merge-subtitle` group the tracks by type (audio, subtitles), as `to-mp4` does. An output written from a hashed MP4 hashes its own tracks, so `verify` passes on it. See [library.md](library.md#editing-mp4mov-natively) for the cut and seam rules.
 
 The JSON patch of `edit` and `edit-inplace` refuses a field it does not know and a track ID the file does not have, for both containers.
 
@@ -526,17 +526,18 @@ The JSON patch of `edit` and `edit-inplace` refuses a field it does not know and
 Edit metadata using a JSON patch. Accepts JSON as an argument or `-` for stdin.
 
 ```
-mkvgo edit <file.mkv> -o <out.mkv> '<json>'
-mkvgo edit <file.mkv> -o <out.mkv> -
+mkvgo edit [--skip-unsupported] [--flatten-subs] [--faststart] <file.mkv|.mp4> -o <out> '<json>'
+mkvgo edit [--skip-unsupported] [--flatten-subs] [--faststart] <file.mkv|.mp4> -o <out> -
 ```
 
 | Flag | Description |
 |---|---|
 | `-o` | Output file path (required) |
+| `--skip-unsupported`, `--flatten-subs`, `--faststart` | As for `mux`; used only by a patch that removes, orders or adds |
 
 The JSON is a patch of optional keys. Four edit the metadata - `title`, `tracks` (each `id` with any of `language`, `language_bcp47`, `name`, `is_default`, `is_forced`), `chapters` and `tags` - and only the fields you include change. An unknown key, text after the object or a track ID the file does not have is an error.
 
-Four more keys change what the file holds, and are written in one pass as a mux of the file (`mkvgo.MuxOptionsFrom` then `mkvgo.Mux` in the library): `remove` (track IDs to leave out), `order` (track IDs to put first, in that order; the others follow as the file has them), `add_tracks` (each a `file` and, when it holds several tracks, a `track`, with optional `language`, `name`, `is_default`, `is_forced`; appended after the file's own tracks) and `attachments` (`add`: files to attach, their MIME type sniffed; `remove`: attachment IDs; an MP4 lists its cover as attachment 1, kept, removed or replaced so, and holds one JPEG/PNG cover at most). The track IDs are the source's, as `tracks` lists them, in `tracks`, `remove` and `order` alike. `--skip-unsupported` and `--flatten-subs` act as for `mux`, and an added raw video file that states no frame rate takes a `frame_rate`. An added track comes from any source `mux` takes; the output's name picks the container, as for `mux`.
+Four more keys change what the file holds, and are written in one pass as a mux of the file (`mkvgo.MuxOptionsFrom` then `mkvgo.Mux` in the library): `remove` (track IDs to leave out), `order` (track IDs to put first, in that order; the others follow as the file has them), `add_tracks` (each a `file` and, when it holds several tracks, a `track`, with optional `language`, `name`, `is_default`, `is_forced`; appended after the file's own tracks, and not default unless `is_default` is true, where `mux` keeps the source's flag) and `attachments` (`add`: files to attach, their MIME type sniffed; `remove`: attachment IDs; an MP4 lists its cover as attachment 1, kept, removed or replaced so, and holds one JPEG/PNG cover at most). The track IDs are the source's, as `tracks` lists them, in `tracks`, `remove` and `order` alike. `--skip-unsupported` and `--flatten-subs` act as for `mux`, and an added raw video file that states no frame rate takes a `frame_rate`. An added track comes from any source `mux` takes; the output's name picks the container, as for `mux`.
 
 ```bash
 mkvgo edit video.mkv -o out.mkv '{"title":"New Title"}'
@@ -549,7 +550,7 @@ mkvgo edit video.mkv -o out.mkv '{"remove":[3],"order":[2,1],"add_tracks":[{"fil
 Change the container title. Shortcut for `edit` with title JSON.
 
 ```
-mkvgo edit-title <file.mkv> -o <out.mkv> <title>
+mkvgo edit-title <file.mkv|.mp4> -o <out> <title>
 ```
 
 | Flag | Description |
@@ -565,7 +566,7 @@ mkvgo edit-title video.mkv -o out.mkv "My Video (2024)"
 Edit properties of a specific track.
 
 ```
-mkvgo edit-track <file.mkv> -o <out.mkv> -t <id> [-lang x] [-name x] [-default|-no-default] [-forced|-no-forced]
+mkvgo edit-track <file.mkv|.mp4> -o <out> -t <id> [-lang x] [-name x] [-default|-no-default] [-forced|-no-forced]
 ```
 
 | Flag | Description |
@@ -609,7 +610,7 @@ Replace a file's chapters from an OGM simple-format text file -- the
 understand. Each chapter ends where the next starts.
 
 ```
-mkvgo set-chapters <file.mkv> -o <out.mkv> <chapters.txt>
+mkvgo set-chapters <file.mkv|.mp4> -o <out> <chapters.txt>
 ```
 
 ```
@@ -657,7 +658,7 @@ mkvgo analyze ordered.mkv        # no "Cluster order" line, same frames per trac
 Remove one or more tracks.
 
 ```
-mkvgo remove-track <file.mkv> -o <out.mkv> -t <trackID,...>
+mkvgo remove-track <file.mkv|.mp4> -o <out> -t <trackID,...>
 ```
 
 | Flag | Description |
@@ -714,7 +715,7 @@ mkvgo mux [--frame-rate <fps>] [--skip-unsupported] [--flatten-subs] [--faststar
 | `--flatten-subs` | MP4 or WebM output: carry an ASS/SSA subtitle as plain text, its styling, positioning and karaoke lost (refused without it) |
 | `--faststart` | MP4 output with no MP4/MOV among the sources: write the `moov` box before `mdat`, as `to-mp4 --faststart` does (local sources are read twice, with no temporary file); with an MP4/MOV source the output is fast start either way |
 
-A source is told by its content. To any output: a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT), or an elementary file `demux` writes. To an MP4 output the tracks of an MP4/MOV keep their samples as they are, the others are written as `to-mp4` writes them, an ASS/SSA file and a track `to-mp4` cannot carry are refused, and tags an MP4 cannot store are left out (`--strict` refuses them). To a WebM output an SRT subtitle is converted to WebVTT, an ASS/SSA one too under `--flatten-subs`, a WebVTT one goes as it is, and a bitmap subtitle (PGS, VobSub) is refused. The track IDs are those `mkvgo tracks` lists; a bare `file` takes its only track. Each track keeps the default flag its source gives it. A raw H.264 or HEVC file that lost a keyframe past its head is taken alone only: a note on stderr gives the bytes left out, up to the next keyframe, and says that the pictures after them are advanced by the duration that is missing. With any other track the mux is refused, the file and the byte named.
+A source is told by its content. To any output: a Matroska/WebM, an MP4/MOV, a subtitle file (SRT, ASS/SSA, WebVTT, a PGS `.sup`, a VobSub `.idx` with its `.sub`), or an elementary file `demux` writes. To an MP4 output the tracks of an MP4/MOV keep their samples as they are, the others are written as `to-mp4` writes them, an ASS/SSA file and a track `to-mp4` cannot carry are refused, and tags an MP4 cannot store are left out (`--strict` refuses them). To a WebM output an SRT subtitle is converted to WebVTT, an ASS/SSA one too under `--flatten-subs`, a WebVTT one goes as it is, and a bitmap subtitle (PGS, VobSub) is refused. The track IDs are those `mkvgo tracks` lists; a bare `file` takes its only track. Each track keeps the default flag its source gives it. A raw H.264 or HEVC file that lost a keyframe past its head is taken alone only: a note on stderr gives the bytes left out, up to the next keyframe, and says that the pictures after them are advanced by the duration that is missing. With any other track the mux is refused, the file and the byte named.
 
 ```bash
 mkvgo mux -o output.mkv video.mp4:1 audio_eng.mkv:1 audio_jpn.aac subs.ass
@@ -722,10 +723,10 @@ mkvgo mux -o output.mkv video.mp4:1 audio_eng.mkv:1 audio_jpn.aac subs.ass
 
 ### merge
 
-Combine all tracks from multiple MKV files into one.
+Combine all tracks from several files (all MKV/WebM or all MP4/MOV) into one.
 
 ```
-mkvgo merge -o <out.mkv> <file1.mkv> [<file2.mkv> ...]
+mkvgo merge -o <out.mkv|.mp4> <file1> [<file2> ...]
 ```
 
 | Flag | Description |
@@ -742,16 +743,16 @@ mkvgo merge -o combined.mkv video.mkv audio.mkv subs.mkv
 
 ### merge-subtitle
 
-Inject an external SRT or ASS subtitle file into an MKV.
+Inject an external SRT or ASS subtitle file into an MKV/WebM, or an SRT into an MP4/MOV.
 
 ```
-mkvgo merge-subtitle <file.mkv> -o <out.mkv> <subtitle> [-format srt|ass] [-lang code] [-name text]
+mkvgo merge-subtitle <file.mkv|.mp4> -o <out> <subtitle> [-format srt|ass] [-lang code] [-name text]
 ```
 
 | Flag | Description |
 |---|---|
 | `-o` | Output file path (required) |
-| `-format` | Subtitle format: `srt` or `ass`. Default: detected from the sidecar's extension (`.ass`/`.ssa` → ass, otherwise srt) |
+| `-format` | Subtitle format: `srt` or `ass`. Default: detected from the sidecar's extension (`.ass`/`.ssa` → ass, otherwise srt); an MP4 takes `srt` only |
 | `-lang` | Language code (e.g. `eng`; default `und`) |
 | `-name` | Track name (e.g. `"English"`) |
 
@@ -762,11 +763,11 @@ mkvgo merge-subtitle video.mkv -o out.mkv subs.ass -format ass -lang jpn
 
 ### join
 
-Concatenate multiple MKV files sequentially (same codec/track layout required;
+Concatenate several files sequentially (all MKV/WebM or all MP4/MOV) (same codec/track layout required;
 a track-count, codec or codec-configuration mismatch is an error).
 
 ```
-mkvgo join -o <out.mkv> <file1.mkv> <file2.mkv> ...
+mkvgo join -o <out.mkv|.mp4> <file1> <file2> ...
 ```
 
 | Flag | Description |
@@ -813,10 +814,10 @@ mkvgo join -o full.mkv part1.mkv part2.mkv part3.mkv
 
 ### split
 
-Split an MKV by time ranges or by chapters.
+Split an MKV/WebM or an MP4/MOV by time ranges or by chapters.
 
 ```
-mkvgo split <file.mkv> -o <dir> [-chapters | -range 0-5:00,5:00-0 | -every 6:00] [-pattern name]
+mkvgo split <file.mkv|.mp4> -o <dir> [-chapters | -range 0-5:00,5:00-0 | -every 6:00] [-pattern name]
 ```
 
 | Flag | Description |
@@ -899,12 +900,12 @@ mkvgo cue-health <file.mkv> [-json]
 
 ```bash
 mkvgo cue-health movie.mkv
-# movie.mkv: 40219 cue(s) (3333 video, 36886 non-video, 0 unknown-track), 0:00:00 to 1:15:02
-#   video coverage: worst hole 0:00:02
+# movie.mkv: 40219 cue(s) (3333 video, 36886 non-video, 0 unknown-track), 00:00:00 to 01:15:02
+#   video coverage: worst hole 00:00:02 at 00:41:10
 #   index healthy
 
 mkvgo cue-health broken.mkv
-# broken.mkv: 4210 cue(s) (0 video, 4210 non-video, 0 unknown-track), 0:00:00 to 2:01:14
+# broken.mkv: 4210 cue(s) (0 video, 4210 non-video, 0 unknown-track), 00:00:00 to 02:01:14
 #   index UNHEALTHY: the index keys on non-video tracks only (4210 cue(s), no video cue) - every seek lands mid-GOP: run mkvgo reindex
 ```
 
@@ -1080,7 +1081,7 @@ One honest limit: the recovery is structural, not decode-level. A block whose fr
 
 ### rollback
 
-Reconstruct the pre-repair original from a repaired file and the delta written by `--rollback-delta` (available on `reindex`, `reindex-inplace` and `salvage`). The delta replaces a full backup copy: it contains "copy this range of the repaired file" instructions for everything the repair carried over verbatim (~99.99% of a typical file) plus the literal bytes the repair dropped or rewrote, so it is typically well under 0.1% of the source size.
+Reconstruct the pre-repair original from a repaired file and the delta written by `--rollback-delta` (available on `reindex`, `reindex-inplace`, `salvage` and `retime`). The delta replaces a full backup copy: it contains "copy this range of the repaired file" instructions for everything the repair carried over verbatim (~99.99% of a typical file) plus the literal bytes the repair dropped or rewrote, so it is typically well under 0.1% of the source size.
 
 ```
 mkvgo rollback <repaired.mkv> <delta.rbd> <restored.mkv>
@@ -1102,7 +1103,7 @@ mkvgo rollback repaired.mkv damaged.rbd original-restored.mkv
 Remux an MKV/WebM file to MP4 without transcoding. Compressed samples are copied verbatim. Supported codecs: H.264/HEVC/AV1/VP9/MPEG-4 Part 2 video; AAC/Opus/AC-3/E-AC-3/FLAC/MP3/DTS/ALAC/TrueHD audio and PCM (`sowt`/`twos` for 16-bit mono or stereo, the version 2 `lpcm` entry otherwise, 8 to 64 bits at any rate); `to-hls` (HLS and DASH) refuses MPEG-4 Part 2, ALAC, TrueHD and PCM as before; SRT and WebVTT subtitles (→ tx3g; WebVTT can also be carried natively, see below). Colour/HDR, chapters and B-frame ordering are preserved, along with the movie title (`©nam`), the other global tags (ARTIST/ALBUM/GENRE/… → iTunes `ilst` atoms), per-track names (`hdlr`/`udta/name`) and language - the symmetric counterpart of `from-mp4`.
 
 ```
-mkvgo to-mp4 [--faststart] [--skip-unsupported] [--strict] [--flatten-subs] [--webvtt-native] [--mp3-container-delay] [--hash] <input.mkv> <output.mp4>
+mkvgo to-mp4 [--faststart] [--skip-unsupported] [--strict] [--flatten-subs] [--webvtt-native] [--mp3-container-delay] [--hash] [--dolby-vision 8.1|base] <input.mkv|.mp4> <output.mp4>
 ```
 
 Every track the remux leaves out - an unsupported codec under `--skip-unsupported`, a subtitle MP4 has no form for, an encrypted track - is printed on stderr as `dropped track N (codec): reason`, the exit code staying 0 (from an MP4, `N` is the ID `tracks` lists, followed by `(file track M)` when the file's own track ID differs, and the file's own track ID for a track `tracks` does not list); `--strict` fails the remux by name on any of them, whatever `--skip-unsupported` says. `tracks -json` says ahead of time, per track, whether `to-mp4` carries it (`to_mp4`, `to_mp4_refusal`).
@@ -1137,7 +1138,7 @@ Remux an MP4 file to MKV. Reads H.264/HEVC/AV1/VP9/MPEG-4 Part 2, AAC/MP3/DTS/Op
 mkvgo from-mp4 [--skip-unsupported] [--strict] [--mp3-container-delay] <input.mp4> <output.mkv>
 ```
 
-The one rule of every remux, in both directions: an audio or video track the output cannot carry - here an encrypted one (`encv`/`enca`: mkvgo does not decrypt), a sample entry with no Matroska form (MPEG-H, AC-4, IAMF, AMR, a big-endian float or signed 8-bit PCM), one whose configuration is not what its codec needs - fails the remux by name, and `--skip-unsupported` drops it with a reason and keeps the others; a subtitle track the output cannot carry (TTML `stpp`, VobSub `mp4s`, an encrypted one) never fails the remux and is dropped with its reason. Every dropped track, subtitles and non-media tracks (cover art, timecode) included, is printed on stderr as `dropped track N (codec): reason`, N being the file's own track ID; the exit code stays 0. `--strict` fails the remux by name on any track it would drop, whatever `--skip-unsupported` says, for a caller that wants nothing left out silently. `tracks -json` and `probe -json` say ahead of time, per track, whether `from-mp4` carries it (`to_matroska`) and why not (`to_matroska_refusal`). A fragmented MP4's duration is its `mehd`'s, else the end of its fragments. A source without samples (an initialisation segment) is refused.
+The one rule of every remux, in both directions: an audio or video track the output cannot carry - here an encrypted one (`encv`/`enca`: mkvgo does not decrypt), a sample entry with no Matroska form (MPEG-H, AC-4, IAMF, AMR, a big-endian float or signed 8-bit PCM), one whose configuration is not what its codec needs - fails the remux by name, and `--skip-unsupported` drops it with a reason and keeps the others; a subtitle track the output cannot carry (TTML `stpp`, VobSub `mp4s`, an encrypted one) never fails the remux and is dropped with its reason. Every dropped track, subtitles and non-media tracks (cover art, timecode) included, is printed on stderr as `dropped track N (codec): reason`, N being the ID `tracks` lists, followed by `(file track M)` when the file's own track ID differs, and the file's own track ID alone for a track `tracks` does not list (cover art, timecode); the exit code stays 0. `--strict` fails the remux by name on any track it would drop, whatever `--skip-unsupported` says, for a caller that wants nothing left out silently. `tracks -json` and `probe -json` say ahead of time, per track, whether `from-mp4` carries it (`to_matroska`) and why not (`to_matroska_refusal`). A fragmented MP4's duration is its `mehd`'s, else the end of its fragments. A source without samples (an initialisation segment) is refused.
 
 QuickTime `.mov` files are read too, including the raw-camera/iPhone layout
 (`mdat` first, `moov` at the end, QuickTime v1/v2 sound descriptions).
@@ -1180,7 +1181,7 @@ mkvgo dolby-vision --dolby-vision 8.1 film.p7.mkv film.p81.mkv
 
 A full enhancement layer carries picture detail that neither value keeps: the result plays the base layer, with (`8.1`) or without (`base`) the dynamic metadata. A file with no track the value applies to is refused. A sample that cannot be converted (a damaged RPU, a NAL unit running past its sample) stops the command with the track and the time of that sample, and no output is left. Track statistics tags are measured again on the bytes written.
 
-The same conversion runs while a file is remuxed or packaged, with `--dolby-vision 8.1|base` on `to-mp4`, `from-mp4`, `to-hls` and `hls-segment`: sample sizes, the `dvvC` configuration and the playlist's `SUPPLEMENTAL-CODECS` describe the converted stream. On an on-demand plan the I-frame playlist is not offered for a converted track, a plan over an MP4 source refuses the option (convert that file first), and the master's `BANDWIDTH` and `AVERAGE-BANDWIDTH` stay those of the source, enhancement layer included: `to-hls` measures them on what it wrote. The other commands take no `--dolby-vision`: convert first, then split, join or mux the result.
+The same conversion runs while a file is remuxed or packaged, with `--dolby-vision 8.1|base` on `to-mp4`, `from-mp4` and the HLS packaging commands (`to-hls`, `hls-segment`, `to-abr`, `abr-segment`, `concat-hls`, `concat-segment`, `serve`): sample sizes, the `dvvC` configuration and the playlist's `SUPPLEMENTAL-CODECS` describe the converted stream. On an on-demand plan the I-frame playlist is not offered for a converted track, a plan over an MP4 source refuses the option (convert that file first), and the master's `BANDWIDTH` and `AVERAGE-BANDWIDTH` stay those of the source, enhancement layer included: `to-hls` measures them on what it wrote. The editing commands take no `--dolby-vision`: convert first, then split, join or mux the result.
 
 `info -in-band` and `probe -in-band` say whether a profile 7 track's enhancement layer is a minimal one (`MEL`, nothing lost by dropping it) or a full one (`FEL`), read from the first sample (`enhancement_layer` in JSON).
 
@@ -1196,7 +1197,7 @@ Package a media file - **MKV/WebM or MP4/MOV** (sniffed from the first bytes)
 Text subtitle tracks (SRT, WebVTT, ASS/SSA flattened to plain text) ride as segmented **WebVTT renditions** (`subN.m3u8` + `subN_*.vtt`), declared in the master playlist with their language/name/default/forced flags; bitmap subtitles (PGS/VOBSUB) are dropped with a reason. This is the CMAF "copy rung" of an HLS ladder - the packaging, not the encoding: bitrate variants (real adaptive streaming) still require a transcoder.
 
 ```
-mkvgo to-hls <input.mkv> -o <dir> [-segment 6] [--skip-unsupported] [--strict] [--sub-offset <ms>] [--audio-shift <track>=<ms>] [--chapter-markers] [--no-iframes] [--signed-offsets]
+mkvgo to-hls <input.mkv|.mp4> -o <dir> [-segment 6] [--skip-unsupported] [--strict] [--keep-tracks 1,2 | --keep-lang fre] [--dolby-vision 8.1|base] [--sub-offset <ms>] [--audio-shift <track>=<ms>] [--chapter-markers] [--no-iframes] [--signed-offsets]
 ```
 
 Every track the presentation leaves out - a secondary video track (one video rendition is carried), a bitmap subtitle (PGS, VobSub), an unsupported codec under `--skip-unsupported`, an encrypted track - is printed on stderr as `dropped track N (codec): reason`, the exit code staying 0; `--strict` fails the packaging by name on any of them, whatever `--skip-unsupported` says (`serve` and the ABR commands take the same two flags). `tracks -json` says ahead of time, per track, whether `to-hls` and `serve` carry it (`to_hls`, `to_hls_refusal`).
@@ -1211,7 +1212,7 @@ Every track the presentation leaves out - a secondary video track (one video ren
 | `--audio-shift` | Re-base an audio track in presentation (`track=ms`, repeatable; positive = the track's content starts late and is presented earlier - feed it `diagnose`'s per-track delay). The samples are copied verbatim and the media segments are byte-identical with or without the shift: only the init segment's edit list moves, so a constant A/V desync is cancelled in the served stream without touching the source. Over-shifts clamp to the presentation start. The persistent repair remains `mkvgo retime` |
 | `--chapter-markers` | Opt-in: expose the source's chapters as `EXT-X-DATERANGE` lines in the video media playlist and a chapter `EventStream` in `manifest.mpd` - chapter navigation and ad-insertion cue points, no re-segmentation. See [streaming.md](streaming.md#chapter-markers-and-ad-insertion-points) |
 | `--no-iframes` | Drop the trick-play I-frame stream: no `EXT-X-I-FRAME-STREAM-INF` in the master, no `iframe.m3u8` nor `iframeNNNNN.m4s` written or served (`hls-segment iframe` refuses it). For players that scrub with their own trickplay images. Segments and the other playlists are unchanged. Also on `hls-segment`, `to-abr`, `abr-segment`. See [streaming.md](streaming.md#trick-play-scrubbing) |
-| `--signed-offsets` | Write a reordered video's composition offsets signed, with no composition shift and no video edit list for it: a player that does not apply the edit list presents the picture on time instead of late by the reordering depth. Init and segments both change: one setting per presentation. Also on `hls-segment`, `serve` and `serve-growing`. See [streaming.md](streaming.md#composition-offsets-and-the-edit-list---signed-offsets) |
+| `--signed-offsets` | Write a reordered video's composition offsets signed, with no composition shift and no video edit list for it: a player that does not apply the edit list presents the picture on time instead of late by the reordering depth. Init and segments both change: one setting per presentation. Also on `hls-segment`, `serve` and `serve-growing`. See [streaming.md](streaming.md#composition-offsets-and-the-edit-list-----signed-offsets) |
 
 ```bash
 mkvgo to-hls video.mkv -o stream/
@@ -1325,7 +1326,7 @@ and reading only that window - first-play latency is milliseconds and storage
 cost is zero, whatever the file size.
 
 ```
-mkvgo hls-segment <input.mkv|url> <master|playlist|init|N> [-o out] [-segment 6] [--sub-offset <ms>] [--audio-shift <track>=<ms>] [--synthesize-index] [--chapter-markers] [--no-iframes] [--signed-offsets] [--damage-bytes <n>]
+mkvgo hls-segment <input.mkv|url> <master|playlist|init|N> [-o out] [-segment 6] [--keep-tracks 1,2 | --keep-lang fre] [--dolby-vision 8.1|base] [--sub-offset <ms>] [--audio-shift <track>=<ms>] [--synthesize-index] [--chapter-markers] [--no-iframes] [--signed-offsets] [--damage-bytes <n>]
 ```
 
 Without `-o` the resource goes to stdout (pipe it from a server handler).
@@ -1584,7 +1585,7 @@ mkvgo forensic-segment <src.mkv|mp4> <master|playlist|init|N> [--variant A|B] [-
 ```
 
 - H.264 video only in this version (HEVC signals disposability differently); encryption is refused - encrypt the served bytes at the edge.
-- `--distinct N` prints whether segment N differs across variants instead of emitting bytes.
+- `--distinct`, with a segment number `N` as the resource, prints whether segment N differs across variants instead of emitting bytes.
 
 ```bash
 mkvgo forensic-segment movie.mkv 7 --distinct                     # does segment 7 carry a bit?

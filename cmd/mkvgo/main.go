@@ -192,19 +192,19 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `mkvgo - pure Go MKV/WebM toolkit
+	fmt.Fprintln(os.Stderr, `mkvgo - pure Go Matroska/WebM and MP4/MOV toolkit
 
 Commands:
   info          Show container info (MKV/WebM or MP4)
   tracks        List tracks (MKV/WebM or MP4)
   chapters      List chapters (MKV/WebM or MP4)
   attachments   List attachments
-  demux         Extract tracks to raw streams (MKV/WebM or MP4)
-  mux           Combine tracks into one file (MKV/WebM or MP4)
+  demux         Extract tracks, each as the file its codec's tools read (MKV/WebM or MP4); mux reads them back
+  mux           Combine tracks of any sources into one file (the output's name picks MKV, WebM or MP4)
   remove-track  Remove tracks (MKV/WebM or MP4)
   reinterleave  Rewrite a Matroska with its blocks in time order across the tracks
   add-track     Add a track from another file of the same container
-  edit          Edit metadata from JSON (arg or stdin)
+  edit          Edit metadata, or remove/order/add tracks and attachments in one write, from a JSON patch (MKV/WebM or MP4)
   edit-title    Change the container title (MKV/WebM or MP4)
   edit-track    Edit track properties (lang, name, default, forced; MKV/WebM or MP4)
   extract-attachment  Extract an attachment to file
@@ -237,23 +237,28 @@ Commands:
   retime        Cancel a constant A/V desync in place (MKV: 2 bytes per block, no rewrite; MP4: moov edit list only)
   serve         Serve one file's on-demand HLS plan over HTTP (ETag/Range/Cache-Control), no pre-generation; --direct/--auto serve the raw file for a direct-play client
   serve-growing Play while downloading: serve a still-growing file as HLS (EVENT playlist, VOD once it finishes)
-  to-mp4        Remux an MKV/WebM to MP4 (--faststart, --skip-unsupported, --flatten-subs, --webvtt-native, --mp3-container-delay)
+  to-mp4        Remux an MKV/WebM to MP4, or rewrite an MP4/MOV fast start (--faststart, --skip-unsupported, --flatten-subs, --webvtt-native, --mp3-container-delay)
   from-mp4      Remux an MP4 to MKV (--skip-unsupported, --mp3-container-delay)
   to-webm       Remux an MKV/WebM to WebM (WebM-subset codecs only)
   dolby-vision  Convert a Dolby Vision profile 7 track to profile 8.1 or to
                 its base layer, without re-encoding (output: Matroska)
-  to-hls        Remux an MKV/WebM to fragmented-MP4 HLS (init + segments + m3u8)
+  to-hls        Package an MKV/WebM or MP4/MOV as fragmented-MP4 HLS + DASH (init + segments + m3u8 + mpd)
   hls-segment   Serve one HLS resource on demand (master/playlist/init/N) - no pre-generation
   to-abr        Package pre-encoded quality variants as one multi-variant HLS master (ABR light)
+  abr-segment   Serve one to-abr resource on demand, no pre-generation
   concat-hls    Package several sources as ONE continuous HLS session (no player reload)
   concat-segment  Serve one concat-hls resource on demand, no pre-generation
-extract-frame Extract the video keyframe nearest a time, decoder-ready (thumbnails/scrubbing)
-extract-frames  Write a keyframe-only Matroska stream (one keyframe every -every, or at -at times) for a decoder: trickplay strips in one pass
-analyze       Stream statistics: per-track frame/keyframe counts, bitrate, GOP, duration, cfr/vfr (head-only, no decode; Matroska/WebM only)
-fingerprint   Container-independent content identity hash for cross-format dedup (full read of every track's payload; MKV/WebM or MP4)
-playability   Per-track and overall direct-play/remux/transcode verdict against a target (no probe, no decode)
-ladder        Recommend an ABR ladder from the source's resolution/bitrate/codec (guidance, not a guarantee)
-ingest        One-call serving plan: direct-play, remux-hls (optionally reindexing), or transcode with a ladder
+  cmaf-mpd      Write a DASH manifest over CMAF rungs an external encoder produced
+  cmaf-hls      Write HLS playlists over CMAF rungs an external encoder produced
+  watermark-segment  Serve one resource of an A/B forensic-watermarked stream
+  forensic-segment   Serve one resource of a single-source A/B marked stream (experimental)
+  extract-frame Extract the video keyframe nearest a time, decoder-ready (thumbnails/scrubbing)
+  extract-frames  Write a keyframe-only Matroska stream (one keyframe every -every, or at -at times) for a decoder: trickplay strips in one pass
+  analyze       Stream statistics: per-track frame/keyframe counts, bitrate, GOP, duration, cfr/vfr (no decode; Matroska reads every block header, MP4 its sample tables)
+  fingerprint   Container-independent content identity hash for cross-format dedup (full read of every track's payload; MKV/WebM or MP4)
+  playability   Per-track and overall direct-play/remux/transcode verdict against a target (no probe, no decode)
+  ladder        Recommend an ABR ladder from the source's resolution/bitrate/codec (guidance, not a guarantee)
+  ingest        One-call serving plan: direct-play, remux-hls (optionally reindexing), or transcode with a ladder
 
 Global flags:
   -json, --json Output the report as JSON (info, tracks, chapters, attachments,

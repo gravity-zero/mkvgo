@@ -28,7 +28,7 @@ package mp4
 // served identically whether played standalone or as part of a concatenated
 // session.
 //
-// v1 (this slice) does not support Options.Encrypt or Options.SingleFile, and
+// v1 (this slice) does not support Options.Encrypt, Options.CENC or Options.SingleFile, and
 // emits no combined DASH manifest (DASH shares one SegmentTimeline per
 // AdaptationSet; independent per-part timelines have nothing to share it
 // over, exactly the ABR non-aligned rationale) and no I-frame playlist for

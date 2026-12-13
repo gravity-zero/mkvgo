@@ -362,7 +362,7 @@ type Track struct {
 	// nil otherwise. See ParseDolbyVisionConfig.
 	DolbyVision *DolbyVision `json:"dolby_vision,omitempty"`
 	// FileTrackID is the identifier the source file itself gives the track - the Matroska TrackNumber, the MP4
-	// tkhd track_ID - read, never assigned: unlike ID (an MP4 track's position among the tracks mkvgo keeps), it
+	// tkhd track_ID - read, never assigned: unlike ID (an MP4 track's position among the tracks mp4.OpenMeta lists), it
 	// does not depend on what mkvgo keeps or drops, nor on its version. 0 for a track built in code.
 	FileTrackID uint64 `json:"file_track_id,omitempty"`
 	// BlockAdditionMappings are the track's BlockAdditionMapping elements other than Dolby Vision's (DolbyVision

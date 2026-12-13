@@ -2,7 +2,7 @@
 
 mkvgo compiles to WebAssembly - the whole probe/remux/HLS engine runs
 client-side, in browsers, web workers and Node. Zero dependencies carries over:
-the artifact is **~10.6 MB raw, ~2.8 MB gzipped**, and nothing ever leaves the
+the artifact is **~11.1 MB raw, ~3.0 MB gzipped**, and nothing ever leaves the
 user's machine.
 
 What it enables:
@@ -37,7 +37,7 @@ module. Serving `mkvgo.wasm` with `Content-Encoding: gzip`/`br` and
 
 The module registers a global `MkvGo`; **[`web/mkvgo.ts`](../web/mkvgo.ts)**
 is the typed wrapper around it (copy the file into your project - it has no
-dependencies). Every method returns a Promise and every error is a rejection.
+dependencies). Every method but `version()` returns a Promise and every error is a rejection.
 
 | Method | Input | Result |
 |---|---|---|
@@ -45,8 +45,8 @@ dependencies). Every method returns a Promise and every error is a rejection.
 | `remuxToMP4(input, opts?)` | `Uint8Array` **or `Blob`/`File`** (MKV/WebM) | `{ data: Uint8Array, droppedTracks }` |
 | `remuxFromMP4(input, opts?)` | `Uint8Array` **or `Blob`/`File`** (MP4/MOV) | `{ data, droppedTracks }` (MKV) |
 | `remuxToWebM(input)` | `Uint8Array` **or `Blob`/`File`** (MKV) | `{ data, droppedTracks }` (VP8/VP9/AV1 + Opus/Vorbis only) |
-| `remuxToHLS(input, opts?)` | `Uint8Array` **or `Blob`/`File`** (MKV/WebM) | `{ files: {name → Uint8Array}, droppedTracks }` - `master.m3u8`, `playlist.m3u8`, `init.mp4`, `seg*.m4s`, subtitle renditions |
-| `openHLS(input, opts?)` | `Uint8Array` **or `Blob`/`File`** (ranged reads - no size limit) | on-demand handle: `{ numSegments, resources, resource(name) → {data, contentType}, segment(n), close() }` |
+| `remuxToHLS(input, opts?)` | `Uint8Array` **or `Blob`/`File`** (MKV/WebM or MP4/MOV) | `{ files: {name → Uint8Array}, droppedTracks }` - `master.m3u8`, `playlist.m3u8`, `init.mp4`, `seg*.m4s`, subtitle renditions |
+| `openHLS(input, opts?)` | `Uint8Array` **or `Blob`/`File`** (ranged reads - no size limit) | on-demand handle: `{ numSegments, resources, resource(name) → {data, contentType, sha256}, segment(n), close() }` |
 | `openABR(inputs, opts?)` | array of `Uint8Array`/`Blob`/`File` - pre-encoded quality variants, best first | on-demand ABR handle: `{ numVariants, resources, resource(name) → {data, contentType}, close() }` - `resource("master.m3u8")` or `resource("v2/seg00007.m4s")` |
 | `openConcat(inputs, opts?)` | array of `Uint8Array`/`Blob`/`File` - sources in playback order | on-demand concatenated handle: `{ numParts, resources, resource(name) → {data, contentType}, close() }` - one continuous HLS session over several sources, `resource("master.m3u8")` or `resource("p1/seg00007.m4s")` |
 | `extractSubtitleVTT(input, trackId)` | `Uint8Array` or `Blob`/`File` (MKV or MP4; a Blob is read by ranges, a Uint8Array is copied whole into the wasm memory, a second copy of the file: pass the `File` for anything large) | WebVTT `string`; a Matroska source that stops before its declared end rejects, and the error's `partial` holds the WebVTT of the cues before the cut |
@@ -119,7 +119,7 @@ alone (codec, profile, level, resolution, pixel format/bit depth,
 colour/HDR/Dolby Vision, audio channels/sample rate - no block walk, no
 decode), whether a file plays on `target` as-is (`"direct-play"`), needs only
 a container remux (`"remux"`, with the cheapest container that would work in
-`RemuxContainer`), or needs a real transcode (`"transcode"`) - both per track
+`remux_container`), or needs a real transcode (`"transcode"`) - both per track
 and overall (the worst of any track). `target` defaults to `"mse-generic"`.
 Built-in target names: `"safari"`, `"chrome"` (alias `"chromium-generic"`,
 shared verbatim by `"brave"`, `"opera"`, `"vivaldi"`, `"samsung-internet"` -
@@ -130,8 +130,8 @@ rejects the returned Promise.
 
 ```js
 const p = await MkvGo.playability(file, 'safari')
-console.log(p.OverallVerdict, p.RemuxContainer)         // e.g. "remux", "mp4"
-for (const t of p.Tracks) console.log(t.TrackID, t.Type, t.Verdict, t.Reasons)
+console.log(p.overall_verdict, p.remux_container)       // e.g. "remux", "mp4"
+for (const t of p.tracks) console.log(t.track_id, t.type, t.verdict, t.reasons)
 ```
 
 **`ladder(input, opts?)`** recommends a sensible ABR ladder (resolution +
@@ -142,41 +142,41 @@ never transcodes, so the actual encode is always an external step.
 
 ```js
 const rungs = await MkvGo.ladder(file)
-for (const r of rungs) console.log(r.Label, `${r.Width}x${r.Height}`, `${r.BitrateKbps}kbps`)
+for (const r of rungs) console.log(r.label, `${r.width}x${r.height}`, `${r.bitrate_kbps}kbps`)
 ```
 
 ## Onboarding a file (`ingest`)
 
 **`ingest(input, opts?)`** is the one-call onboarding decision: it composes
 `playability`, `ladder` and a seek-index check into a single `ServingPlan` -
-`Strategy` is `"direct-play"` (serve the source as-is), `"remux-hls"` (package
+`strategy` is `"direct-play"` (serve the source as-is), `"remux-hls"` (package
 on-demand HLS, no transcode - every track's codec is kept) or `"transcode"`
-(at least one track needs a real re-encode; `Ladder` carries the recommended
-rungs for an external encoder). `Reasons` is a short, ordered, human-readable
+(at least one track needs a real re-encode; `ladder` carries the recommended
+rungs for an external encoder). `reasons` is a short, ordered, human-readable
 trail of every decision it made.
 
 ```js
 const plan = await MkvGo.ingest(file, { target: 'safari' })
-console.log(plan.Strategy, plan.SourceContainer, plan.Reasons)
-if (plan.Strategy === 'remux-hls' && plan.NeedsReindex) {
+console.log(plan.strategy, plan.source_container, plan.reasons)
+if (plan.strategy === 'remux-hls' && plan.needs_reindex) {
   // no head-discoverable Cues index yet - see below
 }
 ```
 
 `opts.target` defaults to `"mse-generic"` (same target names as
 `playability`); an unrecognised name rejects. `opts.analyze` also runs
-`analyze` and attaches its report as `plan.Analysis` (forcing a full
+`analyze` and attaches its report as `plan.analysis` (forcing a full
 block-header walk instead of head-only), regardless of the decided strategy.
 
-**This binding is read-only: `Reindex` is always `false`.** When a
+**This binding is read-only: `reindexed` is always `false`.** When a
 `"remux-hls"` decision finds no head-discoverable seek index, the plan sets
-`NeedsReindex: true` and stops there - it never performs the in-place patch
+`needs_reindex: true` and stops there - it never performs the in-place patch
 itself, because a browser `MemFS`/`Blob` has nothing durable to write the
 result back to. In the browser that only ever matters for a `File` picked
 from local disk (nothing else gets ingested this way), so the practical
 answer is: fall back to `remuxToHLS`/`openHLS` as usual, which build the
 seek index they need on the fly without touching the source. A server or the
-CLI - which own real files - run `ops.Ingest(Reindex: true)` (library) or the
+CLI - which own real files - run `matroska.Ingest` with `IngestOptions{Reindex: true}` (library) or the
 `ingest` CLI command for the repairing path.
 
 ## Content identity for dedup (`fingerprint`)
@@ -202,7 +202,7 @@ Unlike `playability`/`ladder`, this is a **FULL read** - every frame payload
 is read and hashed, like `analyze` - so a `Blob`/`File` is read through
 ranged slices to stay memory-bounded rather than head-only, but the cost is
 proportional to the media volume, not just the block-header count.
-Matroska/WebM sources only for now (MP4 support is a follow-up).
+Matroska/WebM and MP4/MOV sources alike (an MP4 hashes as its Matroska remux would).
 
 ## Playing a local file with bounded memory
 
@@ -231,8 +231,8 @@ the DASH `manifest.mpd` (same CMAF segments, two manifests), per-rendition
 playlists/init/segments (video: `init.mp4`/`seg*.m4s`; audio track k:
 `init_ak.mp4`/`seg_ak_*.m4s` - demuxed, so multi-audio selection works), and
 one WebVTT rendition per text subtitle track (`sub1.m3u8` / `sub1.vtt`);
-cover art and global tags ride on the video init segment. The source must
-carry a Cues index (real muxers always write one).
+cover art and global tags ride on the video init segment. A Matroska source needs
+a Cues index (real muxers write one) or `synthesizeIndex: true`; an MP4/MOV needs none.
 
 ## Virtual subtitle resync (`subOffsetMs`)
 
@@ -482,7 +482,7 @@ const { data } = await mkvgo.remuxToMP4(bytes, { fastStart: true })
 
 ## Aborting and streaming
 
-Every method takes `{ signal?: AbortSignal }` in its options - an abort
+Every method but `version()` and `extractSubtitleVTT` takes `{ signal?: AbortSignal }` in its options - an abort
 cancels the in-flight Go work (probe reads, remux, segment builds), which is
 what a React effect cleanup wants. `hlsSegmentStream(plan)` (in `mkvgo.ts`)
 exposes the video rendition as a progressive `ReadableStream<Uint8Array>`  - 

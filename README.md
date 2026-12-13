@@ -10,7 +10,7 @@ Matroska/WebM/MP4, then package them for HLS **and** DASH - all in-process, with
 no external tools, no cgo and zero dependencies.
 
 One static binary (about 13 MB, or an imported Go library, or a WebAssembly
-module of about 10.6 MB that gzips to about 2.8 MB) that inspects media, converts between
+module of about 11.1 MB that gzips to about 3.0 MB) that inspects media, converts between
 containers without re-encoding, and turns a file into a ready-to-stream CMAF
 presentation. It never transcodes: every operation copies the compressed
 samples verbatim.
@@ -47,6 +47,12 @@ Losslessly move content between containers and rework its metadata.
 
 - **Remux** MKV/WebM ↔ MP4/MOV, and MKV → WebM - `-c copy`, no quality loss.
 - **Mux / split / join / merge** tracks; **add / remove** tracks and attachments.
+- **Several changes, one write** - drop, reorder and add tracks, retitle,
+  attach a cover: `mkvgo edit` (or `MuxOptionsFrom` then `Mux` in Go) writes
+  the result once, with no intermediate file. See [Library](#library).
+- **Demux and back** - each track goes out as the file its codec's tools read
+  (ADTS, Annex-B, IVF, Ogg, FLAC, WAV, `.sup`, ...), and `mux` reads those
+  files back.
 - **Subtitles** - extract (SRT/ASS/WebVTT), merge an external sidecar, convert.
 - **Edit metadata** - title, track flags, chapters - including an *instant*
   in-place edit that rewrites only the header, whatever the file size.
@@ -55,6 +61,7 @@ Losslessly move content between containers and rework its metadata.
 ```bash
 mkvgo to-mp4 --faststart video.mkv video.mp4    # progressive MP4, no re-encode
 mkvgo edit-inplace video.mkv '{"title":"…"}'    # instant, no rewrite
+mkvgo edit video.mkv -o out.mkv '{"remove":[3],"add_tracks":[{"file":"dub.mp4","track":2,"language":"ara"}]}'   # one write
 ```
 
 ### 3 · Stream (HLS + DASH)
@@ -95,7 +102,7 @@ The same engine, four ways to reach it:
 | Runtime | What | Where |
 |---|---|---|
 | **CLI** | one static binary, no deps | Linux / macOS / Windows |
-| **Go library** | import the `matroska` / `mp4` packages | your service, in-process |
+| **Go library** | import `mkvgo` (either container), or the `matroska` / `mp4` packages | your service, in-process |
 | **WebAssembly** | probe/remux/package in the browser (bounded memory, any file size) | client-side, no server - [docs/wasm.md](docs/wasm.md) |
 | **Remote (`httpfs`)** | read over HTTP Range - probe a library on S3/HTTP for a few KB/file | any object storage |
 
@@ -112,18 +119,20 @@ memory on hostile input, and continuous fuzzing.
 |---|:---:|:---:|---|:---:|
 | **Matroska** `.mkv` | ✅ | ✅ | MP4, WebM | ✅ |
 | **WebM** `.webm` | ✅ | ✅ (WebM-subset codecs) | MP4, WebM | ✅ |
-| **MP4 / MOV** `.mp4` `.mov` | ✅ | ✅ (no attachments) | MKV, MP4 (fast start) | ✅ |
+| **MP4 / MOV** `.mp4` `.mov` | ✅ | ✅ (one attachment: a cover image) | MKV, MP4 (fast start) | ✅ |
 
 WebM is read and written as Matroska. MP4/MOV is edited natively: metadata in
 place or into a new file, `remove-track`, `split`, `join`, `mux`, `merge`,
 `add-track`, `merge-subtitle` (SRT as timed text) and `retime` copy the samples
 and sample descriptions byte for byte and write only new tables. What MP4 has
-no room for - attachments, styled ASS subtitles - goes through `from-mp4` →
-operate → `to-mp4` (every step lossless). Fragmented MP4 is inspected and
+no room for - attachments other than a cover image, styled ASS subtitles -
+goes through `from-mp4` → operate → `to-mp4` (every step lossless). Fragmented MP4 is inspected and
 packaged directly; to edit one, remux it to a progressive MP4 first.
 
-**Codecs carried** (never converted): H.264 · HEVC · AV1 · VP9 video; AAC ·
-Opus · AC-3 · E-AC-3 · FLAC · MP3 · DTS audio; SRT · WebVTT · ASS/SSA subtitles.
+**Codecs carried** (never converted), the common ones: H.264 · HEVC · AV1 · VP9
+video; AAC · Opus · AC-3 · E-AC-3 · FLAC · MP3 · DTS audio; SRT · WebVTT ·
+ASS/SSA subtitles. A Matroska output carries any track as it is; what an MP4
+or a WebM output takes is listed under [Limitations](#limitations).
 
 ---
 
@@ -134,20 +143,36 @@ $ mkvgo probe video.mkv
 File:        video.mkv
 Title:       Regression Fixture
 Duration:    00:00:06 (6023 ms)
+DocType:     matroska
 MuxingApp:   Lavf60.16.100
+WritingApp:  Lavf60.16.100
 
 Tracks (3):
-  #1  video     h264        lang=und    name=""  320x180
+  #1  video     h264        lang=und    name=""  320x180  codec_private=46 bytes
+        codec_long_name: H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10
         codec: profile="High 4:4:4 Predictive" level=12 pix_fmt=yuv444p scan=progressive field_order=progressive
         colour: unspecified (determined - SDR)
-  #2  audio     aac         lang=fre    name="French"  44100Hz  1ch(mono)  [default]
-  #3  audio     aac         lang=eng    name="English"  44100Hz  1ch(mono)
+  #2  audio     aac         lang=fre    name="French"  44100Hz  1ch(mono)  32bit  [default]  codec_private=5 bytes
+        codec_long_name: AAC (Advanced Audio Coding)
+        codec: profile="LC"
+  #3  audio     aac         lang=eng    name="English"  44100Hz  1ch(mono)  32bit  codec_private=5 bytes
+        codec_long_name: AAC (Advanced Audio Coding)
+        codec: profile="LC"
 
 Keyframes: 6 (first 00:00:00, last 00:00:05)
 
 Chapters (2):
   Chapter One  [00:00:00 - 00:00:03]
   Chapter Two  [00:00:03 - 00:00:06]
+
+Tags (4):
+  ENCODER = "Lavf60.16.100"
+  ENCODER = "Lavc60.31.102 libx264"
+  DURATION = "00:00:06.000000000"
+  ENCODER = "Lavc60.31.102 aac"
+  DURATION = "00:00:06.023000000"
+  ENCODER = "Lavc60.31.102 aac"
+  DURATION = "00:00:06.023000000"
 ```
 
 Add `-json` to any inspection command for machine-readable output.
@@ -188,18 +213,18 @@ mkvgo <command> [options]      # global: -json, -f/--force, --version
 | | `track-ends` | Where each track's content really ends: picture end and audio shortfall |
 | | `playability` · `ladder` | Direct-play verdict per client target / recommended ABR rungs capped at the source |
 | | `ingest` | One-call serving plan for a file: direct-play, remux to HLS, or transcode |
-| **Extract** | `demux` | Extract tracks to raw streams (MKV/WebM or MP4) |
+| **Extract** | `demux` | Extract tracks, each as the file its codec's tools read (ADTS, Annex-B, IVF, Ogg, WAV...), which `mux` reads back - MKV/WebM or MP4 |
 | | `extract-subtitle` · `to-vtt` | Subtitle track → SRT/ASS/WebVTT, or a bitmap track (PGS, VobSub, DVB) → PNGs + manifest; external sidecar → WebVTT, or a `.sup`/`.idx`+`.sub` → PNGs + manifest |
 | | `extract-attachment` · `add-attachment` · `remove-attachment` | Manage attachments (MIME sniffed) |
 | | `extract-frame` | Keyframe nearest a time, decoder-ready - thumbnail/storyboard pipelines |
 | | `extract-frames` | Keyframe-only Matroska stream (every N seconds or at given times) |
 | | `subtitle-index` | Record where every subtitle block sits, so later extractions seek instead of walking the file |
-| **Edit** | `edit` · `edit-title` · `edit-track` | Edit metadata (from JSON, or targeted flags) - MKV/WebM and MP4/MOV |
+| **Edit** | `edit` · `edit-title` · `edit-track` | Edit metadata (from JSON, or targeted flags) - MKV/WebM and MP4/MOV; `edit` also removes, orders and adds tracks and attachments, all in one write |
 | | `edit-inplace` | Edit metadata without rewriting the media - instant (MKV: header patch; MP4: crash-ordered moov swap) |
 | | `set-chapters` · `extract-chapters` | Import/export chapters as OGM text (the standard chapter interchange format) |
 | | `remove-track` · `add-track` | Remove / add a track |
 | | `reinterleave` | Put a file stored one track after the other back in time order |
-| **Assemble** | `mux` · `merge` · `join` | Combine tracks / files |
+| **Assemble** | `mux` · `merge` · `join` | Combine tracks / files; `mux` takes Matroska, MP4, elementary streams and subtitle files alike, and the output's name picks the container |
 | | `merge-subtitle` | Inject an external SRT/ASS |
 | | `split` | Split by time ranges, chapters or fixed duration (`-every`) |
 | **Index & repair** | `reindex` · `reindex-inplace` | Rebuild the seek index (Cues) - verified copy, or in-place patch (crash-safe journal, file-only permission) |
@@ -222,9 +247,122 @@ Full CLI reference: **[docs/cli.md](docs/cli.md)**
 ## Library
 
 ```go
+import "github.com/gravity-zero/mkvgo"          // entry points that take either container
 import "github.com/gravity-zero/mkvgo/matroska" // MKV/WebM facade
 import "github.com/gravity-zero/mkvgo/mp4"       // MP4 remux/probe + streaming
 ```
+
+### Edit a file in one write: `MuxOptionsFrom` → `Mux`
+
+`MuxOptionsFrom` reads what a file holds (tracks, title, chapters, tags,
+attachments) into a `MuxOptions`. Change it as plain Go data, then `Mux` writes
+the result **once**: no chained operations, no intermediate files, whatever the
+number of changes.
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"slices"
+
+	"github.com/gravity-zero/mkvgo"
+	"github.com/gravity-zero/mkvgo/matroska"
+)
+
+func main() {
+	ctx := context.Background()
+
+	// What in.mkv holds, as mux options: every track, the title, chapters, tags and attachments.
+	opts, err := mkvgo.MuxOptionsFrom(ctx, "in.mkv")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	opts.Title = "My movie"
+
+	// Remove track 3. A track is named by its ID, the one `mkvgo tracks` lists, never by its place in the slice.
+	opts.Tracks = slices.DeleteFunc(opts.Tracks, func(t matroska.TrackInput) bool { return t.TrackID == 3 })
+
+	// Add tracks from other files: another container, a subtitle file, a raw stream.
+	opts.Tracks = append(opts.Tracks,
+		matroska.TrackInput{SourcePath: "dub.mp4", TrackID: 2, Language: "ara", Name: "Arabic"},
+		matroska.TrackInput{SourcePath: "subs.ass", Language: "ara", Name: "Full dialogue"},
+		matroska.TrackInput{SourcePath: "commentary.aac", Language: "eng", Name: "Commentary"},
+	)
+
+	// Reorder: the output's tracks follow the slice. The Arabic dub goes right after the video.
+	i := slices.IndexFunc(opts.Tracks, func(t matroska.TrackInput) bool { return t.SourcePath == "dub.mp4" })
+	dub := opts.Tracks[i]
+	opts.Tracks = slices.Insert(slices.Delete(opts.Tracks, i, i+1), 1, dub)
+
+	// Flags a TrackInput does not reach are set on the output's metadata, in output numbering.
+	opts.Edit = func(c *matroska.Container) {
+		c.Tracks[len(c.Tracks)-1].Commentary = true
+	}
+
+	// Attach a cover, read from disk when the output is written.
+	cover, err := matroska.AttachmentFromFile(ctx, "cover.jpg")
+	if err != nil {
+		log.Fatal(err)
+	}
+	cover.Description = "front cover"
+	opts.Attachments = append(opts.Attachments, cover)
+
+	// One write, whatever the number of changes; the name picks the container (.mkv, .webm, .mp4, .mov).
+	opts.OutputPath = "out.mkv"
+	if err := mkvgo.Mux(ctx, opts); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+What to know before changing the options:
+
+- **Track IDs.** `TrackInput.TrackID` is the ID `mkvgo tracks` and `OpenMeta`
+  list (`Track.ID`), the same in every operation and for both containers. For
+  an MP4/MOV that is the track's place among the tracks listed (1, 2, 3...),
+  not the file's own `tkhd` track ID, which `Track.FileTrackID` holds. The
+  output numbers its tracks 1, 2, 3... in the order of `opts.Tracks`.
+- **Select by ID, not by position.** `opts.Tracks[:2]` keeps "the first two
+  tracks", whatever they are, and silently drops every other one; filter on
+  `TrackID` (and `SourcePath`) as above.
+- **Flags.** `Language` and `Name` replace the source's when set; `IsDefault`
+  always applies (`MuxOptionsFrom` fills it from the file; a `TrackInput` you
+  build yourself is not default unless you say so); `IsForced` is a `*bool`,
+  nil keeps the source's.
+- **Tags.** A tag that targets a track you remove stays in `opts.Tags`: remove
+  it there too if you do not want it in the output.
+- **The output's name picks the container**: `.mp4`, `.m4v`, `.m4a`, `.m4b` and
+  `.mov` are written as MP4/MOV, `.webm` as WebM, anything else as Matroska.
+  An MP4 or WebM output refuses what it cannot carry (a codec outside its set,
+  an attachment other than an MP4 cover image, styled ASS subtitles unless
+  `mkvgo.Options{FlattenStyledSubs: true}` flattens them); nothing is written
+  when a mux is refused, and a file already at the output path is kept.
+- **Sources** are told by their content: Matroska/WebM, MP4/MOV, a text
+  subtitle file (SRT, ASS/SSA, WebVTT), or an elementary stream, the files
+  `Demux` writes included.
+
+The same edit from the CLI, also in one write:
+
+```bash
+mkvgo edit in.mkv -o out.mkv '{
+  "title": "My movie",
+  "remove": [3],
+  "add_tracks": [
+    {"file": "dub.mp4", "track": 2, "language": "ara", "name": "Arabic"},
+    {"file": "subs.ass", "language": "ara", "name": "Full dialogue"},
+    {"file": "commentary.aac", "language": "eng", "name": "Commentary"}
+  ],
+  "attachments": {"add": ["cover.jpg"]}
+}'
+```
+
+Details: [docs/library.md](docs/library.md#mux--demux) (`Mux`, `MuxOptionsFrom`,
+`Demux`), [docs/cli.md](docs/cli.md#editing) (`edit`).
+
+### Other entry points
 
 **Probe (head-only, fast for indexing):**
 ```go
@@ -273,7 +411,7 @@ Full library guide: **[docs/library.md](docs/library.md)**.
 
 | Example | What |
 |---|---|
-| [`examples/hls-server/`](examples/hls-server/) | On-demand HLS + DASH server (~90 lines) - `go run ./examples/hls-server -src movie.mkv` |
+| [`examples/hls-server/`](examples/hls-server/) | On-demand HLS + DASH server in one file (~130 lines of code) - `go run ./examples/hls-server -src movie.mkv` |
 | [`web/example/`](web/example/) | Browser WASM demo - drag a file in, probe it, play it via MSE (no server) |
 | [`web/mkvgo.ts`](web/mkvgo.ts) · [`web/react.ts`](web/react.ts) · [`web/vue.ts`](web/vue.ts) | Typed wrapper + React hooks + Vue composables (copy-paste) |
 | [`scripts/wasm_smoke.mjs`](scripts/wasm_smoke.mjs) | Node end-to-end usage of the wasm build |
@@ -317,21 +455,26 @@ uses; the `mkv/*` and `ebml` sub-packages hold the building blocks under them.
 cmd/mkvgo/         CLI binary (one file per command group)
 cmd/mkvgo-wasm/    WebAssembly entry point (global MkvGo object)
 
+mkvgo.go           root package: entry points that take either container
+                   (Mux, MuxOptionsFrom, EditInPlace, RetimeTracks, ...)
 matroska/          facade over mkv/*, re-exports everything
-mp4/               MP4 remux + the HLS/DASH/CMAF streaming packager
-httpfs/            FS port over HTTP Range (remote/S3 sources)
+mp4/               MP4 remux, native MP4/MOV editing + the HLS/DASH/CMAF streaming packager
+mkvhttp/           http.Handler over the on-demand HLS/DASH plans
+httpfs/            FS port over HTTP Range (remote sources)
+s3fs/              FS port over S3 (signed requests, on top of httpfs)
 
 mkv/               core types, FS port, MemFS, EBML IDs
   reader/ writer/  parse / emit MKV
   ops/             high-level operations (mux, split, merge, edit, thumbnails…)
   subtitle/        SRT/ASS parsing
 ebml/              low-level EBML codec (no Matroska knowledge)
+internal/          shared building blocks, not importable (codec parsers, elementary-stream readers, ...)
 
 web/               TypeScript wrapper (mkvgo.ts) + React hooks + runnable demo
 ```
 
-Import graph: `cmd/mkvgo` → `matroska` → `mkv/*` → `ebml`; `mp4` → `mkv/*`;
-`httpfs` → `mkv`.
+Import graph: `cmd/mkvgo` → `mkvgo` → `matroska`, `mp4`; `matroska` → `mkv/*` →
+`ebml`; `mp4` → `mkv/*`; `mkvhttp` → `mp4`; `s3fs` → `httpfs` → `mkv`.
 
 ## Build
 
