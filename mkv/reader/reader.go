@@ -490,7 +490,12 @@ func (p *parser) parseSegment(ctx context.Context, c *mkv.Container) error {
 			// segment-level element and keep going, as mainstream tools do -
 			// any of them, not only a Cluster, or junk ahead of the metadata
 			// would cost the Info and Tracks behind it. If nothing recognizable
-			// remains, stop with the metadata gathered so far.
+			// remains, stop with the metadata gathered so far. A read the source
+			// fails is no such region: its error is returned, where passing over
+			// it would open the file without the metadata behind it.
+			if !errors.Is(err, ebml.ErrMalformed) && !errors.Is(err, io.ErrUnexpectedEOF) {
+				return err
+			}
 			off, rerr := p.resyncToSegmentElement(p.pad.from(elemStart), -1, endPos)
 			if rerr != nil {
 				return rerr

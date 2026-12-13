@@ -1,6 +1,7 @@
 package ebml
 
 import (
+	"errors"
 	"fmt"
 	"io"
 )
@@ -23,6 +24,16 @@ func readBE(br io.ByteReader, n int) (uint64, error) {
 	return val, nil
 }
 
+// ErrMalformed marks an error of the bytes read, which form no number or no element ID, as opposed to an error of
+// the source they were read from: errors.Is(err, ErrMalformed).
+var ErrMalformed = errors.New("malformed EBML")
+
+// malformed is an ErrMalformed that reads as its own text.
+type malformed string
+
+func (m malformed) Error() string        { return string(m) }
+func (m malformed) Is(target error) bool { return target == ErrMalformed }
+
 // ReadVINT reads a variable-length integer. Returns value and bytes consumed.
 //
 // A source that hands out single bytes (io.ByteReader) is read that way: a
@@ -35,7 +46,7 @@ func ReadVINT(r io.Reader) (uint64, int, error) {
 			return 0, 0, err
 		}
 		if b == 0 {
-			return 0, 0, fmt.Errorf("invalid VINT: leading zero byte")
+			return 0, 0, malformed("invalid VINT: leading zero byte")
 		}
 		width := 1
 		for i := 7; i >= 0; i-- {
@@ -56,7 +67,7 @@ func ReadVINT(r io.Reader) (uint64, int, error) {
 	}
 	b := first[0]
 	if b == 0 {
-		return 0, 0, fmt.Errorf("invalid VINT: leading zero byte")
+		return 0, 0, malformed("invalid VINT: leading zero byte")
 	}
 
 	width := 1
@@ -90,7 +101,7 @@ func ReadElementID(r io.Reader) (uint32, int, error) {
 	if n > 4 {
 		// EBML element IDs are 1-4 octets; a wider VINT would silently truncate
 		// into uint32. Reject it rather than corrupt the parse.
-		return 0, n, fmt.Errorf("invalid element ID: %d-octet VINT exceeds 4-octet limit", n)
+		return 0, n, malformed(fmt.Sprintf("invalid element ID: %d-octet VINT exceeds 4-octet limit", n))
 	}
 	return uint32(val), n, nil
 }
