@@ -69,7 +69,7 @@ AWS_REGION=eu-west-1 mkvgo probe s3://my-bucket/movies/one.mkv
 | `3` | With `--exit-damaged` only: done, on a source that is incomplete or damaged. Without the flag these runs exit `0`. |
 | `130` | Interrupted (Ctrl-C): the command stops and removes what it was writing, then the process dies of the interrupt, as a shell expects (a loop running it stops too); Windows exits `130`. A second Ctrl-C ends it at once. |
 
-A check that says no exits `1` so it can gate a script (`mkvgo validate f.mkv && ...`): `validate` on error-severity issues (`-strict`: warnings too), `compare` when the files differ, `verify` on a digest that does not match, `cue-health` on an unhealthy index, `diagnose` on a file that is not healthy, `fingerprint` on an incomplete file. `--exit-damaged` gives `3` to `salvage` that dropped or repaired a region or found the tail missing, `reindex --resync` that skipped or repaired a region, `extract-subtitle` and `subtitle-index` that passed over a damaged region (`--damage-bytes`), `to-mp4`, `from-mp4` and `to-hls` on an incomplete source, and `to-mp4`, `to-webm`, `to-hls`, `demux`, `split` and `remove-track` on a Matroska source read past undecodable bytes between its elements (they warn, the result holds the media, `mkvgo reindex --resync` rewrites the source without them); among the commands that only read, to `info` and `probe` on a local file cut short (`truncated`), `track-ends` on one cut short or whose walk passed over damage, `salvage --dry-run` that maps damage or a missing tail, and `diagnose` with a `truncated`, `damaged` or `sample-table` finding (3 then takes the place of its 1). Trailing junk past the declared end, which a strict `reindex` drops, is not damage. A flag that takes a value but is the last argument (`mkvgo to-hls in.mkv -o out -segment`) is bad usage: exit `2`, naming the flag.
+A check that says no exits `1` so it can gate a script (`mkvgo validate f.mkv && ...`): `validate` on error-severity issues (`-strict`: warnings too), `compare` when the files differ, `verify` on a digest that does not match, `cue-health` on an unhealthy index, `diagnose` on a file that is not healthy, `fingerprint` on an incomplete file. `--exit-damaged` gives `3` to `salvage` that dropped or repaired a region or found the tail missing, `reindex --resync` that skipped or repaired a region, `extract-subtitle`, `subtitle-index` and `hls-segment` that passed over a damaged region (`--damage-bytes`), `to-mp4`, `from-mp4` and `to-hls` on an incomplete source, and `to-mp4`, `to-webm`, `to-hls`, `demux`, `split` and `remove-track` on a Matroska source read past undecodable bytes between its elements (they warn, the result holds the media, `mkvgo reindex --resync` rewrites the source without them); among the commands that only read, to `info` and `probe` on a local file cut short (`truncated`), `track-ends` on one cut short or whose walk passed over damage, `salvage --dry-run` that maps damage or a missing tail, and `diagnose` with a `truncated`, `damaged` or `sample-table` finding (3 then takes the place of its 1). Trailing junk past the declared end, which a strict `reindex` drops, is not damage. A flag that takes a value but is the last argument (`mkvgo to-hls in.mkv -o out -segment`) is bad usage: exit `2`, naming the flag.
 
 ## Inspection
 
@@ -969,7 +969,7 @@ The library equivalents are `ops.Diagnose` / `matroska.Diagnose` (Matroska), `mp
 
 Rebuild the seek index (SeekHead + Cues) of an MKV or WebM file. Copies all clusters verbatim and emits a new index derived from their content. Use this on files muxed without a usable seek index to restore fast seeking.
 
-The result is always reopened and its Cues checked against the index built during the copy (a light, millisecond-cost verification). `--deep-verify` additionally runs a full-read validation of the output and a byte-level comparison of the cluster payloads against the source, at the cost of reading both files in full.
+The result is always reopened and its Cues checked against the index built during the copy (a light, millisecond-cost verification). `--deep-verify` additionally runs a full-read validation of the output and a byte-level comparison of the cluster payloads against the source, at the cost of reading both files in full. An output a verification refuses is removed: the path given holds a result or nothing (the library's `Reindex` leaves it to its caller).
 
 The deep validation compares the result against the source and refuses only when the operation ADDED an error: defects the file already carried (a heritage muxer's mis-keyed cues, subtitles without durations) are printed as `preexisting issue (not from this operation)` with their remedy, without blocking a correct repair. `--strict` restores the absolute behavior - any error-severity issue in the result refuses. This applies to `reindex`, `reindex-inplace` and `retime` alike.
 
@@ -1499,7 +1499,7 @@ mkvgo abr-segment v2/seg00042.m4s 1080p.mp4 720p.mp4 -o s.m4s    # one segment
 ```
 
 Every `v{k}/<name>` is byte-identical to the file `to-abr` would have written. On Matroska variants the on-demand
-`master.m3u8` is estimated (`BANDWIDTH` from cluster sizes) and declares no I-frame stream.
+`master.m3u8` is estimated (`BANDWIDTH` from cluster sizes; in `manifest.mpd` an audio `bandwidth` is the track's `BPS` tag, `0` in a file that carries none, and the trick-play one is bounded by the segment's) and declares no I-frame stream.
 The library equivalent is `mp4.PlanABR` (see library.md).
 
 ### cmaf-mpd
@@ -1564,11 +1564,15 @@ HLS presentation whose per-segment bytes come from A or B by a per-viewer bit, s
 a leaked copy carries a signature identifying the session. The manifest
 (`master`/`playlist`/`init`) is shared; a media segment `N` is drawn from A by
 default, from B with `--variant B`, or routed by bit `N` of `--pattern` (hex,
-LSB-first per byte). No re-encode. The session-to-code assignment (and
-collusion-resistant codes) is the caller's policy.
+LSB-first per byte). Any name the playlists give is served too: the audio
+and subtitle renditions and the I-frame stream (`audio1.m3u8`,
+`seg_a1_00001.m4s`, `iframe.m3u8`), shared by every session, and a video
+segment by its name (`seg00001.m4s`), routed like its number. No re-encode.
+The session-to-code assignment (and collusion-resistant codes) is the
+caller's policy.
 
 ```
-mkvgo watermark-segment <a.mkv> <b.mkv> <master|playlist|init|N> [--variant A|B] [--pattern <hex>] [-o out] [-segment 6]
+mkvgo watermark-segment <a.mkv> <b.mkv> <master|playlist|init|N|name> [--variant A|B] [--pattern <hex>] [-o out] [-segment 6]
 ```
 
 ```bash
@@ -1585,7 +1589,7 @@ The single-source flavor of `watermark-segment`: variant B is DERIVED from the o
 Not every segment carries a bit: a segment with no disposable frame (all-intra, or every frame referenced) has identical variants - `--distinct` reports whether segment `N` is a carrier. A reliable session signature wants a healthy number of carrier segments (~12+); if most segments report `false`, prefer the two-encode `watermark-segment`.
 
 ```
-mkvgo forensic-segment <src.mkv|mp4> <master|playlist|init|N> [--variant A|B] [--pattern <hex>] [--distinct] [-o out] [-segment 6]
+mkvgo forensic-segment <src.mkv|mp4> <master|playlist|init|N|name> [--variant A|B] [--pattern <hex>] [--distinct] [-o out] [-segment 6]
 ```
 
 - H.264 video only in this version (HEVC signals disposability differently); encryption is refused - encrypt the served bytes at the edge.

@@ -1388,7 +1388,11 @@ verifies the two variants are spliceable (identical init, same segment count and
 durations) and routes each segment to A or B; the manifest is identical for
 every viewer, so one plan serves everyone and only the per-segment A/B bit
 differs. `wm.SegmentForPattern(ctx, n, pattern)` reads bit n of a session's code
-directly (LSB-first per byte).
+directly (LSB-first per byte). `wm.Resource(ctx, name)` serves, by the name the
+playlists give it, what every session shares: the playlists, the init segments,
+the audio and subtitle renditions and the I-frame stream the master names (a
+video segment is refused there: it has a variant). `ForensicPlan` has the same
+method.
 
 mkvgo supplies the mechanism; the **code assignment** - which session gets which
 pattern, and collusion-resistant codes (e.g. Tardos) so colluding leakers cannot
