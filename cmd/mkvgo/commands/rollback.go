@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/gravity-zero/mkvgo/internal/outfile"
+	"github.com/gravity-zero/mkvgo/internal/outguard"
 	"github.com/gravity-zero/mkvgo/matroska"
 )
 
@@ -55,6 +57,12 @@ func armPreexisting(opts *matroska.Options, rep *rewriteReport) (printPreexistin
 // command is done writing.
 func armRollbackDelta(opts *matroska.Options, written **rollbackDelta, path string, files ...string) (printSummary, closeFn func()) {
 	guardOutput(path, files...) // the delta is created before the repair reads anything: never over one of its files
+	for _, f := range files {
+		// Nor where one of them is written before it is moved into place: readying that name would remove the delta.
+		if outguard.SameFile(os.Stat, path, f+outfile.TempSuffix) {
+			Fatal(fmt.Sprintf("%s is the file %s is written to before it is moved into place: write the rollback delta to another file", path, f))
+		}
+	}
 	f, err := os.Create(path)
 	if err != nil {
 		FatalErr(err)
