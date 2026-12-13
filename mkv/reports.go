@@ -273,7 +273,7 @@ type Diagnosis struct {
 	// sound head. Matroska only.
 	ResyncedBytes int64 `json:"resynced_bytes,omitempty"`
 	// Damage is the tolerant-walk report, present only when the size check
-	// warranted the walk (Matroska only).
+	// warranted the walk or Options.DeepVerify asked for it (Matroska only).
 	Damage *SalvageReport `json:"damage,omitempty"`
 	// FileSize is the file's real size; DeclaredSize is where the container
 	// says it ends (the Segment's declared end, or the end of the last

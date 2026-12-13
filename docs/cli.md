@@ -69,7 +69,7 @@ AWS_REGION=eu-west-1 mkvgo probe s3://my-bucket/movies/one.mkv
 | `3` | With `--exit-damaged` only: done, on a source that is incomplete or damaged. Without the flag these runs exit `0`. |
 | `130` | Interrupted (Ctrl-C): the command stops and removes what it was writing, then the process dies of the interrupt, as a shell expects (a loop running it stops too); Windows exits `130`. A second Ctrl-C ends it at once. |
 
-A check that says no exits `1` so it can gate a script (`mkvgo validate f.mkv && ...`): `validate` on error-severity issues (`-strict`: warnings too), `compare` when the files differ, `verify` and `hash` on a digest that does not match, `cue-health` on an unhealthy index, `diagnose` on a file that is not healthy, `fingerprint` on an incomplete file. `--exit-damaged` gives `3` to `salvage` that dropped or repaired a region or found the tail missing, `reindex --resync` that skipped or repaired a region, `extract-subtitle` and `subtitle-index` that passed over a damaged region (`--damage-bytes`), `to-mp4`, `from-mp4` and `to-hls` on an incomplete source, and `to-mp4`, `to-webm`, `to-hls`, `demux`, `split` and `remove-track` on a Matroska source read past undecodable bytes between its elements (they warn, the result holds the media, `mkvgo reindex --resync` rewrites the source without them); among the commands that only read, to `info` and `probe` on a local file cut short (`truncated`), `track-ends` on one cut short or whose walk passed over damage, `salvage --dry-run` that maps damage or a missing tail, and `diagnose` with a `truncated`, `damaged` or `sample-table` finding (3 then takes the place of its 1). Trailing junk past the declared end, which a strict `reindex` drops, is not damage. A flag that takes a value but is the last argument (`mkvgo to-hls in.mkv -o out -segment`) is bad usage: exit `2`, naming the flag.
+A check that says no exits `1` so it can gate a script (`mkvgo validate f.mkv && ...`): `validate` on error-severity issues (`-strict`: warnings too), `compare` when the files differ, `verify` on a digest that does not match, `cue-health` on an unhealthy index, `diagnose` on a file that is not healthy, `fingerprint` on an incomplete file. `--exit-damaged` gives `3` to `salvage` that dropped or repaired a region or found the tail missing, `reindex --resync` that skipped or repaired a region, `extract-subtitle` and `subtitle-index` that passed over a damaged region (`--damage-bytes`), `to-mp4`, `from-mp4` and `to-hls` on an incomplete source, and `to-mp4`, `to-webm`, `to-hls`, `demux`, `split` and `remove-track` on a Matroska source read past undecodable bytes between its elements (they warn, the result holds the media, `mkvgo reindex --resync` rewrites the source without them); among the commands that only read, to `info` and `probe` on a local file cut short (`truncated`), `track-ends` on one cut short or whose walk passed over damage, `salvage --dry-run` that maps damage or a missing tail, and `diagnose` with a `truncated`, `damaged` or `sample-table` finding (3 then takes the place of its 1). Trailing junk past the declared end, which a strict `reindex` drops, is not damage. A flag that takes a value but is the last argument (`mkvgo to-hls in.mkv -o out -segment`) is bad usage: exit `2`, naming the flag.
 
 ## Inspection
 
@@ -172,7 +172,7 @@ cat video.mkv | mkvgo tags -
 
 ### probe
 
-Full dump of all metadata: info, tracks, chapters, attachments, tags, the keyframe index, and - for MP4 - any dropped (non-carried) tracks such as cover art. Every media track is listed whatever a remux can do with it: a track of a codec mkvgo cannot carry (MPEG-H, AC-4, IAMF, AMR, TTML, a PCM layout Matroska has no form for) is described by its raw fourcc with what its entry states, and an encrypted track (an MP4 `encv`/`enca` entry, a Matroska `ContentEncryption`) carries its codec plus `encryption` naming the scheme (`cenc`, `cbcs`, `AES-CTR`, ...); the refusal is the remux's, never the probe's, and each track says whether `from-mp4` carries it: `to_matroska` true or false in `-json`, with `to_matroska_refusal` giving the reason when false (the text form prints `not carried to Matroska: reason` under the track). On a Matroska source each track says the same for `to-mp4` (`to_mp4`, `to_mp4_refusal`) and for `to-hls`/`serve` (`to_hls`, `to_hls_refusal`), `not carried to MP4:` / `not carried to HLS:` lines in text. Per track it prints the standard-prober stream fields read head-only: codec long name, profile/level, pixel format, colour code points, HDR10 static metadata (MaxCLL/MaxFALL + mastering display), Dolby Vision, display rotation (MP4 `tkhd` matrix or MKV `ProjectionPoseRoll`; degrees clockwise to display upright, `rotation` in JSON - the counterclockwise Display Matrix value is `-rotation` folded into [-180, 180)) and mirror (`hflip` in JSON: mirrored horizontally before the rotation; a vertical mirror is `hflip` with rotation 180), sample/display aspect ratio, frame rate, frame count, per-track duration, bitrate, field order, channel count/layout, sample rate (with the SBR output rate), and bit depth. `-json` carries the same fields plus every derived string as its own key, so a scanner consumes the shape directly with no post-processing: `codec_long_name`, `channel_layout`, `avg_frame_rate`, `sample_aspect_ratio`/`display_aspect_ratio`, the colour code points as conventional names (`color_space_name` "bt2020nc", `color_transfer_name` "smpte2084", `color_primaries_name`, `color_range_name`), `stereo_mode_name`, `resolved_language` (BCP-47 when present, else the legacy tag; on a Matroska/WebM track that stores neither, the spec default `eng`, with `language_present` false; the HLS/DASH manifests leave such a track without language, see the library's `Container.TrackLanguage`), `effective_sample_rate` (the decoder's rate, SBR applied), `frame_rate_estimated` (true when a Matroska track declares no DefaultDuration and `frame_rate` is the standard rate its first block timestamps fit, read from the bytes the head read already holds - over HTTP its first response), and **`hdr_format`** - the one-word dynamic-range classification a tonemap-or-direct-play decision keys on: `dolby-vision` | `hdr10` | `hlg` | `sdr` (absent when unknown). Dolby Vision profile 8 (the cross-compatible flavour) classifies by its BASE layer - `bl_signal_compatibility_id` 1/2/4 → `hdr10`/`sdr`/`hlg`, since that layer plays without a DoVi decoder; only a stream that genuinely needs the DoVi rendering path reports `dolby-vision`, and the raw `dolby_vision` fields ride alongside for consumers applying their own policy. Both MKV/WebM and MP4/MOV, one JSON shape.
+Full dump of all metadata: info, tracks, chapters, attachments, tags, the keyframe index (`keyframes`, plus the raw `cues` entries: `time_ms`, `track`, `cluster_pos`, `relative_pos`), and - for MP4 - any dropped (non-carried) tracks such as cover art. Every media track is listed whatever a remux can do with it: a track of a codec mkvgo cannot carry (MPEG-H, AC-4, IAMF, AMR, TTML, a PCM layout Matroska has no form for) is described by its raw fourcc with what its entry states, and an encrypted track (an MP4 `encv`/`enca` entry, a Matroska `ContentEncryption`) carries its codec plus `encryption` naming the scheme (`cenc`, `cbcs`, `AES-CTR`, ...); the refusal is the remux's, never the probe's, and each track says whether `from-mp4` carries it: `to_matroska` true or false in `-json`, with `to_matroska_refusal` giving the reason when false (the text form prints `not carried to Matroska: reason` under the track). On a Matroska source each track says the same for `to-mp4` (`to_mp4`, `to_mp4_refusal`) and for `to-hls`/`serve` (`to_hls`, `to_hls_refusal`), `not carried to MP4:` / `not carried to HLS:` lines in text. Per track it prints the standard-prober stream fields read head-only: codec long name, profile/level, pixel format, colour code points, HDR10 static metadata (MaxCLL/MaxFALL + mastering display), Dolby Vision, display rotation (MP4 `tkhd` matrix or MKV `ProjectionPoseRoll`; degrees clockwise to display upright, `rotation` in JSON - the counterclockwise Display Matrix value is `-rotation` folded into [-180, 180)) and mirror (`hflip` in JSON: mirrored horizontally before the rotation; a vertical mirror is `hflip` with rotation 180), sample/display aspect ratio, frame rate, frame count, per-track duration, bitrate, field order, channel count/layout, sample rate (with the SBR output rate), and bit depth. `-json` carries the same fields plus every derived string as its own key, so a scanner consumes the shape directly with no post-processing: `codec_long_name`, `channel_layout`, `avg_frame_rate`, `sample_aspect_ratio`/`display_aspect_ratio`, the colour code points as conventional names (`color_space_name` "bt2020nc", `color_transfer_name` "smpte2084", `color_primaries_name`, `color_range_name`), `stereo_mode_name`, `resolved_language` (BCP-47 when present, else the legacy tag; on a Matroska/WebM track that stores neither, the spec default `eng`, with `language_present` false; the HLS/DASH manifests leave such a track without language, see the library's `Container.TrackLanguage`), `effective_sample_rate` (the decoder's rate, SBR applied), `frame_rate_estimated` (true when a Matroska track declares no DefaultDuration and `frame_rate` is the standard rate its first block timestamps fit, read from the bytes the head read already holds - over HTTP its first response), and **`hdr_format`** - the one-word dynamic-range classification a tonemap-or-direct-play decision keys on: `dolby-vision` | `hdr10` | `hlg` | `sdr` (absent when unknown). Dolby Vision profile 8 (the cross-compatible flavour) classifies by its BASE layer - `bl_signal_compatibility_id` 1/2/4 → `hdr10`/`sdr`/`hlg`, since that layer plays without a DoVi decoder; only a stream that genuinely needs the DoVi rendering path reports `dolby-vision`, and the raw `dolby_vision` fields ride alongside for consumers applying their own policy. Both MKV/WebM and MP4/MOV, one JSON shape.
 
 ```
 mkvgo probe [-json] [-in-band] [-fps-reads] <file.mkv|.mp4|->
@@ -971,7 +971,7 @@ The result is always reopened and its Cues checked against the index built durin
 The deep validation compares the result against the source and refuses only when the operation ADDED an error: defects the file already carried (a heritage muxer's mis-keyed cues, subtitles without durations) are printed as `preexisting issue (not from this operation)` with their remedy, without blocking a correct repair. `--strict` restores the absolute behavior - any error-severity issue in the result refuses. This applies to `reindex`, `reindex-inplace` and `retime` alike.
 
 ```
-mkvgo reindex <input.mkv> [output.mkv] [--deep-verify] [--replace] [--keep-backup] [--resync]
+mkvgo reindex <input.mkv> [output.mkv] [--deep-verify] [--replace] [--keep-backup] [--resync] [--clean-cut] [--strict] [--rollback-delta <file>]
 ```
 
 - Without `--replace`, `<output.mkv>` is required: the rebuilt file is written there, the source is untouched.
@@ -1008,12 +1008,12 @@ Rebuild the seek index by patching the file itself: the new Cues element is appe
 The operation is crash-safe: the bytes about to be overwritten are journaled inside the file (fsynced) before any patch, the result is verified while a rollback is still possible (light check always, full-read validation with `--deep-verify`), and the journal is removed only after the checks pass. Any failure restores the original bytes automatically; a run interrupted by a crash is repaired automatically by the next run, or explicitly with `--rollback`.
 
 ```
-mkvgo reindex-inplace <file.mkv> [--deep-verify] [--rollback]
+mkvgo reindex-inplace <file.mkv> [--deep-verify] [--rollback] [--strict] [--rollback-delta <file>]
 ```
 
 - `--deep-verify` runs the full-read validation (every cue checked against real video keyframes) before committing the patch; a failure rolls the patch back.
 - `--rollback` only restores a file left mid-operation by a crash (no reindexing); it reports when the file carries no journal.
-- Streamed files (unknown-size clusters), truncated files, and files with no head SeekHead or Void to hold the rebuilt SeekHead are refused with an explicit message -- use `mkvgo reindex` (copy) for those.
+- Streamed files (unknown-size clusters), truncated files, and files with no head SeekHead or Void to hold the rebuilt SeekHead are refused with an explicit message -- use `mkvgo reindex` (copy) for those. Damage inside a cluster body is not detected (the clusters are not walked): run `diagnose --deep-verify` first, and `reindex --resync` on a damaged file.
 - Once the command has succeeded there is no undo: the journal exists only during the operation. Use `reindex --replace --keep-backup` when you want to keep the pre-op file.
 
 ```bash
@@ -1038,7 +1038,7 @@ Two engines, picked automatically: the **in-place patch** (2 bytes per block und
 - `--shift 2=-900` moves track 2's blocks 900 ms earlier (positive values move later). Repeat the flag to fix several tracks with different delays in one pass.
 - The patches run under the same crash-safe in-file journal as `reindex-inplace`: any failed check rolls the file back byte-identical, and a run interrupted by a crash is repaired automatically by the next in-place operation (or `reindex-inplace --rollback`).
 - `--deep-verify` re-walks the whole file afterwards and checks every shifted track's first block moved by exactly the requested amount, on top of the always-on patch verification.
-- `--rollback-delta <file>` captures the patches as a rollback delta of a few hundred bytes (see the `rollback` command).
+- `--rollback-delta <file>` captures the patches as a rollback delta, tens of bytes per shifted block (see the `rollback` command).
 - Refused with an explicit message: a shift finer than the file's timecode resolution, a resulting relative timecode outside int16, an absolute timestamp that would go negative, an unknown track or one with no blocks, a cue mixing shifted and unshifted tracks, and streamed (unknown-size) files - repair those with `reindex` first. Each refusal also wraps a typed sentinel for library callers (`matroska.ErrShiftOutOfRange`, `ErrUnknownTrack`, ... - see library.md): all of them permanent for the same call, none worth retrying.
 - Trailing junk past the declared Segment end never blocks the rewrite engine: it is dropped and printed (`dropped N B of trailing junk...`), exactly as `reindex` does. The in-place engine is bounded by the declared end and never even reads it (the junk then stays in the file; `reindex` removes it).
 
@@ -1052,7 +1052,7 @@ mkvgo retime movie.mkv --shift 2=-900 --deep-verify --rollback-delta movie.rbd
 Best-effort recovery copy of a damaged MKV or WebM file. `reindex` and `validate` refuse mid-file corruption by design; `salvage` is the explicitly lossy-tolerant counterpart: metadata elements and cluster payloads are copied verbatim and the Cues index is rebuilt, exactly like `reindex`, but a structural failure inside the cluster stream (a corrupt element header, a zeroed region, a size that overflows) is not fatal. The damaged region is repaired surgically when the bytes allow it -- a lying size field over an intact payload is corrected with zero loss, valid blocks around a gap inside a cluster are kept (chain-validated) -- and only what cannot be recovered is skipped and reported. A truncated source yields one damaged range running to EOF; a clean source yields zero damaged ranges and a result equivalent to `reindex`.
 
 ```
-mkvgo salvage <in.mkv> <out.mkv> [--json] [--clean-cut]
+mkvgo salvage <in.mkv> <out.mkv> [--json] [--clean-cut] [--rollback-delta <file>]
 mkvgo salvage <in.mkv> --dry-run [--json] [--clean-cut]
 ```
 
@@ -1206,12 +1206,12 @@ Every track the presentation leaves out - a secondary video track (one video ren
 |---|---|
 | `-o` | Output directory (required) |
 | `-segment` | Target segment length in seconds (default 6). Segments are cut on the first video keyframe at/after each multiple |
-| `--keep-tracks` | Comma-separated Matroska track IDs to carry (a **Virtual Edit Layer**): serve a "VF only", "VO + English subs" or "clean" version from one source, no copy - just a different track subset. Video is required |
+| `--keep-tracks` | Comma-separated Matroska track IDs to carry (a **Virtual Edit Layer**): serve a "VF only", "VO + English subs" or "clean" version from one source, no copy - just a different track subset. On demand (`hls-segment`, `serve`) a Matroska source must keep its video; `to-hls` packages an audio-only subset |
 | `--keep-lang` (alias `--audio-lang`) | Comma-separated languages (case-insensitive): carry the video and every track in one of them, the same virtual subset as `--keep-tracks` chosen by language. Ignored when `--keep-tracks` is given |
 | `--sub-offset` | Shift every WebVTT subtitle cue by this many milliseconds (negative allowed) -- a virtual resync, no file rewritten. A cue whose shifted end is at or before 0 is dropped; one straddling 0 is clamped to start at 0 |
 | `--audio-shift` | Re-base an audio track in presentation (`track=ms`, repeatable; positive = the track's content starts late and is presented earlier - feed it `diagnose`'s per-track delay). The samples are copied verbatim and the media segments are byte-identical with or without the shift: only the init segment's edit list moves, so a constant A/V desync is cancelled in the served stream without touching the source. Over-shifts clamp to the presentation start. The persistent repair remains `mkvgo retime` |
 | `--chapter-markers` | Opt-in: expose the source's chapters as `EXT-X-DATERANGE` lines in the video media playlist and a chapter `EventStream` in `manifest.mpd` - chapter navigation and ad-insertion cue points, no re-segmentation. See [streaming.md](streaming.md#chapter-markers-and-ad-insertion-points) |
-| `--no-iframes` | Drop the trick-play I-frame stream: no `EXT-X-I-FRAME-STREAM-INF` in the master, no `iframe.m3u8` nor `iframeNNNNN.m4s` written or served (`hls-segment iframe` refuses it). For players that scrub with their own trickplay images. Segments and the other playlists are unchanged. Also on `hls-segment`, `to-abr`, `abr-segment`. See [streaming.md](streaming.md#trick-play-scrubbing) |
+| `--no-iframes` | Drop the trick-play I-frame stream: no `EXT-X-I-FRAME-STREAM-INF` in the master, no `iframe.m3u8` nor `iframeNNNNN.m4s` written or served (`hls-segment <src> iframe.m3u8` refuses it). For players that scrub with their own trickplay images. Segments and the other playlists are unchanged. Also on `hls-segment`, `to-abr`, `abr-segment`. See [streaming.md](streaming.md#trick-play-scrubbing) |
 | `--signed-offsets` | Write a reordered video's composition offsets signed, with no composition shift and no video edit list for it: a player that does not apply the edit list presents the picture on time instead of late by the reordering depth. Init and segments both change: one setting per presentation. Also on `hls-segment`, `serve` and `serve-growing`. See [streaming.md](streaming.md#composition-offsets-and-the-edit-list-----signed-offsets) |
 
 ```bash
@@ -1234,7 +1234,7 @@ When the source has video, a **trick-play I-frame playlist** (`iframe.m3u8`,
 (`EXT-X-I-FRAME-STREAM-INF`): one keyframe per segment, each a fragment of
 its own (`iframe00001.m4s`, the keyframe opening `seg00001.m4s`, written
 beside the segments - a keyframe's size each), what players use for
-scrubbing previews. Not emitted when encrypting. Both MKV/WebM and MP4/MOV sources get
+scrubbing previews. Not emitted when encrypting, nor with `--single-file`. Both MKV/WebM and MP4/MOV sources get
 it, full pass and on-demand plan alike -- see [streaming.md](streaming.md#trick-play-scrubbing)
 for the on-demand cost model (MP4 is free at plan time; Matroska builds it
 lazily, on the first `iframe.m3u8` request, from block headers only, so its
@@ -1283,8 +1283,8 @@ Security flags (shared with `hls-segment`; both must use the same values):
   its own `--cenc-iv`: two titles packaged with the same pair share their
   keystream wherever their timestamps overlap. Left out, `--cenc-iv` is drawn
   at random (8 bytes for cenc, 16 for cbcs) and printed on stderr: pass it back
-  to package the same title again byte for byte. `hls-segment`, `abr-segment`
-  and `concat-segment` build one resource per call and require it (the
+  to package the same title again byte for byte. `hls-segment` and `abr-segment`
+  build one resource per call and require it (the
   presentation's IV); `serve` draws one per start, so a restart under cbcs
   changes the IV its init segments carry - pass `--cenc-iv` to a server that
   restarts while players hold its init segments. Unlike `--aes-key`, a CENC presentation still
@@ -1495,7 +1495,8 @@ mkvgo abr-segment master.m3u8 movie-1080p.mp4 movie-720p.mp4     # top manifest
 mkvgo abr-segment v2/seg00042.m4s 1080p.mp4 720p.mp4 -o s.m4s    # one segment
 ```
 
-Every `v{k}/<name>` is byte-identical to the file `to-abr` would have written.
+Every `v{k}/<name>` is byte-identical to the file `to-abr` would have written. On Matroska variants the on-demand
+`master.m3u8` is estimated (`BANDWIDTH` from cluster sizes) and declares no I-frame stream.
 The library equivalent is `mp4.PlanABR` (see library.md).
 
 ### cmaf-mpd
@@ -1523,8 +1524,8 @@ Codecs, dimensions, frame rate, sample rate, language, timescale and each
 segment's exact span come from the files themselves (the init's `moov`, each
 segment's `moof`). The rungs are **checked before anything is written**: same
 segment count, every segment N covering exactly the same time span in every
-rung, same kinds of tracks - otherwise the command fails naming the rung, the
-segment and both spans (re-encode on the same fixed GOP and forced keyframe
+rung, same kinds of tracks - otherwise the command fails naming the rungs and
+what differs, the segment counts or the segment and both spans (re-encode on the same fixed GOP and forced keyframe
 times, or publish each rung as its own manifest). Counting segment names get a
 `SegmentTemplate`, any other naming a `SegmentList`. `-o -` (or no `-o`)
 writes the manifest to stdout. Library: `mp4.DASHFromCMAF`.
@@ -1627,7 +1628,7 @@ concatenated timeline by the cumulative duration of the sources before it (the
 one place concat rewrites content - WebVTT cue times are not reset by
 `EXT-X-DISCONTINUITY` the way the CMAF fragments are).
 
-v1 does not support `--aes-key`/`--single-file`, and emits no combined DASH
+v1 does not support `--aes-key`, `--cenc-*` or `--single-file`, and emits no combined DASH
 manifest and no combined I-frame playlist (see streaming.md for why).
 
 ### concat-segment
@@ -1735,7 +1736,7 @@ custom `Target`).
 ### ladder
 
 Recommend an ABR ladder from the source's own resolution/bitrate/codec:
-capped at the source (never upscales, never exceeds the source bitrate),
+capped at the source (never upscales; never exceeds the source bitrate when the file declares one: MP4 `btrt`/`esds`, Matroska `BPS` tag),
 scaled by a documented codec efficiency factor. Guidance for an external
 encoder, not a guarantee - mkvgo never transcodes.
 

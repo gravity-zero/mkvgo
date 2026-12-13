@@ -218,7 +218,8 @@ mkvgo hls-segment s3://my-bucket/movie.mkv seg00003.m4s -o - # remote, ranged, S
 
 **Audio-only** sources (music, podcasts - no video track) package fine: the
 first audio track becomes the primary rendition, boundaries follow its sample
-grid, and the master carries no `RESOLUTION`.
+grid, and the master carries no `RESOLUTION`. On demand (`hls-segment`, `serve`), an audio-only Matroska source is
+refused (`HLS output requires a video track`): pre-generate it with `to-hls`, or remux it to MP4 first.
 
 ---
 
@@ -355,8 +356,8 @@ mkvgo hls-segment movie.mkv master --keep-lang fre
 
 A self-hosted server offers "VF / VO / clean / director's cut / camera angle N"
 from a single stored file at **zero extra storage**, and switching versions is
-just a different plan (near-zero latency). At least one video track must be kept
-(HLS needs video). The on-demand plan applies the subset **byte-identically** to
+just a different plan (near-zero latency). On demand, a Matroska subset must keep a video
+track (the plan refuses an audio-only one); the full pass packages it. The on-demand plan applies the subset **byte-identically** to
 the full pass, so pre-generated and on-demand serving still mix transparently.
 
 `--keep-lang` is CLI convenience: a language can map to several tracks (e.g.
@@ -442,7 +443,7 @@ chapter, millisecond timescale, the title as the event's text body:
 
 `schemeIdUri` is this package's own -- no chapter EventStream scheme is
 IANA-registered; ISO/IEC 23009-1 leaves it application-defined. Both forms
-are byte-identical between the full pass (`RemuxToHLS`, which writes
+(the DATERANGE lines and the EventStream) are byte-identical between the full pass (`RemuxToHLS`, which writes
 `manifest.mpd` alongside the HLS playlists) and the on-demand plan
 (`PlanHLS`) for the same source and option, the same
 byte-parity invariant every other packaging fact in this document holds to.

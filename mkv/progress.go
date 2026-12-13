@@ -58,7 +58,7 @@ type Options struct {
 	// (and of both files for Reindex). A failure aborts before any replace
 	// (Reindex/ReindexReplace) or rolls the patch back (ReindexInPlace).
 	DeepVerify bool
-	// KeepBackup makes ReindexReplace keep the original file as path+".bak"
+	// KeepBackup makes ReindexReplace and RetimeTracksReplace keep the original file as path+".bak"
 	// instead of overwriting it in place.
 	KeepBackup bool
 	// Resync makes Reindex (and ReindexReplace, which delegates to it)
@@ -107,7 +107,8 @@ type Options struct {
 	// repair: the recipe to reconstruct the pre-repair ORIGINAL from the
 	// repaired output (see ops.ApplyRollback), typically under a MB where a
 	// full backup copy would be the whole file. Supported by Reindex and
-	// ReindexReplace (strict and Resync paths), Salvage, and ReindexInPlace;
+	// ReindexReplace (strict and Resync paths), Salvage, ReindexInPlace and
+	// RetimeTracks;
 	// ignored by MapDamage (nothing is written to roll back). Emitting the
 	// entry costs one extra sequential read of the repaired file (its
 	// sha256, which gates the rollback). Nil = no delta.

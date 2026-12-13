@@ -276,6 +276,9 @@ Global flags:
                 default: only the bytes already read are used)
   -f, --force   Overwrite an existing output file (commands that write a new
                 file refuse to clobber one without it)
+  --strict      Fail by name on any track a write would leave out, instead of
+                dropping it with a "dropped track" line; validate, reindex,
+                reindex-inplace and retime give it their own meaning
   --exit-damaged
                 Exit 3 instead of 0 when the source is incomplete or damaged
                 and the command said so: those that write passed over it

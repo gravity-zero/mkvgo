@@ -376,7 +376,7 @@ window, floored at 32 MiB - a fixed ceiling would be wrong for somebody by
 construction (a 1080p window runs ~2 MiB, a high-bitrate 2160p one ~22 MiB), and
 one smaller than a window evicts it before the player has collected its audio, so
 the saving evaporates on exactly the biggest files. A negative value disables the
-sharing. A miss - a seek, a cold plan, an evicted bundle - simply walks the source,
+cache: requests that race on one walk still share it, a later one walks again. A miss - a seek, a cold plan, an evicted bundle - simply walks the source,
 so serving stays stateless in effect and no request depends on another having
 happened.
 
@@ -778,7 +778,7 @@ streams as well: `Open` reads its video samples once to find their
 subsamples and frame the `moof` (`senc`, `saiz`, `saio`), then each write
 reads the samples again and encrypts them one at a time - memory bounded by
 the largest sample - skipping the samples before a range. A plan that cannot
-stream (an `Options.DolbyVision` conversion, a track stored compressed, a custom `Options.FS` without `StreamFromFS`)
+stream (an `Options.DolbyVision` conversion, an `Options.FrameConverter`, a track stored compressed, a custom `Options.FS` without `StreamFromFS`)
 serves `Open` from memory and counts it in `Stats().StreamFallbacks`; an encrypted segment
 is never served in the clear, and the pooled buffers that held its plaintext
 go back zeroed. `mkvhttp.Handler` uses `Open` on its own; a write
@@ -793,7 +793,7 @@ random requests a second on a remote source peaked at 130 MB (MP4) and 142 MB (M
 **How the source is read: `Options.SourceAccess`.** A streamed segment is read
 one way from a local disk and another across a network. Local: the byte ranges
 a segment or a Matroska window's walk will read are asked from the kernel
-first (posix_fadvise WILLNEED, in pieces of the device's read-ahead size), so
+first (posix_fadvise WILLNEED, in pieces of the larger of the device's read_ahead_kb and max_sectors_kb, 128 KiB when unknown; Linux amd64 and arm64 only), so
 a cold disk serves them in parallel. Network: nothing is asked ahead (it
 would fetch whole ranges across the network), an audio segment's reads go out
 together (8 at a time, into one buffer of at most 4 MiB), and a Matroska
@@ -801,7 +801,7 @@ window's light audio is kept with the walk that reads it. `SourceAuto`, the
 default, decides from the source: a network mount (NFS, SMB, 9p, Ceph, AFS, or
 a FUSE mount of a network kind - rclone, sshfs, s3fs, gcsfuse, davfs... - told
 by its subtype in mountinfo; a mergerfs pool is local) or a source that is no
-local file is a network one. `SourceLocal` and `SourceNetwork` impose it.
+local file is a network one. Mounts are told apart on Linux amd64 and arm64 only: elsewhere every OS file is local (an SMB share included) and nothing is asked ahead; set `SourceNetwork` there. `SourceLocal` and `SourceNetwork` impose it.
 
 **A plan is bound to the file it was built on: `mp4.ErrSourceChanged`.** The
 plan's offsets are the source's; read against another file they yield that
@@ -881,8 +881,9 @@ if _, err := h.WriteTo(ctx, w); err != nil { panic(http.ErrAbortHandler) }
 `plan.Stat(ctx, name)` (an `HLSPlan`, a `ConcatPlan` or an `ABRPlan` for their parts' and variants' segments) says what
 `Open` would hand out - size, ETag, content type - without handing it out: no
 segment is counted served and none the walk kept is taken, so a HEAD or a revalidation leaves it to the GET. Its
-`ok` is false where only `Open` can tell (not a streamed segment, a CENC one, or a network source's light audio, which
-`Open` hands out whole). Every plan's error for a name it
+Playlists, init segments and subtitles are built and described under their bytes' strong ETag (`ok` true). `ok` is
+false where only `Open` can tell: a media segment of a plan that cannot stream or of a compressed track, a CENC segment,
+or a network source's light audio, which `Open` hands out whole. Every plan's error for a name it
 does not serve (an unknown name, a segment or rendition out of range, a playlist it does not offer) matches
 `mp4.ErrNoResource`: a server answers 404 there, 502 for the rest.
 
@@ -929,10 +930,11 @@ ix, _ := matroska.BuildSubtitleIndex(ctx, "movie.mkv", nil)   // once; keep ix.M
 plan, _ := mp4.PlanHLS(ctx, "movie.mkv", mp4.Options{SegmentMs: 6000, SubtitleIndex: ix})
 ```
 
-An index that is not this file's - another size, Segment UID or timecode
-scale, a track it does not cover, a position that does not hold the block it
-recorded - is set aside and the walk serves: it costs its saving, never a
-wrong cue. `plan.Stats()` says which path served (`SubtitleWalks`,
+An index whose size, Segment UID or timecode scale is not this file's is set
+aside at build, and the plan falls back on the source's Cues as if none were
+given; a track the index does not cover, or a position that does not hold the
+block it recorded, is served by the walk. Either way it costs its saving, never
+a wrong cue. `plan.Stats()` says which path served (`SubtitleWalks`,
 `SubtitleIndexedBlocks`).
 
 Without an index, the plan first looks at the source's own `Cues`: muxers cue
@@ -1334,7 +1336,7 @@ Every manifest - `to-hls`, the on-demand plan, ABR, concat, `HLSFromCMAF`, the
 DASH MPDs - says the same of a track, from one set of helpers
 (`mp4/manifest_attrs.go`):
 
-- Audio groups: one HLS audio group per codec (`aud-ac-3`, `aud-mp4a.40.2`)
+- Audio groups: one HLS audio group per codec, Atmos apart (`aud-ac-3`, `aud-mp4a.40.2`, `aud-ec-3-joc`)
   when every language is in every group - a player chooses among the group its
   variant names (`AUDIO`, RFC 8216 4.3.4.2), so a French AAC beside an English AC-3 stays one group `aud`
   - one variant per group whose `CODECS` names the video and that group's
@@ -1355,8 +1357,8 @@ DASH MPDs - says the same of a track, from one set of helpers
   the Dolby Vision base layer (SDR, the default, is left unsaid); the DASH
   video AdaptationSet carries the CICP `SupplementalProperty` elements
   (`ColourPrimaries`, `TransferCharacteristics`, `MatrixCoefficients`). A
-  cross-compatible Dolby Vision stream (profile 8.1, 8.4, 10.1) adds
-  `SUPPLEMENTAL-CODECS="dvh1.08.06/db1p"`.
+  cross-compatible Dolby Vision stream (bl_signal_compatibility_id 1, 2 or 4: profile 8.1, 8.2, 8.4, 10.1, 10.2, 10.4) adds
+  `SUPPLEMENTAL-CODECS`, e.g. `"dvh1.08.06/db1p"`.
 - Dispositions: `CHARACTERISTICS` in HLS (audio description, hard of hearing,
   SDH subtitles; a forced subtitle says `FORCED=YES`; HLS defines no
   characteristic for a commentary), `Accessibility` and `Role` in DASH (`main`,
@@ -1561,7 +1563,7 @@ opts := mp4.Options{
         Scheme: "cenc",                        // or "cbcs"
         Key:    key,                            // 16 bytes; never written to the output
         KeyID:  kid,                            // 16 bytes; tenc's default_KID
-        IV:     iv,                             // cenc: 8 or 16 bytes; cbcs: 16 (a full AES block)
+        IV:     iv,                             // cenc: 8 or 16 bytes (a 16-byte IV's last 8 bytes at most ffffffff00000000); cbcs: 16 (a full AES block)
         KeyURI: "https://api.example.com/key",  // what an EME-capable player resolves via its DRM path
         PSSH:   [][]byte{myPSSHBox},            // optional, copied verbatim into the init's moov
     },
@@ -1800,8 +1802,8 @@ helper methods, mirroring `ColorSpaceName()` etc.
 | `DisplayAspectRatio()`, `SampleAspectRatio()` | `display_aspect_ratio`, `sample_aspect_ratio` | MP4 `pasp` / Matroska `DisplayWidth` / H.264-HEVC VUI `aspect_ratio_info` (bounded rational reduction, prober-conventional) |
 | `Rotation` | Display Matrix side data, which counts counterclockwise: `-Rotation` folded into [-180, 180) (`Rotation` 270 is side data 90, 90 is -90, 180 is -180) | MP4 `tkhd` matrix or Matroska `ProjectionPoseRoll` (which counts counterclockwise): the degrees **clockwise** (0/90/180/270) the decoded picture turns to display upright. Every remux writes it back: the `tkhd` matrix of MP4 and fMP4 init segments, `ProjectionPoseRoll` in MKV |
 | `HFlip` | a Display Matrix whose first column is negated (`-display_hflip`); a vertical mirror is `HFlip` with `Rotation` 180 | a `tkhd` matrix with a negative determinant, or a Matroska pose with `ProjectionPoseYaw` 180 (horizontal) or `ProjectionPosePitch` 180 (vertical); the roll then counts the other way. The picture is mirrored, then turned `Rotation` degrees clockwise. Every remux writes it back: the same `tkhd` matrix, or `ProjectionPoseYaw` 180 with the roll |
-| `FrameRate` | `r_frame_rate` | MP4 `stts` (timescale ÷ first delta) / Matroska `DefaultDuration` |
-| `EstimatedFrameRate` | `r_frame_rate` | Matroska without `DefaultDuration`: NUMBER_OF_FRAMES / DURATION from the track's statistics tags when the read has them (snapped to a standard rate within 2e-4), else the one standard rate (23.976 to 120) the first video block timestamps fit, a frame to a grid slot, read only from bytes the head read already holds (the first HTTP response, a WebAssembly Blob window already read, the read buffer of a local file); nil when they fit none or several, as 24 and 23.976 on a few frames. `FrameRate` stays nil, so nothing written from the track (DefaultDuration, sample durations, `FRAME-RATE`) takes the estimate. The probe JSON reports it as `frame_rate` with `frame_rate_estimated: true` |
+| `FrameRate` | `r_frame_rate` | MP4 `stts`: the constant rate its deltas describe (deltas one tick apart, as 24 fps on a millisecond timescale, read as samples over ticks), snapped to a standard rate when one fits, else the delta most of its frames have / Matroska `DefaultDuration` |
+| `EstimatedFrameRate` | `r_frame_rate` | Matroska without `DefaultDuration`: the rate the codec header in the CodecPrivate states (H.264/HEVC SPS VUI timing, MPEG-2 frame_rate_code), which wins over the rest; else NUMBER_OF_FRAMES / DURATION from the track's statistics tags when the read has them (snapped to a standard rate within 2e-4), else the one standard rate (23.976 to 120) the first video block timestamps fit, a frame to a grid slot, read only from bytes the head read already holds (the first HTTP response, a WebAssembly Blob window already read, the read buffer of a local file); nil when they fit none or several, as 24 and 23.976 on a few frames. `FrameRate` stays nil, so nothing written from the track (DefaultDuration, sample durations, `FRAME-RATE`) takes the estimate. The probe JSON reports it as `frame_rate` with `frame_rate_estimated: true` |
 | `AvgFrameRate()` | `avg_frame_rate` | frame count ÷ duration (MP4 video; 0 for Matroska) |
 | `FrameCount` | `nb_frames` | MP4 `stsz` count (0 for Matroska) |
 | `Profile`, `Level` | `profile`, `level` | SPS (H.264 qualified by the constraint_set flags: `Constrained Baseline`, `Constrained High`, the `Intra` profiles) / hvcC / av1C; AAC `Profile` from the AudioSpecificConfig (`LC`, `HE-AAC`, `HE-AACv2`, `Main`, `LTP`...); a declared level outside the codec's level table (H.264 `level_idc`, HEVC `general_level_idc`, AV1 `seq_level_idx` 24..30) reads as absent; VP9: the CodecPrivate when the container carries one - a `vpcC`, or the Matroska VP9 Codec Feature Metadata records mkvmerge writes - else `Profile` from the keyframe header (in-band option) and `Level` derived from the picture size (`mkv.VP9Level` - VP9 carries no level in the bitstream, the value is what mkvgo's own MP4 remux declares in the `vpcC`; a declared level outside the level table is ignored the same way) |
@@ -2099,8 +2101,10 @@ interface - mkvgo never learns an index's origin. It is not a trust boundary
 either: an index carries a fingerprint of its source (size, Segment UID,
 timecode scale), checked before anything is read, and every block read back must
 carry the track number and timecode the index recorded. A mismatch returns
-`ErrIndexStale` before a single cue is written, rather than following a stale
-offset to whatever now sits there. A track missing from a partial index returns
+`ErrIndexStale` rather than following a stale offset to whatever now sits there:
+a fingerprint mismatch before anything is read, a block mismatch when that block
+is reached. The WebVTT and slice forms then return no cue; a `ForEach` form's
+callback has already seen the blocks before it. A track missing from a partial index returns
 `ErrTrackNotIndexed`.
 
 Pass explicit track IDs to index a subset. Indexing the bitmap (PGS) tracks
@@ -2539,8 +2543,8 @@ err = mp4.MergeSubtitle(ctx, "in.mp4", "subs.srt", "out.mp4", "fre", "Français"
 ```
 
 - **What an edit may change**: the title, the file-level tags (`TITLE`, `ARTIST`, `ALBUM`, `DATE_RELEASED`, `GENRE`,
-  `COMMENT`, `ENCODER`, `COMPOSER`, `DESCRIPTION` → iTunes `ilst`), the chapters (at most 255, each titled, starting in
-  ascending order within the movie, no sub-chapters: a Nero `chpl` plus the QuickTime chapter track Apple players read,
+  `COMMENT`, `ENCODER`, `COMPOSER`, `DESCRIPTION` → iTunes `ilst`), the chapters (at most 255, each titled with at most 255 bytes, starting in
+  strictly ascending order within the movie, no sub-chapters nor a link to another segment: a Nero `chpl` plus the QuickTime chapter track Apple players read,
   a chapter-image track left in place; an open last chapter ends with the movie) and each track's `Language` (the
   3-letter ISO 639-2 code `mdhd` holds), `LanguageBCP47` (an `elng` box, checked for a BCP-47 shape;
   `mp4.LanguageFields("pt-BR")` gives both fields, `por` and `pt-BR`: a 2-letter language becomes its ISO 639-2/T code,
@@ -2578,7 +2582,7 @@ err = mp4.MergeSubtitle(ctx, "in.mp4", "subs.srt", "out.mp4", "fre", "Français"
   file starts where the previous one's presentation ends: the priming and the end padding an edit list hides are not
   replayed at the seams, so the timeline does not drift; a subtitle gap is filled with an empty cue, an audio gap up to
   500 ms by holding the last sample, and a longer audio gap is refused (players drift past it; join such files as MKV).
-  A video whose edit list hides frames at a seam (a file cut with `-c copy` past a keyframe) is refused: a join would
+  A video whose edit list hides frames at a seam (a file cut by stream copy past a keyframe) is refused: a join would
   have to show them or orphan the frames that depend on them; join such files as MKV. Joining the parts of a split gives
   back the source's samples and timing exactly: only between parts the split linked is a chapter cut at the seam made
   whole again and a cue carried over a cut kept once. The output keeps at most 255 chapters and carries no link tag.
@@ -2604,7 +2608,7 @@ err = mp4.MergeSubtitle(ctx, "in.mp4", "subs.srt", "out.mp4", "fre", "Français"
   timescale is a common multiple of the sources' (the larger one past 2^30), so every edit list stays exact. The
   gathered tracks are regrouped by type whatever group each source gave them (`tkhd` alternate group: audio 1, subtitles
   3, video and the chapter track 0), as `to-mp4` writes them, so Apple players offer every audio language. An MP4
-  carries one attachment, a cover image (JPEG/PNG), which `Mux` writes as the output's `covr` whatever its sources, an
+  carries one attachment, a cover image (JPEG/PNG, up to 32 MiB), which `Mux` writes as the output's `covr` whatever its sources, an
   MP4/MOV source's own cover included (`MuxOptionsFrom` lists it); it refuses any other. Given no `Attachments`
   (nil), the cover of the first MP4/MOV source that holds one is kept, as `matroska.Mux` keeps it as an attachment
   of a Matroska output; an empty list writes no cover.
@@ -2733,7 +2737,7 @@ left out is reported the same way, as a `DamagedRange` whose `StartOffset` is pa
 times, the pictures after the span are advanced by the duration that is missing, with no gap. Muxed with any other track
 (`Mux` with several inputs, `AddTrack`), such a file is refused with `ErrSourceGap` (an `ErrSourceTruncated` to
 `errors.Is`), the file and the byte named: its pictures would play early against the other tracks. Mux it alone, or use
-the complete file. A `.sup` and a `.m4v` are taken on their extension, the others whatever their name.
+the complete file. A `.sup` and a `.m4v` are taken on their extension, and so is a raw H.264 or HEVC file that opens on no parameter set (`.h264`, `.264`, `.avc`, `.hevc`, `.h265`, `.265`); the others are told by content, whatever their name.
 `matroska.TrackInput{SourcePath: "subs.ass", Language: "fre"}` adds the track `MergeASS` adds, in the mux's one write; a
 WebVTT file keeps its header, and each cue its settings and identifier. An ASS/SSA file gives its header through the
 `[Events]` format line and its `Dialogue:` lines: its `Comment:` lines and the sections after `[Events]` (`[Fonts]`,
@@ -2774,8 +2778,8 @@ its one attachment, `cover.jpg` or `cover.png` as `OpenMeta` names it, its paylo
 `.m4a`, `.m4b` and `.mov` go to `mp4.Mux`, any other name to `matroska.Mux` (a `.webm` is written as WebM).
 `mkvgo.WritesMP4(path)` is that rule. `mkvgo.MuxOptionsFrom` reads its source through one file system from the
 first byte on: `Options.Matroska.FS` when set, `Options.MP4.FS` otherwise; with both set, the engine the content
-picks reads through its own. `mkvgo.Options.FlattenStyledSubs` and `SkipUnsupported` set those options
-once, for whichever engine writes the output, and `mkvgo.ErrSourceGap` is the error both return. A track answers to the same `TrackID` in both engines, and both take the same
+picks reads through its own. `mkvgo.Options.FlattenStyledSubs` sets that option
+for both engines, `SkipUnsupported` sets `mp4.Options.SkipUnsupported` alone (a `.webm` output still refuses a track outside WebM), and `mkvgo.ErrSourceGap` is the error both return. A track answers to the same `TrackID` in both engines, and both take the same
 sources: a Matroska source goes to an MP4 output too.
 
 **Demux** -- extract tracks, each as the file its codec's tools read:
@@ -2790,7 +2794,7 @@ err := matroska.Demux(ctx, matroska.DemuxOptions{
 
 The source is a Matroska/WebM or an MP4/MOV (sniffed from its first bytes): an MP4's tracks and blocks are those
 `RemuxFromMP4` would write (`mp4.WalkBlocks`), so its streams come out the same as the remuxed Matroska's, and byte for
-byte what `ffmpeg -c copy -f adts` or `-f h264` extracts; a track the MP4 remux cannot carry (an encrypted track, a
+byte the raw ADTS or Annex-B stream a stream copy extracts; a track the MP4 remux cannot carry (an encrypted track, a
 sample entry Matroska has no form for) follows the remux's rule: the demux fails by its name, unless
 `DemuxOptions.SkipUnsupported` drops it (the CLI's `--skip-unsupported`) or `TrackIDs` names other tracks; a subtitle it
 cannot carry is dropped with its reason either way, and named in `TrackIDs` the track fails whatever `SkipUnsupported`
@@ -2806,11 +2810,11 @@ tool's. `DemuxOptions.NoOverwrite` refuses the demux before anything is written 
 (the CLI sets it unless `-f`). Each track lands in `OutputDir/<trackID>.<ext>` in its codec's format: AAC as ADTS
 (`.aac`, the header from the AudioSpecificConfig), H.264 and HEVC as Annex-B with the parameter sets ahead of every
 keyframe (`.h264`, `.hevc`), VP8, VP9 and AV1 in IVF (`.ivf`, each frame with its time; an AV1 frame is a temporal
-unit opened by its temporal delimiter), MPEG-4 Part 2 behind its headers (`.m4v`), Opus and Vorbis in Ogg (`.opus`, `.ogg`), FLAC with
+unit opened by its temporal delimiter), MPEG-4 Part 2 behind its headers (`.m4v`), Opus, Vorbis and Theora in Ogg (`.opus`, `.ogg`, `.ogv`), FLAC with
 its STREAMINFO (`.flac`), ALAC in CAF with its magic cookie and packet table (`.caf`), PCM in WAV (`.wav`), PGS as
 `.sup`. WavPack goes out as a `.wv` file, each block behind the header Matroska left out (a hybrid track is the lossy
 stream it is; one whose blocks carry their correction data, as BlockAdditions, is refused: that data has no place in the
-one file). MPEG audio, AC-3, E-AC-3, DTS, TrueHD, MLP, MPEG-1/2 video and Motion JPEG go out as stored, frame after
+one file). MPEG audio (`.mp3`, `.mp2`), AC-3 (`.ac3`), E-AC-3 (`.eac3`), DTS (`.dts`), TrueHD (`.truehd`), MLP (`.mlp`), MPEG-1/2 video (`.mpeg1video`, `.mpeg2video`) and Motion JPEG (`.mjpeg`, which `Mux` reads back only with `TrackInput.FrameRate`) go out as stored, frame after
 frame: the file their tools read. An MP3 track's frames follow an Info frame, which a decoder passes over: it counts
 the frames and, when the track has a `CodecDelay` or its last blocks a `DiscardPadding`, states the samples to skip
 ahead of the audio and to drop from its end, which `Mux` reads back; a track that opens on its encoder's own Info
@@ -3416,7 +3420,6 @@ the same (file, shift) call:
 | `ErrShiftOutOfRange` | A relative timecode would leave int16 range, or an absolute timestamp would become negative. |
 | `ErrUnknownTrack` | The shift map names a track the file does not have. |
 | `ErrTrackHasNoBlocks` | The track exists but has nothing to shift. |
-| `ErrNoCues` | `SubtitleFileToWebVTT`: the file has content but no cue was recognized in it - another encoding (UTF-16 SRT), or not subtitles at all. A blank file converts to an empty WebVTT without error. |
 | `ErrUnknownSizeSegment` | Streamed (unknown-size) Segment - in-place engines only; the automatic mode routes it to the rewrite by itself. |
 | `ErrCorruptSource` | The source does not parse (also wrapped by `Reindex`'s strict refusals): repair first - `Reindex` with `Options.Resync`, or `Salvage` - then retry. |
 | `ErrNotMatroska` | The content is not Matroska at all (e.g. an MP4 disguised as `.mkv`): reroute, never retry. |
@@ -3868,9 +3871,9 @@ last picture to the cut, and a Matroska `Join` of the parts therefore lacks
 them, two or so pictures per seam, its timeline and sound intact. For an exact
 round trip of an open-GOP source, split and join it as MP4, whose edit list
 keeps them hidden. A range that contains media but no video keyframe is an
-explicit error, and so is a source that stops before the end its Segment
-declares (a download not finished): `ErrSourceTruncated`, before any part is
-written. Audio-only sources cut exactly at the requested times.
+explicit error, met when its part is written (the parts before it stay); a source
+that stops before the end its Segment declares (a download not finished) is
+refused with `ErrSourceTruncated` before any part is written. Audio-only sources cut exactly at the requested times.
 
 A segment's timeline starts at the first frame it actually keeps, not at the
 time it was asked for: those differ by however far the source's next keyframe
@@ -4309,7 +4312,7 @@ It streams straight from an `*os.File` via `http.ServeContent` -- the file is ne
 | Conditional GET | A matching `If-None-Match` gets a bare `304`. |
 | Content-Type | From the file's first bytes when they say what it is (an ISO-BMFF box &rarr; `video/mp4`, an EBML header &rarr; `video/webm` for a `webm` DocType, else `video/x-matroska`), else from the extension (`.mkv`, `.webm`, `.mp4`/`.m4v`, else `application/octet-stream`); set before `http.ServeContent` runs so its own sniffing never overrides it. |
 | Cache-Control | `no-cache` (revalidated on the ETag); `Options{Immutable: true}` for a URL that names the file's version. |
-| Errors | Missing file answers `404`; any other open/stat error answers `500`. |
+| Errors | A missing file, a directory, or a file whose `fstat` fails answers `404`; any other open error answers `500`. |
 | CORS | Same as `Handler`: `Options{AllowCORS: true}`. |
 
 The CLI's `mkvgo serve --direct`/`--auto` (see `docs/cli.md`) wires this to a graceful-shutdown `net/http.Server`.
@@ -4553,7 +4556,8 @@ case matroska.StrategyTranscode:
   sniffing resolves it - see `Playability`), `RemuxContainer` (set only for
   `remux-hls`).
 - `HasSeekIndex`, `NeedsReindex`: whether the source already carries a Cues
-  index reachable without a cluster walk (`reader.WithCues`: through the
+  index with cue points on the video track (an index keyed on audio alone does not count; any cue counts for an
+  audio-only file), reachable without a cluster walk (`reader.WithCues`: through the
   SeekHead, including a second SeekHead at the end of the file that the head
   one points at, or - since most muxers write none - a bounded read back from EOF,
   64 KiB first, doubled up to 512 KiB while it ends inside the tail metadata),
@@ -4561,7 +4565,7 @@ case matroska.StrategyTranscode:
   into the source).
 - `Reindexed`: true when `Ingest` itself performed an in-place reindex during
   this call (`opts.Reindex` was set and it succeeded).
-- `ReindexInPlacePossible`: false means the file's layout cannot hold a
+- `ReindexInPlacePossible`: meaningful only when `Reindex` triggered an attempt (it stays false otherwise); false then means the file's layout cannot hold a
   head-discoverable seek index in place (see `ErrIndexNotHeadDiscoverable`) -
   the caller falls back to a copy reindex (`Reindex`/`ReindexReplace`).
   `Ingest` does not fail in that case: the plan is still returned, with a

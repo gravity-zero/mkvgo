@@ -870,7 +870,8 @@ type DemuxOptions struct {
 }
 
 // DroppedTrack is a source track an operation did not carry into its output, with the reason, in words: the ID
-// is the one the source file gives the track (a Matroska TrackNumber, an MP4 tkhd track_ID).
+// is the one the source file gives the track (a Matroska TrackNumber, an MP4 tkhd track_ID), but in the HLS and
+// on-demand plan paths, which report a track of an MP4 by its Track.ID, its place among the tracks listed.
 type DroppedTrack struct {
 	ID     uint64    `json:"id"`
 	Type   TrackType `json:"type"`
@@ -918,7 +919,8 @@ type SplitOptions struct {
 	// EveryMs splits into keyframe-aligned segments of roughly this duration:
 	// each boundary is the first video keyframe at/after the previous boundary
 	// plus EveryMs (from the Cues index - a file without one must be reindexed
-	// first). Mutually exclusive with Ranges/ByChapters.
+	// first). ByChapters takes precedence over it, and it over Ranges (the CLI
+	// refuses more than one).
 	EveryMs int64
 	// Pattern names the output parts (default "part_%03d.mkv"; %d gets the
 	// 1-based part number). When splitting by chapters, the literal token

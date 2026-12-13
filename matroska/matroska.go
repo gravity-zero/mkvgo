@@ -94,7 +94,8 @@ var ErrNotMatroska = reader.ErrNotMatroska
 var ErrMPEGTS = mkv.ErrMPEGTS
 
 // ErrDamagedRegion is what a block walk returns (errors.Is) when an element
-// runs past the end of the file while a valid Cluster follows further on:
+// cannot be read (it runs past the end of the file, or its header does not
+// decode) while a valid Cluster follows further on:
 // damage inside the file, as opposed to a truncated tail. A whole-file remux
 // stops on it rather than deliver the head of the file as if it were all of
 // it; the file is repaired with Reindex and Options.Resync (or Salvage).

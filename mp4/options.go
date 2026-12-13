@@ -210,8 +210,8 @@ type Options struct {
 	// is also useful for a video-only preview rendition.
 	VideoOnly bool
 
-	// KeepTracks, when non-empty, restricts the presentation to these Matroska
-	// track IDs (a Virtual Edit Layer): one source file serves many virtual
+	// KeepTracks, when non-empty, restricts the presentation to these tracks,
+	// by Track.ID (the Matroska TrackNumber; an MP4's place among the tracks OpenMeta lists) (a Virtual Edit Layer): one source file serves many virtual
 	// versions - "VF only", "VO + English subs", "clean" (drop a logo/forced
 	// track), a specific camera angle - with no copy and no re-mux, just a
 	// different track subset per plan. At least one video track must be kept
@@ -267,7 +267,7 @@ type Options struct {
 	SynthesizeIndex bool
 
 	// AudioPresentationShift re-bases audio tracks in presentation at
-	// packaging time (Matroska track number -> shift in nanoseconds, positive
+	// packaging time (Track.ID -> shift in nanoseconds, positive
 	// = the track's content starts late and is presented earlier - hand it
 	// AudioStartDelays' values directly). The samples are still copied
 	// verbatim and the fragment decode times never move: only the init
