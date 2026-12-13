@@ -166,6 +166,58 @@ func parseHLSFlags(args []string) hlsFlags {
 	return f
 }
 
+// checkEncryption refuses, as bad usage, the encryption flags no source can make right: the library refuses them
+// too, once it has the file, as a run that failed.
+func (f hlsFlags) checkEncryption() {
+	if e := f.encrypt; e != nil {
+		keys := e.Keys
+		if len(keys) == 0 {
+			keys = []mp4.HLSKey{{Key: e.Key, KeyURI: e.KeyURI}}
+		}
+		for _, k := range keys {
+			switch {
+			case len(k.Key) == 0:
+				FatalUsage("--aes-key-uri needs the key it serves: pass --aes-key, --aes-key-file or MKVGO_AES_KEY")
+			case len(k.Key) != 16:
+				FatalUsage(fmt.Sprintf("--aes-key is %d bytes, AES-128 takes 16 (32 hex chars)", len(k.Key)))
+			case k.KeyURI == "":
+				FatalUsage("--aes-key needs --aes-key-uri, the URI the playlist gives players for the key")
+			}
+		}
+		if f.cenc != nil {
+			FatalUsage("--aes-key and --cenc-* do not go together: AES-128 encrypts whole segments, CENC their samples")
+		}
+		if f.singleFile {
+			FatalUsage("--single-file and --aes-key do not go together: AES-128 encrypts whole segments, which a byte range cannot address")
+		}
+	}
+	c := f.cenc
+	if c == nil {
+		return
+	}
+	switch {
+	case c.Scheme == "":
+		FatalUsage("the --cenc-* flags need --cenc-scheme: cenc or cbcs")
+	case c.Scheme != "cenc" && c.Scheme != "cbcs":
+		FatalUsage(fmt.Sprintf("--cenc-scheme takes cenc or cbcs, not %s", c.Scheme))
+	case len(c.Key) != 16:
+		FatalUsage(fmt.Sprintf("--cenc-key is %d bytes, it takes 16 (32 hex chars)", len(c.Key)))
+	case len(c.KeyID) != 16:
+		FatalUsage(fmt.Sprintf("--cenc-kid is %d bytes, it takes 16 (32 hex chars)", len(c.KeyID)))
+	case c.IV != nil && c.Scheme == "cbcs" && len(c.IV) != 16:
+		FatalUsage(fmt.Sprintf("--cenc-iv is %d bytes, cbcs takes 16 (32 hex chars)", len(c.IV)))
+	case c.IV != nil && len(c.IV) != 8 && len(c.IV) != 16:
+		FatalUsage(fmt.Sprintf("--cenc-iv is %d bytes, cenc takes 8 or 16 (16 or 32 hex chars)", len(c.IV)))
+	}
+}
+
+// refuseConcatEncryption refuses the encryption flags on a concatenation, which packages none.
+func (f hlsFlags) refuseConcatEncryption(cmd string) {
+	if f.encrypt != nil || f.cenc != nil {
+		FatalUsage(cmd + " does not encrypt (a concatenation would restart its IVs at each part): leave out --aes-key and --cenc-*, or package each part on its own with to-hls")
+	}
+}
+
 // keyValue is a key's hex from its argv flag, else its file (whitespace
 // ignored), else env when the encryption it belongs to is asked for.
 func keyValue(argv, file, env, flag string, asked bool) string {
@@ -206,6 +258,7 @@ var cencRandRead = rand.Read
 
 // randomCENCIV gives a CENC presentation packaged without --cenc-iv a random IV, printed so it can be packaged again alike.
 func (f *hlsFlags) randomCENCIV() {
+	f.checkEncryption() // before an IV is drawn and printed for flags that will be refused
 	if f.cenc == nil || f.cenc.IV != nil {
 		return
 	}
@@ -217,11 +270,12 @@ func (f *hlsFlags) randomCENCIV() {
 		Fatal("cannot generate a CENC IV: " + err.Error() + "; pass --cenc-iv")
 	}
 	f.cenc.IV = iv
-	fmt.Fprintf(os.Stderr, "--cenc-iv not given: generated %x. Pass --cenc-iv %x to package or serve this presentation again with the same bytes (hls-segment, abr-segment and concat-segment need it)\n", iv, iv)
+	fmt.Fprintf(os.Stderr, "--cenc-iv not given: generated %x. Pass --cenc-iv %x to package or serve this presentation again with the same bytes (hls-segment and abr-segment need it)\n", iv, iv)
 }
 
 // needCENCIV refuses an on-demand resource without --cenc-iv: a fresh IV per call would not match the rest of the presentation.
 func (f hlsFlags) needCENCIV() {
+	f.checkEncryption()
 	if f.cenc != nil && f.cenc.IV == nil {
 		FatalUsage("--cenc-iv is required here: each call packages one resource, which must use the IV of the rest of the presentation. Pass the --cenc-iv the presentation was packaged with (to-hls prints the one it generates)")
 	}
@@ -239,6 +293,7 @@ func mustHex(s, what string) []byte {
 }
 
 func (f hlsFlags) options(src string) mp4.Options {
+	f.checkEncryption() // here, not in the parse: every command takes its options, once its own refusals are said
 	keep := f.keepTracks
 	if len(keep) == 0 && len(f.keepLangs) > 0 {
 		keep = resolveKeepLangs(src, f.keepLangs)

@@ -74,7 +74,7 @@ func TestStrictOfACommandIsSeen(t *testing.T) {
 		if err := os.WriteFile(mp4Path, src, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		msg := fatalMessage(t, 1, func() { commands.CmdRetime(asTyped(t, mp4Path, "--shift", "2=100", "--strict")) })
+		msg := fatalMessage(t, 2, func() { commands.CmdRetime(asTyped(t, mp4Path, "--shift", "2=100", "--strict")) })
 		if !strings.Contains(msg, "--strict") || !strings.Contains(msg, "do not apply") {
 			t.Errorf("retime --strict of an MP4: %q, want the flag refused as not applying", msg)
 		}

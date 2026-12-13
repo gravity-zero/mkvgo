@@ -31,7 +31,7 @@ func CmdRetime(args []string) {
 	fl.Func(func(v string) {
 		track, ms, err := parseShift(v)
 		if err != nil {
-			FatalErr(err)
+			FatalUsage(err.Error())
 		}
 		shift[track] = ms * 1_000_000 // ms -> ns
 	}, "--shift")
@@ -60,7 +60,7 @@ func CmdRetime(args []string) {
 	// its name, like the library router - a mislabeled file lands right.
 	if isMP4Content(path) {
 		if inPlace || replace || keepBackup || deepVerify || strict || deltaPath != "" {
-			Fatal("retime on an MP4 edits the moov only; --in-place/--replace/--keep-backup/--deep-verify/--strict/--rollback-delta do not apply")
+			FatalUsage("retime on an MP4 edits the moov only; --in-place/--replace/--keep-backup/--deep-verify/--strict/--rollback-delta do not apply")
 		}
 		if err := mp4.RetimeTracks(cliCtx, path, shift); err != nil {
 			FatalErr(err)

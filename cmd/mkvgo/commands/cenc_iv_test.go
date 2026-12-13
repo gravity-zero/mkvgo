@@ -69,9 +69,8 @@ func TestCENCIVRequiredOnDemand(t *testing.T) {
 	cenc := []string{"--cenc-scheme", "cbcs", "--cenc-key", sec06Key, "--cenc-kid", "ffeeddccbbaa99887766554433221100", "--cenc-key-uri", "skd://k"}
 	out := filepath.Join(t.TempDir(), "seg.m4s")
 	for name, run := range map[string]func(){
-		"hls-segment":    func() { commands.CmdHLSSegment(append([]string{"-o", out, src, "1"}, cenc...)) },
-		"abr-segment":    func() { commands.CmdABRSegment(append([]string{"-o", out, "master.m3u8", src, src}, cenc...)) },
-		"concat-segment": func() { commands.CmdConcatSegment(append([]string{"-o", out, "master.m3u8", src, src}, cenc...)) },
+		"hls-segment": func() { commands.CmdHLSSegment(append([]string{"-o", out, src, "1"}, cenc...)) },
+		"abr-segment": func() { commands.CmdABRSegment(append([]string{"-o", out, "master.m3u8", src, src}, cenc...)) },
 	} {
 		if msg := fatalMessage(t, 2, run); !strings.Contains(msg, "--cenc-iv is required") {
 			t.Fatalf("%s: %q", name, msg)

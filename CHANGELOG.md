@@ -253,6 +253,13 @@ there are any; an older version moves to its series' file in
 - `watermark-segment` and `forensic-segment` take any name their playlists
   give (`audio1.m3u8`, `iframe.m3u8`, `seg00001.m4s`); they refused all but
   `master`, `playlist`, `init` and a segment number.
+- A command line no file can make right exits `2`, as bad usage: a
+  malformed `retime --shift`, the mode flags of `retime` on an MP4, an
+  unknown `--cenc-scheme`, a key or IV of the wrong length, `--aes-key`
+  without `--aes-key-uri` or with `--cenc-*` or `--single-file`,
+  `--variant` and `--pattern` of the watermark commands. They exited `1`.
+- `concat-hls` and `concat-segment` refuse `--aes-key` and `--cenc-*` at
+  once, exit `2`; `concat-segment` asked for `--cenc-iv` first, then refused.
 - WASM: `openWatermark` and `openForensic` refuse the `encrypt` and `cenc`
   options, which a watermarked plan does not take; they were dropped and the
   segments served clear. The TypeScript wrapper no longer offers them there.

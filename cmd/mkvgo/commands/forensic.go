@@ -66,7 +66,7 @@ func CmdForensicSegment(args []string) {
 		}
 		fromB, serr := watermarkVariant(variant, patternHex, seg)
 		if serr != nil {
-			Fatal(serr.Error())
+			FatalUsage(serr.Error())
 		}
 		data, err = plan.Segment(cliCtx, seg, fromB)
 		if err != nil {

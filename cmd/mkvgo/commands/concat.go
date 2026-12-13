@@ -15,7 +15,7 @@ func CmdConcatHLS(args []string) {
 	if len(f.rest) < 2 || f.outDir == "" {
 		FatalUsage("usage: " + CmdUsage["concat-hls"])
 	}
-	f.randomCENCIV()
+	f.refuseConcatEncryption("concat-hls")
 	opts := f.options(f.rest[0])
 	opts.Progress = NewProgressBar()
 	opts.OnDrop = dropLineOf(f.rest...)
@@ -37,7 +37,7 @@ func CmdConcatSegment(args []string) {
 	if len(rest) < 3 { // resource + at least two sources
 		FatalUsage("usage: " + CmdUsage["concat-segment"])
 	}
-	f.needCENCIV()
+	f.refuseConcatEncryption("concat-segment")
 	what, sources := rest[0], rest[1:]
 
 	opts := f.options(sources[0])
