@@ -273,15 +273,6 @@ func (m *blockMux) remote(fs *mkv.FS) bool {
 	return slices.ContainsFunc(m.inputs, func(in blockInput) bool { return hintsRanges(fs, in.path) })
 }
 
-// paths are the block path's source files.
-func (m *blockMux) paths() []string {
-	out := make([]string, len(m.inputs))
-	for i, in := range m.inputs {
-		out[i] = in.path
-	}
-	return out
-}
-
 // opener opens the sources' blocks merged in the order of time, numbered for the output, in one pass.
 func (m *blockMux) opener(fs *mkv.FS) blockOpener {
 	return func(pass, passes int) (blockSource, func(), error) {
@@ -328,7 +319,7 @@ func muxBlocks(ctx context.Context, opts mkv.MuxOptions, opened map[string]*asse
 		return err
 	}
 	fs, dstPath := o.FS, opts.OutputPath
-	inputs := append(m.paths(), attachmentPaths(opts.Attachments)...)
+	inputs := append(assemble.Inputs(opts.Tracks, opened), attachmentPaths(opts.Attachments)...)
 	if err := distinctOutput(fs, dstPath, inputs...); err != nil {
 		return err
 	}
@@ -408,10 +399,7 @@ func muxMixed(ctx context.Context, opts mkv.MuxOptions, opened map[string]*assem
 		return err
 	}
 	fs := o.FS
-	var all []string
-	for _, ti := range opts.Tracks {
-		all = append(all, ti.SourcePath)
-	}
+	all := assemble.Inputs(opts.Tracks, opened)
 	if err := distinctOutput(fs, opts.OutputPath, all...); err != nil {
 		return err
 	}
@@ -442,7 +430,7 @@ func muxMixed(ctx context.Context, opts mkv.MuxOptions, opened map[string]*assem
 			kept = append(kept, in)
 		}
 	}
-	return muxInputs(ctx, opts, kept, tags, cover, o)
+	return muxInputs(ctx, opts, opened, kept, tags, cover, o)
 }
 
 // checkNativeTrack refuses, before the temporary file is written, a track of an MP4/MOV source the sample-copying

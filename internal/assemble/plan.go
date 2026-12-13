@@ -18,6 +18,18 @@ func SourceAttachments(inputs []mkv.TrackInput, opened map[string]*Opened) []mkv
 	return nil
 }
 
+// Inputs are the files a mux of inputs reads: each source, and the files it is read from beside it.
+func Inputs(inputs []mkv.TrackInput, opened map[string]*Opened) []string {
+	var out []string
+	for _, in := range inputs {
+		out = append(out, in.SourcePath)
+		if src := opened[in.SourcePath]; src != nil {
+			out = append(out, src.Reads...)
+		}
+	}
+	return out
+}
+
 // TakenTwice refuses track id of the source at path, named by a mux as output tracks first and second.
 func TakenTwice(id uint64, path string, first, second uint64) error {
 	return fmt.Errorf("track %d of %s is taken twice, as tracks %d and %d of the output: take it once", id, shown.Path(path), first, second)

@@ -133,6 +133,10 @@ there are any; an older version moves to its series' file in
   (Matroska and MP4, `mux -o a.mp4 a.mp4.mkvgo.tmp`). The spool of a
   rollback delta is a file of its own, `<output>.rbspool-<random>.tmp`:
   a source named `<output>.rbspool.tmp` was emptied while read.
+- The `.sub` a VobSub `.idx` is read with is an input of a mux like the
+  `.idx`: an output, or its temporary file, that is this `.sub` is refused
+  (`mux -f -o a.sub a.idx:1` wrote over it), to Matroska and to MP4. A mux
+  that gives up on a damaged first packet closes the readers of the `.sub`.
 - The temporary files of a mux to MP4 are created exclusively as
   `<output>.tracks-<random>.tmp` and `<output>.mdat-<random>.tmp`: a file
   named `<output>.tracks.tmp` or `.mdat.tmp` was written over, then removed.

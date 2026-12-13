@@ -85,11 +85,8 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 		}
 	}
 
-	inputs := make([]string, 0, len(opts.Tracks))
-	for _, in := range opts.Tracks {
-		inputs = append(inputs, in.SourcePath)
-	}
-	out, err := createOutput(fs, mkv.SyncOutputFrom(extra), opts.OutputPath, append(inputs, attachmentPaths(c.Attachments)...)...)
+	inputs := append(assemble.Inputs(opts.Tracks, opened), attachmentPaths(c.Attachments)...)
+	out, err := createOutput(fs, mkv.SyncOutputFrom(extra), opts.OutputPath, inputs...)
 	if err != nil {
 		return fmt.Errorf("create output: %w", err)
 	}

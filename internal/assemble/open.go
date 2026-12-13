@@ -25,6 +25,9 @@ type Opened struct {
 	Subtitle   *Subtitle // a text subtitle file, held whole; nil for any other source
 	// Open, when set, opens the blocks of a source that is no Matroska file.
 	Open func() (Source, error)
+	// Reads are the files the source is read from beside the one it is named by (the .sub of a VobSub .idx): inputs
+	// of the operation all the same, which its output must not be.
+	Reads []string
 	// SkippedHead is how many bytes a raw video source passed over to reach its first keyframe, 0 for none.
 	SkippedHead int64
 	// Skipped are the spans a raw video source left out past its head, known once its blocks are read to their end.
@@ -415,11 +418,14 @@ func openVobSubSource(ctx context.Context, path string, fs *mkv.FS) (*Opened, er
 		}
 		m, err := Merge(inputs)
 		if err != nil {
+			CloseAll(inputs)
 			return nil, err
 		}
 		return mergedSource{m}, nil
 	}
-	return lateSource(path, tracks, open), nil
+	s := lateSource(path, tracks, open)
+	s.Reads = []string{subPath}
+	return s, nil
 }
 
 // mergedSource is a merge as a Source.

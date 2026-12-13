@@ -135,7 +135,7 @@ func muxNative(ctx context.Context, opts mkv.MuxOptions, opened map[string]*asse
 	if !media {
 		return errf("mux: an MP4 of subtitle files alone has no track to time it by; give a track of an MP4/MOV source too, or mux to MKV")
 	}
-	return muxInputs(ctx, opts, inputs, tags, cover, o)
+	return muxInputs(ctx, opts, opened, inputs, tags, cover, o)
 }
 
 // nativeInput is ti as an input of the sample-copying mux: a track of an MP4/MOV source (src nil), or the subtitle
@@ -160,16 +160,14 @@ func nativeInput(o Options, ti mkv.TrackInput, src *assemble.Opened, dstPath str
 }
 
 // muxInputs writes the inputs in order through muxMP4, the title, tags, chapters and cover of opts set and its Edit run.
-func muxInputs(ctx context.Context, opts mkv.MuxOptions, inputs []muxInput, tags []mkv.Tag, cover *coverArt, o Options) error {
+func muxInputs(ctx context.Context, opts mkv.MuxOptions, opened map[string]*assemble.Opened, inputs []muxInput, tags []mkv.Tag, cover *coverArt, o Options) error {
 	var regrouped bool
 	out := &outCover{art: cover}
 	if a := pickCoverAttachment(opts.Attachments); a != nil {
 		out.listed = []mkv.Attachment{*a}
 	}
-	read := attachmentPaths(opts.Attachments) // with every source, the ones a temporary file stands for too
-	for _, ti := range opts.Tracks {
-		read = append(read, ti.SourcePath)
-	}
+	// With every source, the ones a temporary file stands for and the files read beside them too.
+	read := append(attachmentPaths(opts.Attachments), assemble.Inputs(opts.Tracks, opened)...)
 	err := muxMP4(ctx, inputs, opts.OutputPath, read, out, func(c *mkv.Container) {
 		c.Info.Title, c.Tags, c.Chapters = opts.Title, tags, opts.Chapters
 		if opts.Edit != nil {
