@@ -245,6 +245,8 @@ there are any; an older version moves to its series' file in
   `--rollback-delta` file: the empty one it left refused the next run.
 - `mkvgo reindex <in> <out>` removes an output its verification refused; it
   stayed at the path given, where it read as a result.
+- `mkvgo hls-segment` warns when the resource it built passed over a damaged
+  region of its source, and exits `3` under `--exit-damaged`; it said nothing.
 - WASM: `openWatermark` and `openForensic` refuse the `encrypt` and `cenc`
   options, which a watermarked plan does not take; they were dropped and the
   segments served clear. The TypeScript wrapper no longer offers them there.

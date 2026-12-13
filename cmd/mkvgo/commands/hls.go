@@ -378,6 +378,7 @@ func CmdHLSSegment(args []string) {
 		if _, err := os.Stdout.Write(data); err != nil {
 			FatalErr(err)
 		}
+		tellPlanDamage(src, what, plan)
 		return
 	}
 	guardOutput(outPath, src)
@@ -385,6 +386,18 @@ func CmdHLSSegment(args []string) {
 		FatalErr(err)
 	}
 	fmt.Fprintf(os.Stderr, "%s → %s (%d bytes, %d segments total)\n", what, outPath, len(data), plan.NumSegments())
+	tellPlanDamage(src, what, plan)
+}
+
+// tellPlanDamage warns that the resource was built over damaged regions of its source, passed over with the media
+// they held: it counts for --exit-damaged, as a to-hls of the same source does.
+func tellPlanDamage(src, what string, plan *mp4.HLSPlan) {
+	n := plan.Stats().DamageSkips
+	if n == 0 {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "warning: %s of %s was built over %d damaged region(s) of the source, passed over with the media they held; `mkvgo salvage --dry-run` maps the damage, `mkvgo reindex --resync` rewrites the source without it\n", what, src, n)
+	noteDamage()
 }
 
 // CmdToABR packages several pre-encoded quality variants of the same content
