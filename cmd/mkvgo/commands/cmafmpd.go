@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -34,6 +35,7 @@ func CmdCMAFMPD(args []string) {
 		return
 	}
 	GuardOverwrite(outPath)
+	guardRenditionFile(outPath, videos, audios)
 	if err := os.WriteFile(outPath, data, 0o644); err != nil {
 		FatalErr(err)
 	}
@@ -64,11 +66,33 @@ func CmdCMAFHLS(args []string) {
 	for _, name := range names {
 		path := filepath.Join(outDir, name)
 		GuardOverwrite(path)
+		guardRenditionFile(path, videos, audios)
 		if err := os.WriteFile(path, playlists[name], 0o644); err != nil {
 			FatalErr(err)
 		}
 	}
 	fmt.Fprintf(os.Stderr, "HLS playlists written → %s (%d files; play master.m3u8)\n", outDir, len(names))
+}
+
+// guardRenditionFile refuses to write path when the file already there is a file of one of the rendition
+// directories under another name (a hard link, a symbolic link): -f replaces an output, never a rendition.
+func guardRenditionFile(path string, dirs ...[]string) {
+	at, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	for _, dir := range slices.Concat(dirs...) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			file := filepath.Join(dir, e.Name())
+			if st, err := os.Stat(file); err == nil && !st.IsDir() && os.SameFile(at, st) {
+				Fatal(fmt.Sprintf("%s is %s under another name: remove it, or write to another directory", path, file))
+			}
+		}
+	}
 }
 
 // parseCMAFArgs reads the shared cmaf-* command line: -o, repeated --audio,

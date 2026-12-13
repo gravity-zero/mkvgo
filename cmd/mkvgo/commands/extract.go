@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gravity-zero/mkvgo/internal/outguard"
 	"github.com/gravity-zero/mkvgo/matroska"
 	"github.com/gravity-zero/mkvgo/mkv/subtitle"
 	"github.com/gravity-zero/mkvgo/mp4"
@@ -113,7 +114,7 @@ func CmdExtractSubtitle(args []string) {
 			Fatal("PGS bitmap subtitles are a Matroska codec: -format pgs applies to MKV/WebM only")
 		}
 		var n int
-		n, err = writePGSDir(outPath, func(fn func(matroska.PGSCue) error) error {
+		n, err = writePGSDir(outPath, []string{source}, func(fn func(matroska.PGSCue) error) error {
 			return matroska.ForEachSubtitlePGS(cliCtx, source, trackID, fn, opts)
 		})
 		if err == nil {
@@ -125,7 +126,7 @@ func CmdExtractSubtitle(args []string) {
 			Fatal("bitmap subtitles are read from Matroska: -format png applies to MKV/WebM only")
 		}
 		var n int
-		n, err = writePGSDir(outPath, func(fn func(matroska.BitmapCue) error) error {
+		n, err = writePGSDir(outPath, []string{source}, func(fn func(matroska.BitmapCue) error) error {
 			return matroska.ForEachSubtitleBitmap(cliCtx, source, trackID, fn, opts)
 		})
 		if err == nil {
@@ -175,12 +176,12 @@ func extractFromIndex(source string, trackID uint64, format, indexPath, outPath 
 		return 0, err
 	}
 	if format == "pgs" {
-		return writePGSDir(outPath, func(fn func(matroska.PGSCue) error) error {
+		return writePGSDir(outPath, []string{source, indexPath}, func(fn func(matroska.PGSCue) error) error {
 			return matroska.ForEachSubtitlePGSFrom(cliCtx, source, trackID, &ix, fn, opts)
 		})
 	}
 	if format == "png" {
-		return writePGSDir(outPath, func(fn func(matroska.BitmapCue) error) error {
+		return writePGSDir(outPath, []string{source, indexPath}, func(fn func(matroska.BitmapCue) error) error {
 			return matroska.ForEachSubtitleBitmapFrom(cliCtx, source, trackID, &ix, fn, opts)
 		})
 	}
@@ -214,6 +215,21 @@ func isBitmapSubtitleFile(path string) bool {
 	return false
 }
 
+// bitmapFilePair are the files a subtitle file beside the video is read from: itself, and for a VobSub the other
+// file of its .idx/.sub pair, in small letters or in capitals as it is named.
+func bitmapFilePair(path string) []string {
+	ext := filepath.Ext(path)
+	base := strings.TrimSuffix(path, ext)
+	switch strings.ToLower(ext) {
+	case ".idx", ".sub":
+		if ext == strings.ToUpper(ext) {
+			return []string{base + ".IDX", base + ".SUB"}
+		}
+		return []string{base + ".idx", base + ".sub"}
+	}
+	return []string{path}
+}
+
 // extractBitmapSubtitleFile writes the cues of a .sup or a .idx/.sub pair as PNGs and a manifest. -t picks the
 // language of a .idx by its position in it, from 1; a .sup holds one.
 func extractBitmapSubtitleFile(source, outPath, format, indexPath string, stream uint64, damageBytes int64, usage string) {
@@ -233,7 +249,7 @@ func extractBitmapSubtitleFile(source, outPath, format, indexPath string, stream
 	guardOutput(outPath, source)
 	opts := subtitleReadOptions(damageBytes)
 	opts.SyncOutput = SyncOutput
-	n, err := writePGSDir(outPath, func(fn func(matroska.BitmapCue) error) error {
+	n, err := writePGSDir(outPath, bitmapFilePair(source), func(fn func(matroska.BitmapCue) error) error {
 		return matroska.ForEachSubtitleBitmapFile(cliCtx, source, int(stream-1), fn, opts)
 	})
 	if err != nil {
@@ -245,9 +261,20 @@ func extractBitmapSubtitleFile(source, outPath, format, indexPath string, stream
 // writePGSDir writes one PNG per cue into outDir plus a cues.json manifest. It
 // drives the streaming extractor, so a two-hour track costs one picture of
 // memory rather than the whole track's worth.
-func writePGSDir(outDir string, each func(func(matroska.PGSCue) error) error) (int, error) {
+func writePGSDir(outDir string, reads []string, each func(func(matroska.PGSCue) error) error) (int, error) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return 0, err
+	}
+	// A file already under a name written here that is one of the files read, under another name (a link), is
+	// refused: writing it would write the file being read.
+	write := func(name string, data []byte) error {
+		path := filepath.Join(outDir, name)
+		for _, in := range reads {
+			if outguard.SameFile(os.Stat, path, in) {
+				return fmt.Errorf("%s is %s under another name: remove it, or extract into another directory", path, in)
+			}
+		}
+		return os.WriteFile(path, data, 0o644)
 	}
 	var manifest []pgsCueManifest
 	n := 0
@@ -271,7 +298,7 @@ func writePGSDir(outDir string, each func(func(matroska.PGSCue) error) error) (i
 			}
 			last = c.Image
 		}
-		if err := os.WriteFile(filepath.Join(outDir, name), encoded.Bytes(), 0o644); err != nil {
+		if err := write(name, encoded.Bytes()); err != nil {
 			return err
 		}
 		manifest = append(manifest, pgsCueManifest{
@@ -288,7 +315,7 @@ func writePGSDir(outDir string, each func(func(matroska.PGSCue) error) error) (i
 	if err != nil {
 		return n, err
 	}
-	return n, os.WriteFile(filepath.Join(outDir, "cues.json"), append(blob, '\n'), 0o644)
+	return n, write("cues.json", append(blob, '\n'))
 }
 
 // CmdSubtitleIndex builds the subtitle block index of an MKV/WebM and writes it

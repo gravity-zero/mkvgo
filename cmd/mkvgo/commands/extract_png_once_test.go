@@ -22,7 +22,7 @@ func TestBitmapCuesSharingAPictureEncodeItOnce(t *testing.T) {
 		var before, after runtime.MemStats
 		runtime.GC()
 		runtime.ReadMemStats(&before)
-		n, err := writePGSDir(dir, func(fn func(matroska.PGSCue) error) error {
+		n, err := writePGSDir(dir, nil, func(fn func(matroska.PGSCue) error) error {
 			for i := 0; i < cues; i++ {
 				if err := fn(matroska.PGSCue{StartMs: int64(i) * 1000, EndMs: int64(i)*1000 + 500, Image: img}); err != nil {
 					return err
