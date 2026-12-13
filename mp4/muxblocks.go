@@ -214,6 +214,9 @@ func (m *blockMux) plan(opts mkv.MuxOptions, opened map[string]*assemble.Opened,
 		return err
 	}
 	for _, t := range tracks {
+		if t.isChapter {
+			continue // the chapter track is planned beside the media ones: it comes from no TrackInput
+		}
 		// A raw video stream's frames are timed by their rank at its rate: the track states that rate itself.
 		ti := opts.Tracks[t.mkv.ID-1]
 		if st, err := sourceTrack(ti, opened[ti.SourcePath]); err == nil {
