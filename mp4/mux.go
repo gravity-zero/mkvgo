@@ -674,10 +674,10 @@ func writeFastStartViaTemp(ctx context.Context, dst mkv.WriteSeekCloser, dstPath
 	if err := tbuf.Flush(); err != nil {
 		return errf("flush temp: %w", err)
 	}
+	tmpClosed = true // closed once, whether the close fails or not
 	if err := tmp.Close(); err != nil {
 		return errf("close temp: %w", err)
 	}
-	tmpClosed = true
 
 	co64 := needCo64(dataLen)
 	meta.hashes = collectHashes(tracks)

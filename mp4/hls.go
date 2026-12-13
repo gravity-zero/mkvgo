@@ -360,11 +360,11 @@ func remuxToHLSInto(ctx context.Context, srcPath, outputDir string, op *Options)
 			}
 			return nil, errf("track %d produced no samples", ft.outTrack.mp4ID)
 		}
-		if ft.tmp != nil {
-			if cerr := ft.tmp.Close(); cerr != nil {
+		if tmp := ft.tmp; tmp != nil {
+			ft.tmp = nil // closed once, whether the close fails or not
+			if cerr := tmp.Close(); cerr != nil {
 				return nil, cerr
 			}
-			ft.tmp = nil
 		}
 		grid := audioGridTS(ft.outTrack, ft.timescale)
 		if grid == 0 {
