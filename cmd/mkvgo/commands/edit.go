@@ -14,6 +14,7 @@ import (
 
 	"github.com/gravity-zero/mkvgo"
 	"github.com/gravity-zero/mkvgo/internal/lang"
+	"github.com/gravity-zero/mkvgo/internal/outfile"
 	"github.com/gravity-zero/mkvgo/internal/outguard"
 	"github.com/gravity-zero/mkvgo/matroska"
 	"github.com/gravity-zero/mkvgo/mp4"
@@ -239,9 +240,14 @@ func guardOutput(outPath string, inputs ...string) {
 	GuardOverwrite(outPath)
 }
 
-// guardDistinct refuses an output that is one of the inputs: writing it would destroy what is being read.
+// guardDistinct refuses an output that is one of the inputs, or whose temporary file is: writing it would destroy
+// what is being read. Every file the command reads counts, one the write itself no longer names among them (the
+// file an edit replaces every track of).
 func guardDistinct(outPath string, inputs ...string) {
 	if err := outguard.Distinct(os.Stat, outPath, inputs...); err != nil {
+		Fatal(err.Error())
+	}
+	if err := outfile.TempIsInput(nil, outPath, inputs); err != nil {
 		Fatal(err.Error())
 	}
 }
