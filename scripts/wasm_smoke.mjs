@@ -260,6 +260,19 @@ const foP = await fo.segmentForPattern(0, new Uint8Array([0x01]))
 check(Buffer.compare(Buffer.from(foB), Buffer.from(foP)) === 0, 'openForensic pattern routing selects B')
 fo.close()
 
+// A watermarked plan is never encrypted: the keys asked for are refused, not dropped (the segments went out clear).
+const wmKey = { key: new Uint8Array(16), keyURI: 'https://example.test/key' }
+for (const [what, open] of [
+  ['openWatermark', (o) => MkvGo.openWatermark(mkvBytes, mkvBytes, o)],
+  ['openForensic', (o) => MkvGo.openForensic(mkvBytes, o)],
+]) {
+  for (const opt of ['encrypt', 'cenc']) {
+    await open({ segmentSeconds: 0.5, [opt]: wmKey })
+      .then((h) => { h.close(); check(false, `${what} with ${opt} must reject`) })
+      .catch((e) => check(String(e).includes(opt), `${what} with ${opt} rejects, naming it (${e})`))
+  }
+}
+
 // --- on-demand ABR: one multi-variant plan over two pre-encoded qualities ---
 const abr = await MkvGo.openABR([mkvBytes, mkvBytes], { segmentSeconds: 0.5 })
 check(abr.numVariants === 2 && abr.resources.includes('master.m3u8'), `openABR ${abr.numVariants} variants`)

@@ -236,6 +236,9 @@ there are any; an older version moves to its series' file in
   nothing.
 - `Ingest` (`mkvgo ingest`) of an audio-only file the target cannot play
   gives its plan, `transcode` with no ladder; it failed with `no video track`.
+- WASM: `openWatermark` and `openForensic` refuse the `encrypt` and `cenc`
+  options, which a watermarked plan does not take; they were dropped and the
+  segments served clear. The TypeScript wrapper no longer offers them there.
 - `mkvgo` with no command lists `abr-segment`, `cmaf-mpd`, `cmaf-hls`,
   `watermark-segment` and `forensic-segment`, and says which commands take
   an MP4. The README, the guides and the GoDoc are brought in line with the

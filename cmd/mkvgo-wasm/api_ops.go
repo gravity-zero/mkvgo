@@ -264,6 +264,20 @@ func diagnoseJS(_ js.Value, args []js.Value) any {
 	})
 }
 
+// refuseEncryptionKeys refuses the encrypt and cenc options of a watermarked plan, which is never encrypted
+// (mp4.PlanWatermark, mp4.PlanForensic): read by no one, they left the caller with clear segments and no error.
+func refuseEncryptionKeys(method string, opts js.Value) error {
+	if opts.Type() != js.TypeObject {
+		return nil
+	}
+	for _, key := range []string{"encrypt", "cenc"} {
+		if t := opts.Get(key).Type(); t != js.TypeUndefined && t != js.TypeNull {
+			return fmt.Errorf("%s: the %s option does not apply to a watermarked plan, which is not encrypted: leave it out", method, key)
+		}
+	}
+	return nil
+}
+
 // openForensicJS(input, opts?) -> Promise<ForensicHandle>: single-source
 // forensic A/B session watermarking. Where openWatermark needs TWO
 // pre-encoded variants, this derives variant B from ONE source by dropping a
@@ -276,6 +290,9 @@ func openForensicJS(_ js.Value, args []js.Value) any {
 		return promise(func() (any, error) { return nil, fmt.Errorf("openForensic: missing input") })
 	}
 	input := args[0]
+	if err := refuseEncryptionKeys("openForensic", optArg(args, 1)); err != nil {
+		return rejected(err)
+	}
 	opts, err := readRemuxOpts(args, 1)
 	if err != nil {
 		return rejected(err)
@@ -412,6 +429,9 @@ func openWatermarkJS(_ js.Value, args []js.Value) any {
 		})
 	}
 	inputs := []js.Value{args[0], args[1]}
+	if err := refuseEncryptionKeys("openWatermark", optArg(args, 2)); err != nil {
+		return rejected(err)
+	}
 	opts, err := readRemuxOpts(args, 2)
 	if err != nil {
 		return rejected(err)

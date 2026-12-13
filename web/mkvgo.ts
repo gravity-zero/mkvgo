@@ -238,7 +238,7 @@ export interface TrackStats {
 
 /**
  * Result of analyze(): a structural, no-decode stream-statistics pass over a
- * Matroska/WebM file (exact frame/keyframe counts, bitrate, GOP spans, a
+ * Matroska/WebM file, or an MP4/MOV from its sample tables (exact frame/keyframe counts, bitrate, GOP spans, a
  * duration reconciliation) - the mkvgo equivalent of a frame-accurate stream
  * stats probe, computed from block headers alone, never a decoded sample.
  */
@@ -338,7 +338,7 @@ export interface ServingPlan {
 export interface IngestOptions extends AbortOptions {
   /** Playback target name (see playability's target); defaults to "mse-generic". */
   target?: string
-  /** Also run analyze() and attach its report (Analysis), regardless of the
+  /** Also run analyze() and attach its report (`analysis`), regardless of the
    * decided strategy - forces a full block-header walk instead of head-only. */
   analyze?: boolean
 }
@@ -355,7 +355,7 @@ export interface TrackFingerprint {
 /**
  * Result of fingerprint(): a container-independent content identity - the
  * same audio/video/subtitle payloads produce the same `presentation` hash
- * whether the source is Matroska or WebM, independent of track order or
+ * whether the source is Matroska, WebM, MP4 or MOV, independent of track order or
  * container metadata, so a media library can detect re-muxes of the same
  * content without a byte-for-byte container comparison.
  */
@@ -616,7 +616,7 @@ export interface RemuxOptions extends AbortOptions {
    */
   keepTracks?: number[]
   /**
-   * openHLS only: the bytes an on-demand plan may hold for the renditions of
+   * openHLS/openABR only: the bytes an on-demand plan may hold for the renditions of
    * a window nobody has collected yet. Omitted, the plan sizes it from the
    * source; negative turns the sharing off.
    */
@@ -883,14 +883,14 @@ export interface MkvGoApi {
   /** Remux MP4/MOV → MKV (no transcoding). Blob/File: ranged reads, as remuxToMP4. */
   remuxFromMP4(input: Uint8Array | Blob, options?: RemuxOptions): Promise<RemuxResult>
   /** Remux MKV → WebM (VP8/VP9/AV1 + Opus/Vorbis only). Blob/File: ranged reads. */
-  remuxToWebM(input: Uint8Array | Blob): Promise<RemuxResult>
-  /** Package MKV/WebM as fragmented-MP4 HLS (master + media playlists + segments). Blob/File: ranged reads. */
+  remuxToWebM(input: Uint8Array | Blob, options?: AbortOptions): Promise<RemuxResult>
+  /** Package MKV/WebM or MP4/MOV as fragmented-MP4 HLS (master + media playlists + segments). Blob/File: ranged reads. */
   remuxToHLS(input: Uint8Array | Blob, options?: RemuxOptions): Promise<HLSResult>
   /**
    * Open an on-demand HLS presentation: resources are built as requested
    * instead of all at once. A Blob/File input is read through ranged slices,
-   * so even a huge local file plays with bounded memory. The source must
-   * carry a Cues index.
+   * so even a huge local file plays with bounded memory. A Matroska source
+   * needs a Cues index, or `synthesizeIndex: true`; an MP4/MOV needs none.
    */
   openHLS(input: Uint8Array | Blob, options?: HLSOptions): Promise<HLSPlanHandle>
   /**
@@ -913,18 +913,20 @@ export interface MkvGoApi {
    * encodes (a, b) of one title. The handle serves shared playlists plus
    * per-segment bytes routed to A or B by a per-viewer bit, so a leaked copy
    * carries a signature identifying the session. No re-encode; the code
-   * assignment (which session gets which bits) is the caller's.
+   * assignment (which session gets which bits) is the caller's. Not combined
+   * with encrypt/cenc, which are refused.
    */
-  openWatermark(a: Uint8Array | Blob, b: Uint8Array | Blob, options?: HLSOptions): Promise<WatermarkPlanHandle>
+  openWatermark(a: Uint8Array | Blob, b: Uint8Array | Blob, options?: RemuxOptions): Promise<WatermarkPlanHandle>
 
   /**
    * Single-source forensic A/B watermarking: variant B is derived from the
    * one source by dropping a disposable H.264 frame per segment (no second
    * encode needed). Same serve surface as openWatermark, plus distinct(n).
+   * Not combined with encrypt/cenc, which are refused.
    */
-  openForensic(input: Uint8Array | Blob, options?: HLSOptions): Promise<ForensicPlanHandle>
+  openForensic(input: Uint8Array | Blob, options?: RemuxOptions): Promise<ForensicPlanHandle>
   /** Extract one subtitle track as a WebVTT string (MKV or MP4 input). */
-  extractSubtitleVTT(input: Uint8Array, trackId: number): Promise<string>
+  extractSubtitleVTT(input: Uint8Array | Blob, trackId: number): Promise<string>
   /**
    * Structural, no-decode stream-statistics pass (exact frame/keyframe
    * counts, bitrate, GOP spans, duration reconciliation). Unlike probe this
@@ -949,8 +951,8 @@ export interface MkvGoApi {
   /**
    * One-call onboarding decision for how a source should be served to a
    * target: composes playability, ladder and a seek-index check into a
-   * single ServingPlan. Read-only in wasm - the `Reindex` repair step never
-   * runs here (see ServingPlan.NeedsReindex / docs/wasm.md); a server/CLI
+   * single ServingPlan. Read-only in wasm - the reindex repair step never
+   * runs here (see ServingPlan.needs_reindex / docs/wasm.md); a server/CLI
    * performs that out of band. `options.analyze` also attaches a full
    * AnalyzeReport. An unknown `options.target` rejects.
    */
