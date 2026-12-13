@@ -24,6 +24,7 @@ type muxInput struct {
 	id    uint64
 	trak  []byte // built trak (movie timescale: milliseconds); nil for a source track
 	mem   []byte
+	from  string             // the file a built trak was read from: an input all the same
 	apply func(t *mkv.Track) // per-track metadata override; nil keeps the source's
 }
 
@@ -155,7 +156,7 @@ func nativeInput(o Options, ti mkv.TrackInput, src *assemble.Opened, dstPath str
 	if err != nil {
 		return muxInput{}, fmt.Errorf("%s: %w", shown.Path(ti.SourcePath), err)
 	}
-	return muxInput{trak: trak, mem: data, apply: in.apply}, nil
+	return muxInput{trak: trak, mem: data, from: ti.SourcePath, apply: in.apply}, nil
 }
 
 // muxInputs writes the inputs in order through muxMP4, the title, tags, chapters and cover of opts set and its Edit run.
@@ -165,7 +166,11 @@ func muxInputs(ctx context.Context, opts mkv.MuxOptions, inputs []muxInput, tags
 	if a := pickCoverAttachment(opts.Attachments); a != nil {
 		out.listed = []mkv.Attachment{*a}
 	}
-	err := muxMP4(ctx, inputs, opts.OutputPath, out, func(c *mkv.Container) {
+	read := attachmentPaths(opts.Attachments) // with every source, the ones a temporary file stands for too
+	for _, ti := range opts.Tracks {
+		read = append(read, ti.SourcePath)
+	}
+	err := muxMP4(ctx, inputs, opts.OutputPath, read, out, func(c *mkv.Container) {
 		c.Info.Title, c.Tags, c.Chapters = opts.Title, tags, opts.Chapters
 		if opts.Edit != nil {
 			n := len(c.Tracks)
@@ -244,7 +249,7 @@ func Merge(ctx context.Context, opts mkv.MergeOptions, extra ...Options) error {
 			inputs = append(inputs, muxInput{path: in.SourcePath, id: id})
 		}
 	}
-	return muxMP4(ctx, inputs, opts.OutputPath, nil, nil, o)
+	return muxMP4(ctx, inputs, opts.OutputPath, nil, nil, nil, o)
 }
 
 // AddTrack writes srcPath to dstPath with one track of an MP4/MOV source appended (Language and Name override when set, IsDefault always).
@@ -265,7 +270,7 @@ func AddTrack(ctx context.Context, srcPath, dstPath string, input mkv.TrackInput
 	if err != nil {
 		return errf("add-track: %w", err)
 	}
-	return muxMP4(ctx, append(inputs, added), dstPath, nil, nil, o)
+	return muxMP4(ctx, append(inputs, added), dstPath, nil, nil, nil, o)
 }
 
 // textSniffBytes is how much of a source says whether it is text, before a mux reads it whole as a subtitle file.
@@ -313,7 +318,7 @@ func subtitleFileTrak(ctx context.Context, o Options, path, dstPath, lang, name 
 	if err != nil {
 		return muxInput{}, fmt.Errorf("%s: %w", shown.Path(path), err)
 	}
-	return muxInput{trak: trak, mem: data}, nil
+	return muxInput{trak: trak, mem: data, from: path}, nil
 }
 
 // MergeSubtitle writes srcPath to dstPath with a subtitle file added as a timed-text (tx3g) track: SRT or WebVTT,
@@ -340,7 +345,7 @@ func MergeSubtitle(ctx context.Context, srcPath, subPath, dstPath string, lang, 
 	if err != nil {
 		return errf("merge-subtitle: %w", err)
 	}
-	return muxMP4(ctx, append(inputs, added), dstPath, nil, nil, o)
+	return muxMP4(ctx, append(inputs, added), dstPath, nil, nil, nil, o)
 }
 
 // reportDropped tells OnDrop about the traks a mux leaves out (timecode, chapter images...), or refuses them under
@@ -416,7 +421,7 @@ type outCover struct {
 
 // muxMP4 writes the inputs as one MP4. cover nil keeps the first source's movie metadata cover as it is; meta, when
 // set, sets the output's title, tags and chapters.
-func muxMP4(ctx context.Context, inputs []muxInput, dstPath string, cover *outCover, meta func(c *mkv.Container), o Options) error {
+func muxMP4(ctx context.Context, inputs []muxInput, dstPath string, read []string, cover *outCover, meta func(c *mkv.Container), o Options) error {
 	var vs vsource
 	sources := map[string]*muxSource{}
 	var first *muxSource
@@ -446,7 +451,11 @@ func muxMP4(ctx context.Context, inputs []muxInput, dstPath string, cover *outCo
 	if first == nil {
 		return errf("no MP4 source among the inputs")
 	}
-	if err := distinctOutput(o.FS, dstPath, slices.Collect(maps.Keys(sources))...); err != nil {
+	read = append(slices.Collect(maps.Keys(sources)), read...)
+	for _, in := range inputs {
+		read = append(read, in.from)
+	}
+	if err := distinctOutput(o.FS, dstPath, read...); err != nil {
 		return err
 	}
 	outTS := first.movieTS // every source's movie times stay exact on a common multiple, taken in input order
@@ -551,7 +560,7 @@ func muxMP4(ctx context.Context, inputs []muxInput, dstPath string, cover *outCo
 	if err != nil {
 		return err
 	}
-	return writeRelocated(ctx, vs.withMem(chap), mb[0].payload, nil, outLayout{ftyp: ftyp, top: top, interleave: true}, dstPath, o)
+	return writeRelocated(ctx, vs.withMem(chap), mb[0].payload, nil, outLayout{ftyp: ftyp, top: top, interleave: true}, dstPath, read, o)
 }
 
 func openMuxSource(r io.ReadSeeker, o Options) (*muxSource, error) {

@@ -10,14 +10,14 @@ import (
 // onto dst once complete, so a failed operation leaves the file dst already named as it was.
 type output struct{ *outfile.File }
 
-// createOutput creates the output for dst, refusing a dst that is one of the inputs: writing it would destroy
-// what the operation is about to read. With sync (Options.SyncOutput) the output reaches the disk before it is
+// createOutput creates the output for dst, refusing a dst that is one of the inputs, every file the operation
+// reads, or whose temporary file is: writing either would destroy what the operation is about to read. With sync (Options.SyncOutput) the output reaches the disk before it is
 // renamed. The operation defers finish right after.
 func createOutput(fsys *mkv.FS, sync bool, dst string, inputs ...string) (*output, error) {
 	if err := refuseInput(fsys, dst, inputs...); err != nil {
 		return nil, err
 	}
-	f, err := outfile.Create(fsys, sync, dst)
+	f, err := outfile.Create(fsys, sync, dst, inputs)
 	if err != nil {
 		return nil, err
 	}

@@ -69,7 +69,7 @@ func RemuxFromMP4(ctx context.Context, srcPath, dstPath string, opts ...Options)
 	if err := distinctOutput(fs, dstPath, srcPath); err != nil {
 		return err
 	}
-	dst, err := createOutput(fs, dstPath)
+	dst, err := createOutput(fs, dstPath, srcPath)
 	if err != nil {
 		return err
 	}

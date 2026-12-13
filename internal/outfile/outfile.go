@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/gravity-zero/mkvgo/internal/outguard"
+	"github.com/gravity-zero/mkvgo/internal/shown"
 	"github.com/gravity-zero/mkvgo/internal/tmplock"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
@@ -31,9 +33,11 @@ type File struct {
 // SyncFile flushes a file to disk; a test counts the calls.
 var SyncFile = (*os.File).Sync
 
-// Create creates the output for dst, which the caller checked is none of its inputs. With sync
-// (Options.SyncOutput) the output reaches the disk before it is renamed. The operation defers Finish right after.
-func Create(fsys *mkv.FS, sync bool, dst string) (*File, error) {
+// Create creates the output for dst, which the caller checked is none of inputs, every file the operation reads.
+// The temporary file is none of them either, or the output is refused before anything is removed (TempIsInput).
+// With sync (Options.SyncOutput) the output reaches the disk before it is renamed. The operation defers Finish
+// right after.
+func Create(fsys *mkv.FS, sync bool, dst string, inputs []string) (*File, error) {
 	if fsys != nil && fsys.Create != nil {
 		w, err := fsys.DoCreate(dst)
 		if err != nil {
@@ -45,6 +49,9 @@ func Create(fsys *mkv.FS, sync bool, dst string) (*File, error) {
 	if err == nil && !st.Mode().IsRegular() {
 		// A device, a pipe or a link is written through, as before, and never removed.
 		return createInPlace(fsys, dst, false)
+	}
+	if err := TempIsInput(fsys, dst, inputs); err != nil {
+		return nil, err
 	}
 	f, tmp, lock, terr := createTemp(dst)
 	if errors.Is(terr, fs.ErrPermission) {
@@ -70,6 +77,21 @@ func createInPlace(fsys *mkv.FS, dst string, removeDst bool) (*File, error) {
 
 // TempSuffix names an output's temporary file, dst+TempSuffix, so a leftover of a killed run is recognisable.
 const TempSuffix = ".mkvgo.tmp"
+
+// TempIsInput refuses an operation whose temporary file, dst+TempSuffix, is one of the files it reads, by path or
+// by file (a link, a path written two ways): readying that name removes what a killed run left there, which would
+// be the input. Each input is looked up through fsys, where the operation reads it, and on the OS, where the
+// temporary file is.
+func TempIsInput(fsys *mkv.FS, dst string, inputs []string) error {
+	tmp := dst + TempSuffix
+	for _, in := range inputs {
+		if in == "" || (!outguard.SameFile(fsys.DoStat, tmp, in) && !outguard.SameFile(os.Stat, tmp, in)) {
+			continue
+		}
+		return fmt.Errorf("%s is the file the output %s is written to before it is moved into place: rename this input, or write the output to another file", shown.Path(in), shown.Path(dst))
+	}
+	return nil
+}
 
 // createTemp creates dst's temporary file and locks it, replacing a regular file a killed run left there and
 // refusing one a live run holds (internal/tmplock). Anything else under that name is refused: the output is never

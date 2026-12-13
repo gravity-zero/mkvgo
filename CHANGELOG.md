@@ -128,6 +128,11 @@ there are any; an older version moves to its series' file in
   `<output>.mkvgo.tmp` and moved into place once complete, as a Matroska
   one: a write that fails leaves the file already there as it was. A fast
   start of a raw stream cut short emptied then removed it.
+- An operation one of whose inputs is `<output>.mkvgo.tmp`, by path or by
+  link, is refused: readying that name for the output removed the input
+  (Matroska and MP4, `mux -o a.mp4 a.mp4.mkvgo.tmp`). The spool of a
+  rollback delta is a file of its own, `<output>.rbspool-<random>.tmp`:
+  a source named `<output>.rbspool.tmp` was emptied while read.
 - The temporary files of a mux to MP4 are created exclusively as
   `<output>.tracks-<random>.tmp` and `<output>.mdat-<random>.tmp`: a file
   named `<output>.tracks.tmp` or `.mdat.tmp` was written over, then removed.

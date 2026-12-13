@@ -427,7 +427,7 @@ func Split(ctx context.Context, opts mkv.SplitOptions, extra ...Options) ([]stri
 		if err := ctx.Err(); err != nil {
 			return outputs, err
 		}
-		if err := m.writePart(ctx, src, size, lay, plans[i], links[i], paths[i], o); err != nil {
+		if err := m.writePart(ctx, src, size, lay, plans[i], links[i], opts.SourcePath, paths[i], o); err != nil {
 			return outputs, errf("split: part %d: %w", i+1, err)
 		}
 		outputs = append(outputs, paths[i])
@@ -507,7 +507,7 @@ func (m *cutModel) planPart(r mkv.TimeRange, cur []int) (partPlan, error) {
 }
 
 // writePart writes the part a plan describes, link chaining it to its neighbours.
-func (m *cutModel) writePart(ctx context.Context, src io.ReadSeeker, size int64, lay outLayout, p partPlan, link splitLink, outPath string, o Options) error {
+func (m *cutModel) writePart(ctx context.Context, src io.ReadSeeker, size int64, lay outLayout, p partPlan, link splitLink, srcPath, outPath string, o Options) error {
 	traks := make([][]byte, 0, len(m.tracks))
 	var movieDur int64
 	for i := range m.tracks {
@@ -546,7 +546,7 @@ func (m *cutModel) writePart(ctx context.Context, src io.ReadSeeker, size int64,
 	if payload, err = withSplitLink(payload, link); err != nil {
 		return err
 	}
-	return writeRelocated(ctx, vs, payload, nil, lay, outPath, o)
+	return writeRelocated(ctx, vs, payload, nil, lay, outPath, []string{srcPath}, o)
 }
 
 // lastKeyMs is where a track's last shown sync sample presents.

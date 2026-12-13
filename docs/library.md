@@ -4006,7 +4006,9 @@ failure leaves the file already under that name as it was, and no temporary file
 the same output as a live one is refused with `mkv.ErrOutputBusy` instead of mixing both into the file (`ReindexReplace`
 and `RetimeTracksReplace` follow the same rule). On a file system without locks the leftover is replaced as before. One
 this user cannot read (another user's run) cannot be checked, and is refused like a link or any non-regular file under
-that name. A custom `Create` gets the output's own name, removed on failure.
+that name. A custom `Create` gets the output's own name, removed on failure. An operation one of whose inputs is that
+temporary file (by its path, a link or a path written another way) is refused before anything is removed: an input
+is never taken for a leftover.
 
 The MP4 engine writes the one file of a remux, a mux, a metadata edit, a join or a split the same way, without the
 flush (`mp4.Options` has no `SyncOutput`). The temporary files a mux needs beside its output (the tracks of a mix of

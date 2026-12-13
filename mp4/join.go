@@ -138,7 +138,7 @@ func Join(ctx context.Context, sources []string, dstPath string, opts ...Options
 	if err != nil {
 		return err
 	}
-	return writeRelocated(ctx, vs, payload, nil, outLayout{ftyp: ftyp, top: top}, dstPath, o)
+	return writeRelocated(ctx, vs, payload, nil, outLayout{ftyp: ftyp, top: top}, dstPath, sources, o)
 }
 
 // sameStreams refuses a file whose tracks a join could not continue from the first file's.

@@ -136,7 +136,7 @@ func rewriteMP4(ctx context.Context, srcPath, dstPath string, ro rewriteOptions,
 			return err
 		}
 	}
-	if err := writeRelocated(ctx, vs, payload, drop, outLayout{ftyp: ftyp, top: top}, dstPath, o); err != nil {
+	if err := writeRelocated(ctx, vs, payload, drop, outLayout{ftyp: ftyp, top: top}, dstPath, []string{srcPath}, o); err != nil {
 		return errf("%s: %w", shown.Path(srcPath), err)
 	}
 	return nil
@@ -197,8 +197,9 @@ type outLayout struct {
 	interleave bool   // chunks ordered by decode time across sources (a mux), not by source offset
 }
 
-// writeRelocated writes the fast-start MP4 a moov payload describes: the traks not dropped, their chunks read from vs.
-func writeRelocated(ctx context.Context, vs vsource, payload []byte, drop map[int]bool, lay outLayout, dstPath string, o Options) (err error) {
+// writeRelocated writes the fast-start MP4 a moov payload describes: the traks not dropped, their chunks read from
+// vs, the files named by inputs.
+func writeRelocated(ctx context.Context, vs vsource, payload []byte, drop map[int]bool, lay outLayout, dstPath string, inputs []string, o Options) (err error) {
 	ftyp := lay.ftyp
 	traks, others, err := collectTraks(payload, drop, vs.limit())
 	if err != nil {
@@ -257,7 +258,7 @@ func writeRelocated(ctx context.Context, vs vsource, payload []byte, drop map[in
 	}
 
 	fs := o.FS
-	dst, err := createOutput(fs, dstPath)
+	dst, err := createOutput(fs, dstPath, inputs...)
 	if err != nil {
 		return err
 	}

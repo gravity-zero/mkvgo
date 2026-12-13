@@ -328,13 +328,14 @@ func muxBlocks(ctx context.Context, opts mkv.MuxOptions, opened map[string]*asse
 		return err
 	}
 	fs, dstPath := o.FS, opts.OutputPath
-	if err := distinctOutput(fs, dstPath, append(m.paths(), attachmentPaths(opts.Attachments)...)...); err != nil {
+	inputs := append(m.paths(), attachmentPaths(opts.Attachments)...)
+	if err := distinctOutput(fs, dstPath, inputs...); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	dst, err := createOutput(fs, dstPath)
+	dst, err := createOutput(fs, dstPath, inputs...)
 	if err != nil {
 		return err
 	}

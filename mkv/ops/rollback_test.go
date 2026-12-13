@@ -175,7 +175,7 @@ func TestRollback_SpooledDeltaRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".rbspool.tmp") {
+		if strings.Contains(e.Name(), ".rbspool") {
 			t.Errorf("spool file left behind: %s", e.Name())
 		}
 	}

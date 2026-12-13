@@ -10,8 +10,11 @@ import (
 	"hash"
 	"hash/crc32"
 	"io"
+	"io/fs"
+	"math/rand/v2"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/gravity-zero/mkvgo/ebml"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
@@ -120,6 +123,23 @@ func (b *rollbackBuilder) cleanup() {
 	b.spool = nil
 }
 
+// createSpool creates the spool as a file of its own, path with a random part ahead of its extension, exclusively:
+// a file already there, an input of the operation among them, is never written over.
+func createSpool(fsys *mkv.FS, path string) (mkv.ReadWriteSeekCloser, string, error) {
+	var err error
+	for range 8 {
+		name := fmt.Sprintf("%s-%016x.tmp", strings.TrimSuffix(path, ".tmp"), rand.Uint64())
+		var f mkv.ReadWriteSeekCloser
+		if f, err = fsys.DoOpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			return f, name, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			break
+		}
+	}
+	return nil, "", err
+}
+
 // writeOps appends raw op bytes, spilling from RAM to the spool past the
 // threshold. Failures are sticky and swallowed (the callers' own streams
 // must not be disturbed); finalize reports them.
@@ -128,12 +148,12 @@ func (b *rollbackBuilder) writeOps(p []byte) (int, error) {
 		return len(p), nil
 	}
 	if b.spool == nil && b.spoolPath != "" && int64(b.ops.Len())+int64(len(p)) > rollbackSpillThreshold {
-		f, err := b.fs.DoOpenFile(b.spoolPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+		f, name, err := createSpool(b.fs, b.spoolPath)
 		if err != nil {
 			b.fail(fmt.Errorf("rollback: create spool: %w", err))
 			return len(p), nil
 		}
-		b.spool = f
+		b.spool, b.spoolPath = f, name
 		if _, err := b.spool.Write(b.ops.Bytes()); err != nil {
 			b.fail(fmt.Errorf("rollback: spill to spool: %w", err))
 			return len(p), nil

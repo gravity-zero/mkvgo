@@ -9,6 +9,7 @@ import (
 	"runtime"
 
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
+	"github.com/gravity-zero/mkvgo/internal/outfile"
 	"github.com/gravity-zero/mkvgo/internal/tmplock"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
@@ -120,6 +121,9 @@ func clearLeftover(fs *mkv.FS, op, path, tmp string) error {
 	}
 	if st, err := os.Lstat(tmp); err != nil || !st.Mode().IsRegular() {
 		return nil // nothing, or what the exclusive create refuses
+	}
+	if err := outfile.TempIsInput(fs, path, []string{path}); err != nil {
+		return fmt.Errorf("%s: %w", op, err) // a hard link to the file being replaced
 	}
 	if err := tmplock.Clear(tmp); err != nil {
 		return fmt.Errorf("%s: %w", op, busy(path, tmp, err))

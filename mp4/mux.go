@@ -229,7 +229,7 @@ func RemuxToMP4(ctx context.Context, srcPath, dstPath string, opts ...Options) (
 			o.OnTruncated(t)
 		}
 	}()
-	dst, err := createOutput(fs, dstPath)
+	dst, err := createOutput(fs, dstPath, srcPath)
 	if err != nil {
 		return err
 	}
