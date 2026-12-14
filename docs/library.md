@@ -2557,7 +2557,10 @@ err = mp4.MergeSubtitle(ctx, "in.mp4", "subs.srt", "out.mp4", "fre", "Français"
   (a DASH-role `kind` box). A new `Language` alone drops the `elng` tag, which described the old language. Any other
   change is refused by field name before anything is written, and so are chapters or tags an MP4 cannot hold as given (a
   tag targeting a track, an edition, a chapter or an attachment, one outside the list, given twice, binary, with a language or nested tags; a title and a `TITLE`
-  tag set apart). An MP4 tag applies to the whole file, so a Matroska target level (`TRACK`, `ALBUM`...) is not stored.
+  tag set apart). An MP4 tag applies to the whole file, so a Matroska target level (`TRACK`, `ALBUM`...) is not stored, but for a
+  series: the `TITLE` of a tag at level 70 is stored as the show (`tvsh`), the `PART_NUMBER` of one at level 60 as the
+  season (`tvsn`) and of one at level 50, or with no level, as the episode (`tves`), whole numbers both. An MP4 that
+  holds these atoms reads back with a `COLLECTION` tag at level 70 and a `SEASON` tag at level 60 after the file's own.
   A `chpl` stores chapter starts only: the last chapter ends with the movie, which a merged track running longer
   lengthens. A MOV's QuickTime text atoms (`udta/©nam`…) are read, and replaced rather than duplicated.
 - **`EditInPlace`** is crash-ordered like `RetimeTracks`: the new moov (behind a small `mdat` holding the chapter titles

@@ -10,7 +10,21 @@ there are any; an older version moves to its series' file in
 
 ## [Unreleased]
 
+### Added
+
+- A series' tags survive a passage through MP4, as the iTunes TV atoms: the
+  show's title (`TITLE` at level 70, `tvsh`), the season's number
+  (`PART_NUMBER` at level 60, `tvsn`) and the episode's (`PART_NUMBER` at
+  level 50 or with no level, `tves`). An MP4 holding them reads back with a
+  `COLLECTION` and a `SEASON` tag at those levels.
+
 ### Breaking
+
+- An MP4 written from a file with series tags holds the TV atoms above.
+  `Mux` to MP4 keeps a `PART_NUMBER` it left out and no longer takes a show's
+  `TITLE` at level 70 for the title of a file that has none; `Options.Strict`
+  or an MP4 edit refuses a season or episode number that is not a whole
+  number.
 
 - A rewritten file keeps the level of each tag's target (`TargetTypeValue`:
   70 collection, 60 season, 50 episode or movie), so its Tags hold bytes they
