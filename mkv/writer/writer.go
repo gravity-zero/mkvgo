@@ -527,8 +527,20 @@ func WriteTags(w io.Writer, tags []mkv.Tag) error {
 				if tag.TargetType != "" {
 					tgt.str(mkv.IDTargetType, tag.TargetType)
 				}
-				if tag.TargetID > 0 {
-					tgt.uint(mkv.IDTagTrackUID, tag.TargetID)
+				for _, uids := range []struct {
+					id   uint32
+					uids []uint64
+				}{
+					{mkv.IDTagTrackUID, tag.TrackUIDs()},
+					{mkv.IDTagEditionUID, tag.EditionUIDs},
+					{mkv.IDTagChapterUID, tag.ChapterUIDs},
+					{mkv.IDTagAttachmentUID, tag.AttachmentUIDs},
+				} {
+					for _, uid := range uids.uids {
+						if uid > 0 {
+							tgt.uint(uids.id, uid)
+						}
+					}
 				}
 			})
 			for j := range tag.SimpleTags {

@@ -194,6 +194,9 @@ func TestEditInPlaceRefusals(t *testing.T) {
 		{"track tag", func(c *mkv.Container) {
 			c.Tags = []mkv.Tag{{TargetID: 2, SimpleTags: []mkv.SimpleTag{{Name: "ARTIST", Value: "x"}}}}
 		}, "targeting track 2"},
+		{"chapter tag", func(c *mkv.Container) {
+			c.Tags = []mkv.Tag{{ChapterUIDs: []uint64{7}, SimpleTags: []mkv.SimpleTag{{Name: "ARTIST", Value: "x"}}}}
+		}, "a tag targeting a chapter cannot be stored in an MP4"},
 		{"unknown tag", func(c *mkv.Container) { c.Tags = []mkv.Tag{{SimpleTags: []mkv.SimpleTag{{Name: "BPM", Value: "x"}}}} }, `tag "BPM" has no MP4 counterpart`},
 		{"attachment", func(c *mkv.Container) { c.Attachments = append(c.Attachments, mkv.Attachment{Name: "x"}) }, "Attachments cannot be changed"},
 	}

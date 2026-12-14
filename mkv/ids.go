@@ -189,16 +189,19 @@ const (
 
 // EBML IDs of a Tag (Tags > Tag), its Targets and its SimpleTags.
 const (
-	IDTag             = 0x7373
-	IDTargets         = 0x63C0
-	IDTargetTypeValue = 0x68CA
-	IDTargetType      = 0x63CA
-	IDTagTrackUID     = 0x63C5
-	IDSimpleTag       = 0x67C8
-	IDTagName         = 0x45A3
-	IDTagString       = 0x4487
-	IDTagLanguage     = 0x447A
-	IDTagBinary       = 0x4485
+	IDTag              = 0x7373
+	IDTargets          = 0x63C0
+	IDTargetTypeValue  = 0x68CA
+	IDTargetType       = 0x63CA
+	IDTagTrackUID      = 0x63C5
+	IDTagEditionUID    = 0x63C9
+	IDTagChapterUID    = 0x63C4
+	IDTagAttachmentUID = 0x63C6
+	IDSimpleTag        = 0x67C8
+	IDTagName          = 0x45A3
+	IDTagString        = 0x4487
+	IDTagLanguage      = 0x447A
+	IDTagBinary        = 0x4485
 )
 
 // EBML IDs of a Cluster's children: its timestamp and the blocks it holds.

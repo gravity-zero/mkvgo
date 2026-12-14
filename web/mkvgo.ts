@@ -181,13 +181,19 @@ export interface ProbeResult {
 }
 
 /**
- * One Matroska tag; `target_id` is the UID of what it targets ("0" for the whole file), a decimal string.
+ * One Matroska tag; `target_id` is the UID of the track it targets ("0" for none), a decimal string, the first when
+ * it targets several: `other_track_uids` holds the others. `edition_uids`, `chapter_uids` and `attachment_uids` are
+ * the editions, chapters and attachments it targets, decimal strings too. A tag with none of them is on the whole file.
  * `target_type_value` is the level of the target (70 collection, 60 season, 50 episode or movie), absent when the file gives none.
  */
 export interface Tag {
   target_type_value?: number
   target_type: string
   target_id: string
+  other_track_uids?: string[]
+  edition_uids?: string[]
+  chapter_uids?: string[]
+  attachment_uids?: string[]
   simple_tags: { name: string; value?: string; [key: string]: unknown }[]
   [key: string]: unknown
 }

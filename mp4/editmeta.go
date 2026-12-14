@@ -269,6 +269,9 @@ func checkEditable(before, after *mkv.Container) error {
 			if tg.TargetID != 0 {
 				return fmt.Errorf("a tag targeting track %d cannot be stored in an MP4: only file-level tags can", tg.TargetID)
 			}
+			if !tg.FileLevel() {
+				return fmt.Errorf("a tag targeting %s cannot be stored in an MP4: only file-level tags can; remove its target UIDs or the tag", tagTargetKinds(&tg))
+			}
 			for _, st := range tg.SimpleTags {
 				switch _, ok := mp4MetaAtoms[st.Name]; {
 				case !ok && st.Name != "TITLE":

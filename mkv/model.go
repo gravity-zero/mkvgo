@@ -638,14 +638,33 @@ type Attachment struct {
 	DataOffset int64  `json:"-"`
 }
 
-// Tag is one Tag element: the target it describes (TargetTypeValue, TargetType, TargetID) and its SimpleTags.
+// Tag is one Tag element: the target it describes (TargetTypeValue, TargetType and the UIDs targeted) and its SimpleTags.
 // TargetTypeValue is the target level, for example 70 collection, 60 season, 50 episode or movie.
 // Zero means the element is absent, which readers take as 50.
+// TargetID is the UID of the track targeted, the first when there are several: OtherTrackUIDs holds the others.
+// EditionUIDs, ChapterUIDs and AttachmentUIDs are the editions, chapters and attachments targeted.
 type Tag struct {
 	TargetTypeValue uint64      `json:"target_type_value,omitempty"`
 	TargetType      string      `json:"target_type"`
 	TargetID        uint64      `json:"target_id"`
+	OtherTrackUIDs  []uint64    `json:"other_track_uids,omitempty"`
+	EditionUIDs     []uint64    `json:"edition_uids,omitempty"`
+	ChapterUIDs     []uint64    `json:"chapter_uids,omitempty"`
+	AttachmentUIDs  []uint64    `json:"attachment_uids,omitempty"`
 	SimpleTags      []SimpleTag `json:"simple_tags"`
+}
+
+// FileLevel reports whether the tag describes the whole file: it targets no track, edition, chapter or attachment.
+func (t *Tag) FileLevel() bool {
+	return t.TargetID == 0 && len(t.OtherTrackUIDs)+len(t.EditionUIDs)+len(t.ChapterUIDs)+len(t.AttachmentUIDs) == 0
+}
+
+// TrackUIDs is the UIDs of the tracks the tag targets, in the file's order; none for a tag on no track.
+func (t *Tag) TrackUIDs() []uint64 {
+	if t.TargetID == 0 {
+		return t.OtherTrackUIDs
+	}
+	return append([]uint64{t.TargetID}, t.OtherTrackUIDs...)
 }
 
 // SimpleTag is one name/value pair of a Tag, with its language and nested SimpleTags.

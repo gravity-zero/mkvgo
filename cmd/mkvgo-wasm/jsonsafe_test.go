@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -15,7 +16,7 @@ func TestJSSafeJSONKeepsUIDs(t *testing.T) {
 		Tracks:      []mkv.Track{{ID: 1, UID: uid, Type: mkv.VideoTrack}},
 		Chapters:    []mkv.Chapter{{ID: uid, SubChapters: []mkv.Chapter{{ID: 3}}}},
 		Attachments: []mkv.Attachment{{ID: uid, Size: 25}},
-		Tags: []mkv.Tag{{TargetType: "TRACK", TargetID: uid, SimpleTags: []mkv.SimpleTag{
+		Tags: []mkv.Tag{{TargetType: "TRACK", TargetID: uid, OtherTrackUIDs: []uint64{uid, 2}, EditionUIDs: []uint64{3}, ChapterUIDs: []uint64{uid}, AttachmentUIDs: []uint64{4}, SimpleTags: []mkv.SimpleTag{
 			{Name: `quote " and \\ "uid":1`, Value: "-12.5e3"}}}},
 		DurationMs: 1 << 60,
 	}
@@ -43,6 +44,16 @@ func TestJSSafeJSONKeepsUIDs(t *testing.T) {
 	} {
 		if v != want {
 			t.Errorf("%s = %#v, want the string %q", name, v, want)
+		}
+	}
+	for key, wantList := range map[string][]any{
+		"other_track_uids": {want, "2"},
+		"edition_uids":     {"3"},
+		"chapter_uids":     {want},
+		"attachment_uids":  {"4"},
+	} {
+		if list, _ := got.Tags[0][key].([]any); !reflect.DeepEqual(list, wantList) {
+			t.Errorf("tag %s = %#v, want the strings %#v (UIDs even when small)", key, got.Tags[0][key], wantList)
 		}
 	}
 	if sub := got.Chapters[0]["sub_chapters"].([]any)[0].(map[string]any)["id"]; sub != "3" {

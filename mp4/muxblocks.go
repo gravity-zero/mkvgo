@@ -528,8 +528,8 @@ func tempTrackIDs(ctx context.Context, fs *mkv.FS, path string) (map[uint32]uint
 	return ids, nil
 }
 
-// storableTags is tags less what an MP4 cannot store, which RemuxToMP4 leaves out too: a tag targeting a track, a
-// name with no MP4 counterpart, a name given twice, a binary value. A value's language is not kept. Under strict the
+// storableTags is tags less what an MP4 cannot store, which RemuxToMP4 leaves out too: a tag targeting a track, an
+// edition, a chapter or an attachment, a name with no MP4 counterpart, a name given twice, a binary value. A value's language is not kept. Under strict the
 // first tag to leave out is refused instead.
 func storableTags(tags []mkv.Tag, strict bool) ([]mkv.Tag, error) {
 	seen := map[string]bool{}
@@ -542,6 +542,8 @@ func storableTags(tags []mkv.Tag, strict bool) ([]mkv.Tag, error) {
 			switch {
 			case tg.TargetID != 0:
 				why = fmt.Sprintf("targets track %d, and an MP4 stores file-level tags only", tg.TargetID)
+			case !tg.FileLevel():
+				why = "targets " + tagTargetKinds(&tg) + ", and an MP4 stores file-level tags only"
 			case !known && st.Name != "TITLE":
 				why = "has no MP4 counterpart (an MP4 stores TITLE, " + strings.Join(slices.Sorted(maps.Keys(mp4MetaAtoms)), ", ") + ")"
 			case seen[st.Name]:
@@ -567,7 +569,26 @@ func storableTags(tags []mkv.Tag, strict bool) ([]mkv.Tag, error) {
 	return out, nil
 }
 
-// cloneTags copies tags down to their simple tags, so an edit of one copy leaves the other as it was.
+// tagTargetKinds names what a tag that is not file-level targets, for a refusal.
+func tagTargetKinds(tg *mkv.Tag) string {
+	var kinds []string
+	for _, k := range []struct {
+		name string
+		on   bool
+	}{
+		{"a track", len(tg.TrackUIDs()) > 0},
+		{"an edition", len(tg.EditionUIDs) > 0},
+		{"a chapter", len(tg.ChapterUIDs) > 0},
+		{"an attachment", len(tg.AttachmentUIDs) > 0},
+	} {
+		if k.on {
+			kinds = append(kinds, k.name)
+		}
+	}
+	return strings.Join(kinds, " and ")
+}
+
+// cloneTags copies tags down to their simple tags and target UIDs, so an edit of one copy leaves the other as it was.
 func cloneTags(tags []mkv.Tag) []mkv.Tag {
 	if tags == nil {
 		return nil
@@ -576,6 +597,8 @@ func cloneTags(tags []mkv.Tag) []mkv.Tag {
 	for i, tg := range tags {
 		out[i] = tg
 		out[i].SimpleTags = slices.Clone(tg.SimpleTags)
+		out[i].OtherTrackUIDs, out[i].EditionUIDs = slices.Clone(tg.OtherTrackUIDs), slices.Clone(tg.EditionUIDs)
+		out[i].ChapterUIDs, out[i].AttachmentUIDs = slices.Clone(tg.ChapterUIDs), slices.Clone(tg.AttachmentUIDs)
 	}
 	return out
 }

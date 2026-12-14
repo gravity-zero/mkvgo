@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/gravity-zero/mkvgo/internal/assemble"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
@@ -43,8 +44,8 @@ func RemoveTrack(ctx context.Context, srcPath, dstPath string, removeIDs []uint6
 		return fmt.Errorf("cannot remove all tracks")
 	}
 
-	// Tags targeting a removed track's UID would be orphans in the output:
-	// drop them. Global tags (TargetID 0) and tags on kept tracks survive.
+	// A tag stops targeting the tracks removed, and is dropped when it targeted them alone: it would be an orphan
+	// in the output. Tags on the file, on kept tracks, on chapters, editions or attachments survive.
 	removedUIDs := map[uint64]bool{}
 	for _, t := range c.Tracks {
 		if remove[t.ID] {
@@ -58,8 +59,16 @@ func RemoveTrack(ctx context.Context, srcPath, dstPath string, removeIDs []uint6
 	if len(c.Tags) > 0 {
 		keptTags := c.Tags[:0]
 		for _, tag := range c.Tags {
-			if tag.TargetID != 0 && removedUIDs[tag.TargetID] {
-				continue
+			uids := tag.TrackUIDs()
+			left := slices.DeleteFunc(slices.Clone(uids), func(uid uint64) bool { return removedUIDs[uid] })
+			if len(left) < len(uids) {
+				tag.TargetID, tag.OtherTrackUIDs = 0, nil
+				if len(left) > 0 {
+					tag.TargetID, tag.OtherTrackUIDs = left[0], left[1:]
+				}
+				if tag.FileLevel() {
+					continue
+				}
 			}
 			keptTags = append(keptTags, tag)
 		}

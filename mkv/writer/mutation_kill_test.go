@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"reflect"
 	"testing"
 	"time"
 
@@ -610,6 +611,14 @@ func TestWriteTagFieldBoundaries(t *testing.T) {
 		}
 		if bytes.Contains(buf.Bytes(), []byte{0x68, 0xCA}) {
 			t.Errorf("absent TargetTypeValue was written: % x", buf.Bytes())
+		}
+	})
+	t.Run("every target UID written and preserved", func(t *testing.T) {
+		want := mkv.Tag{TargetID: 1, OtherTrackUIDs: []uint64{2, 3}, EditionUIDs: []uint64{4}, ChapterUIDs: []uint64{5, 6}, AttachmentUIDs: []uint64{7},
+			SimpleTags: []mkv.SimpleTag{{Name: "X", Value: "Y", Language: "und"}}}
+		got := writeAndRead(t, &mkv.Container{Info: mkv.SegmentInfo{TimecodeScale: 1_000_000}, Tags: []mkv.Tag{want}})
+		if !reflect.DeepEqual(got.Tags[0], want) {
+			t.Errorf("tag = %+v, want %+v", got.Tags[0], want)
 		}
 	})
 	t.Run("TargetID=0 not written", func(t *testing.T) {

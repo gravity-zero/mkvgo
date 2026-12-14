@@ -186,10 +186,17 @@ func CmdTags(path string) {
 			target += fmt.Sprintf("  level=%d", tag.TargetTypeValue)
 		}
 		if tag.TargetID > 0 {
-			fmt.Printf("Tag #%d  target=%s  track=%d\n", i+1, target, tag.TargetID)
-		} else {
-			fmt.Printf("Tag #%d  target=%s\n", i+1, target)
+			target += fmt.Sprintf("  track=%d", tag.TargetID)
 		}
+		for _, more := range []struct {
+			name string
+			uids []uint64
+		}{{"other_tracks", tag.OtherTrackUIDs}, {"editions", tag.EditionUIDs}, {"chapters", tag.ChapterUIDs}, {"attachments", tag.AttachmentUIDs}} {
+			if len(more.uids) > 0 {
+				target += "  " + more.name + "=" + strings.Trim(strings.ReplaceAll(fmt.Sprint(more.uids), " ", ","), "[]")
+			}
+		}
+		fmt.Printf("Tag #%d  target=%s\n", i+1, target)
 		for _, st := range tag.SimpleTags {
 			lang := st.Language
 			if lang == "" {

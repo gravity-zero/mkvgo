@@ -204,7 +204,8 @@ var innerFirstByte = func() (t [256]bool) {
 func innerElement(id uint32, body []byte, budget *int) bool {
 	switch id {
 	case mkv.IDTag, mkv.IDSimpleTag, mkv.IDTargets, mkv.IDTagName, mkv.IDTagString, mkv.IDTagLanguage,
-		mkv.IDTagBinary, mkv.IDTargetTypeValue, mkv.IDTagTrackUID, mkv.IDEditionEntry, mkv.IDEditionUID,
+		mkv.IDTagBinary, mkv.IDTargetTypeValue, mkv.IDTagTrackUID, mkv.IDTagEditionUID, mkv.IDTagChapterUID,
+		mkv.IDTagAttachmentUID, mkv.IDEditionEntry, mkv.IDEditionUID,
 		mkv.IDEditionFlagHidden, mkv.IDEditionFlagDefault, mkv.IDEditionFlagOrdered, mkv.IDChapterUID,
 		mkv.IDChapterSegmentUID, mkv.IDAttachedFile, mkv.IDFileName, mkv.IDFileMimeType, mkv.IDFileData,
 		mkv.IDFileUID, mkv.IDFileDescription:

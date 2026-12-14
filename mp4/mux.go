@@ -296,12 +296,12 @@ func collectHashes(tracks []*outTrack) map[uint32]string {
 	return out
 }
 
-// globalTags collects the file-level (non track-targeted) SimpleTags of a container,
+// globalTags collects the file-level (targeting no track, edition, chapter or attachment) SimpleTags of a container,
 // which to-mp4 carries into the MP4 movie metadata (see buildMovieMeta).
 func globalTags(c *mkv.Container) []mkv.SimpleTag {
 	var out []mkv.SimpleTag
 	for _, t := range c.Tags {
-		if t.TargetID == 0 {
+		if t.FileLevel() {
 			out = append(out, t.SimpleTags...)
 		}
 	}

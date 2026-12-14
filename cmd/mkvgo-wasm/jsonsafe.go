@@ -56,7 +56,7 @@ func jsSafeJSON(raw []byte) []byte {
 			if n := len(stack); n > 0 {
 				top = stack[n-1]
 			}
-			if (top.object && isUIDKey(top.name, key)) || unsafeInteger(num) {
+			if (top.object && isUIDKey(top.name, key)) || (!top.object && isUIDListKey(top.name)) || unsafeInteger(num) {
 				out = append(append(append(out, '"'), num...), '"')
 			} else {
 				out = append(out, num...)
@@ -77,6 +77,15 @@ func isUIDKey(parent, key string) bool {
 		return true
 	case "id":
 		return parent == "chapters" || parent == "sub_chapters" || parent == "attachments"
+	}
+	return false
+}
+
+// isUIDListKey reports whether key holds a list of Matroska UIDs (the tracks, editions, chapters, attachments a tag targets).
+func isUIDListKey(key string) bool {
+	switch key {
+	case "other_track_uids", "edition_uids", "chapter_uids", "attachment_uids":
+		return true
 	}
 	return false
 }

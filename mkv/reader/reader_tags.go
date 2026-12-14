@@ -237,12 +237,31 @@ func (p *parser) parseTargets(size int64, tag *mkv.Tag) error {
 				return err
 			}
 			tag.TargetType = v
-		case mkv.IDTagTrackUID:
+		case mkv.IDTagTrackUID, mkv.IDTagEditionUID, mkv.IDTagChapterUID, mkv.IDTagAttachmentUID:
 			v, err := readUintOf(p.r, eh)
 			if err != nil {
 				return err
 			}
-			tag.TargetID = v
+			if v == 0 {
+				continue // zero targets them all, as no UID does
+			}
+			if eh.ID == mkv.IDTagTrackUID && tag.TargetID == 0 {
+				tag.TargetID = v
+				continue
+			}
+			if err := p.chargeMeta(8); err != nil {
+				return err
+			}
+			switch eh.ID {
+			case mkv.IDTagTrackUID:
+				tag.OtherTrackUIDs = append(tag.OtherTrackUIDs, v)
+			case mkv.IDTagEditionUID:
+				tag.EditionUIDs = append(tag.EditionUIDs, v)
+			case mkv.IDTagChapterUID:
+				tag.ChapterUIDs = append(tag.ChapterUIDs, v)
+			default:
+				tag.AttachmentUIDs = append(tag.AttachmentUIDs, v)
+			}
 		default:
 			if err := p.skip(eh.Size); err != nil {
 				return err
