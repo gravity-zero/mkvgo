@@ -521,6 +521,9 @@ func WriteTags(w io.Writer, tags []mkv.Tag) error {
 		tag := &tags[i]
 		e.master(mkv.IDTag, func(te *ew) {
 			te.master(mkv.IDTargets, func(tgt *ew) {
+				if tag.TargetTypeValue > 0 {
+					tgt.uint(mkv.IDTargetTypeValue, tag.TargetTypeValue)
+				}
 				if tag.TargetType != "" {
 					tgt.str(mkv.IDTargetType, tag.TargetType)
 				}

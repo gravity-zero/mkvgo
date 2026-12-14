@@ -638,8 +638,11 @@ type Attachment struct {
 	DataOffset int64  `json:"-"`
 }
 
-// Tag is one Tag element: the target it describes (TargetType, TargetID) and its SimpleTags.
+// Tag is one Tag element: the target it describes (TargetTypeValue, TargetType, TargetID) and its SimpleTags.
+// TargetTypeValue is the target level, for example 70 collection, 60 season, 50 episode or movie.
+// Zero means the element is absent, which readers take as 50.
 type Tag struct {
+	TargetTypeValue uint64 `json:"target_type_value,omitempty"`
 	TargetType string      `json:"target_type"`
 	TargetID   uint64      `json:"target_id"`
 	SimpleTags []SimpleTag `json:"simple_tags"`

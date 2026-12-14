@@ -222,6 +222,12 @@ func (p *parser) parseTargets(size int64, tag *mkv.Tag) error {
 			break
 		}
 		switch eh.ID {
+		case mkv.IDTargetTypeValue:
+			v, err := readUintOf(p.r, eh)
+			if err != nil {
+				return err
+			}
+			tag.TargetTypeValue = v
 		case mkv.IDTargetType:
 			if err := p.chargeMeta(eh.Size); err != nil {
 				return err
