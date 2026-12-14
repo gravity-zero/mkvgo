@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"os"
 	"reflect"
@@ -273,16 +272,20 @@ func checkEditable(before, after *mkv.Container) error {
 				return fmt.Errorf("a tag targeting %s cannot be stored in an MP4: only file-level tags can; remove its target UIDs or the tag", tagTargetKinds(&tg))
 			}
 			for _, st := range tg.SimpleTags {
-				switch _, ok := mp4MetaAtoms[st.Name]; {
-				case !ok && st.Name != "TITLE":
-					return fmt.Errorf("tag %q has no MP4 counterpart: the tags an MP4 stores are TITLE, %s", st.Name, strings.Join(slices.Sorted(maps.Keys(mp4MetaAtoms)), ", "))
-				case seen[st.Name]:
+				key := movieTagKey(tg.TargetTypeValue, st.Name)
+				_, number := seriesNumber(st.Value)
+				switch {
+				case key == "":
+					return fmt.Errorf("tag %q has no MP4 counterpart: %s", st.Name, storedMovieTags)
+				case seen[key]:
 					return fmt.Errorf("tag %q is given twice: an MP4 stores one value per tag", st.Name)
 				case len(st.Binary) > 0 || st.Language != "" || len(st.SubTags) > 0:
 					return fmt.Errorf("tag %q carries a binary value, a language or nested tags, which an MP4 tag cannot hold: give it as plain text", st.Name)
+				case (key == atomSeason || key == atomEpisode) && !number:
+					return fmt.Errorf("tag %q is %q: an MP4 stores a season or episode number as a whole number", st.Name, st.Value)
 				}
-				seen[st.Name] = true
-				if st.Name == "TITLE" && after.Info.Title != before.Info.Title && st.Value != after.Info.Title && st.Value != tagValue(before, "TITLE") {
+				seen[key] = true
+				if key == "TITLE" && after.Info.Title != before.Info.Title && st.Value != after.Info.Title && st.Value != tagValue(before, "TITLE") {
 					return fmt.Errorf("the title is set to %q and the TITLE tag to %q, but an MP4 stores one title: set either", after.Info.Title, st.Value)
 				}
 			}
@@ -1031,7 +1034,7 @@ func patchMetaBox(p []byte, title string, tags []mkv.SimpleTag) ([]byte, error) 
 			kids = append(kids, box(a.typ, a.payload))
 		}
 		for _, a := range atoms {
-			if _, managed := metaAtomNames[a.typ]; !managed {
+			if _, managed := metaAtomNames[a.typ]; !managed && a.typ != atomShow && a.typ != atomSeason && a.typ != atomEpisode {
 				kids = append(kids, box(a.typ, a.payload))
 			}
 		}

@@ -134,7 +134,7 @@ func containerFromMovie(mv *movie) *mkv.Container {
 		Fragmented: mv.fragmented,
 	}
 	if len(mv.tags) > 0 {
-		c.Tags = []mkv.Tag{{SimpleTags: mv.tags}}
+		c.Tags = movieTags(mv.tags)
 	}
 	if mv.cover != nil {
 		c.Attachments = []mkv.Attachment{*mv.cover}

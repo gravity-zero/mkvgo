@@ -5,6 +5,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -107,6 +108,67 @@ var mp4MetaAtoms = map[string]string{
 	"DESCRIPTION":   "desc",
 }
 
+// The iTunes TV atoms: a show's title, a season's number and an episode's number. Matroska names none of them: it
+// states the show's title as the TITLE of a tag at level 70, the season as the PART_NUMBER of one at level 60 and
+// the episode as the PART_NUMBER of one at level 50, the level a tag has when it gives none. Past globalTags and
+// parseMP4Tags a file-level simple tag bound for one of these atoms is named after it.
+const (
+	atomShow    = "tvsh"
+	atomSeason  = "tvsn"
+	atomEpisode = "tves"
+)
+
+// movieTagKey names where an MP4 stores the simple tag name of a file-level tag at level: a TV atom, the name itself
+// for TITLE and the names of mp4MetaAtoms, "" when an MP4 stores it nowhere.
+func movieTagKey(level uint64, name string) string {
+	switch {
+	case level == 70 && name == "TITLE":
+		return atomShow
+	case level == 60 && name == "PART_NUMBER":
+		return atomSeason
+	case (level == 0 || level == 50) && name == "PART_NUMBER":
+		return atomEpisode
+	case name == "TITLE" || mp4MetaAtoms[name] != "":
+		return name
+	}
+	return ""
+}
+
+// seriesNumber reads the season or episode number an MP4 stores as a 4-byte integer.
+func seriesNumber(value string) (uint32, bool) {
+	n, err := strconv.ParseUint(strings.TrimSpace(value), 10, 32)
+	return uint32(n), err == nil
+}
+
+// movieTags is the tags of an MP4 as Matroska states them: the file's own, then the show's title at level 70 and the
+// season's number at level 60; the episode's number is one of the file's own.
+func movieTags(tags []mkv.SimpleTag) []mkv.Tag {
+	var file, show, season []mkv.SimpleTag
+	for _, st := range tags {
+		switch st.Name {
+		case atomShow:
+			show = append(show, mkv.SimpleTag{Name: "TITLE", Value: st.Value})
+		case atomSeason:
+			season = append(season, mkv.SimpleTag{Name: "PART_NUMBER", Value: st.Value})
+		case atomEpisode:
+			file = append(file, mkv.SimpleTag{Name: "PART_NUMBER", Value: st.Value})
+		default:
+			file = append(file, st)
+		}
+	}
+	var out []mkv.Tag
+	if len(file) > 0 {
+		out = append(out, mkv.Tag{SimpleTags: file})
+	}
+	if len(show) > 0 {
+		out = append(out, mkv.Tag{TargetTypeValue: 70, TargetType: "COLLECTION", SimpleTags: show})
+	}
+	if len(season) > 0 {
+		out = append(out, mkv.Tag{TargetTypeValue: 60, TargetType: "SEASON", SimpleTags: season})
+	}
+	return out
+}
+
 // coverArt is an image attachment carried as the iTunes covr ilst atom.
 type coverArt struct {
 	data []byte
@@ -204,20 +266,30 @@ func coverAtom(cover *coverArt) []byte {
 // mainstream muxers write them and as from-mp4 reads them back. Returns nil when there is
 // nothing to write.
 func buildMovieMeta(title string, tags []mkv.SimpleTag, cover *coverArt, hashes map[uint32]string) []byte {
-	type atom struct{ typ, val string }
+	type atom struct {
+		typ, val string
+		num      *uint32 // a season or episode number, stored as an integer
+	}
 	var atoms []atom
 	seen := map[string]bool{}
-	add := func(typ, val string) {
+	add := func(typ, val string, num *uint32) {
 		if val == "" || seen[typ] {
 			return
 		}
 		seen[typ] = true
-		atoms = append(atoms, atom{typ, val})
+		atoms = append(atoms, atom{typ, val, num})
 	}
-	add("\xa9nam", title)
+	add("\xa9nam", title, nil)
 	for _, tg := range tags {
-		if a, ok := mp4MetaAtoms[tg.Name]; ok {
-			add(a, tg.Value)
+		switch a, ok := mp4MetaAtoms[tg.Name]; {
+		case ok:
+			add(a, tg.Value, nil)
+		case tg.Name == atomShow:
+			add(atomShow, tg.Value, nil)
+		case tg.Name == atomSeason || tg.Name == atomEpisode:
+			if n, ok := seriesNumber(tg.Value); ok {
+				add(tg.Name, tg.Value, &n)
+			}
 		}
 	}
 	if len(atoms) == 0 && cover == nil && len(hashes) == 0 {
@@ -225,11 +297,17 @@ func buildMovieMeta(title string, tags []mkv.SimpleTag, cover *coverArt, hashes 
 	}
 	ilstChildren := make([][]byte, 0, len(atoms)+1)
 	for _, a := range atoms {
-		val := a.val
+		val, num := a.val, a.num
 		data := fullBox("data", 0, 1, func(w *bw) { // flags = 1 → UTF-8 text
 			w.u32(0) // locale
 			w.bytes([]byte(val))
 		})
+		if num != nil {
+			data = fullBox("data", 0, 21, func(w *bw) { // flags = 21 → big-endian integer
+				w.u32(0)
+				w.u32(*num)
+			})
+		}
 		ilstChildren = append(ilstChildren, container(a.typ, data))
 	}
 	if cover != nil {

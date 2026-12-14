@@ -159,7 +159,8 @@ func (t *outTrack) emitSized(cw *countWriter, size, pts, blockPts, dur int64, sy
 //
 // Metadata NOT carried into MP4: attachments (fonts, cover art), track-targeted
 // tags, and global tags outside the mapped set (ARTIST, ALBUM, DATE_RELEASED,
-// GENRE, COMMENT, ENCODER, COMPOSER, DESCRIPTION → iTunes ilst). Chapters are
+// GENRE, COMMENT, ENCODER, COMPOSER, DESCRIPTION → iTunes ilst; a series' show title, season and episode number →
+// the TV atoms, see movieTagKey). Chapters are
 // flattened (sub-chapters and untitled chapters are omitted) and the Nero chpl
 // list caps at 255 entries; the QuickTime chapter track carries the full list.
 func RemuxToMP4(ctx context.Context, srcPath, dstPath string, opts ...Options) (err error) {
@@ -297,12 +298,19 @@ func collectHashes(tracks []*outTrack) map[uint32]string {
 }
 
 // globalTags collects the file-level (targeting no track, edition, chapter or attachment) SimpleTags of a container,
+// one bound for a TV atom named after it (movieTagKey),
 // which to-mp4 carries into the MP4 movie metadata (see buildMovieMeta).
 func globalTags(c *mkv.Container) []mkv.SimpleTag {
 	var out []mkv.SimpleTag
 	for _, t := range c.Tags {
-		if t.FileLevel() {
-			out = append(out, t.SimpleTags...)
+		if !t.FileLevel() {
+			continue
+		}
+		for _, st := range t.SimpleTags {
+			if key := movieTagKey(t.TargetTypeValue, st.Name); key == atomShow || key == atomSeason || key == atomEpisode {
+				st.Name = key
+			}
+			out = append(out, st)
 		}
 	}
 	return out

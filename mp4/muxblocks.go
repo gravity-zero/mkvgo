@@ -537,17 +537,20 @@ func storableTags(tags []mkv.Tag, strict bool) ([]mkv.Tag, error) {
 	for _, tg := range tags {
 		var kept []mkv.SimpleTag
 		for _, st := range tg.SimpleTags {
-			_, known := mp4MetaAtoms[st.Name]
+			key := movieTagKey(tg.TargetTypeValue, st.Name)
+			_, number := seriesNumber(st.Value)
 			why := ""
 			switch {
 			case tg.TargetID != 0:
 				why = fmt.Sprintf("targets track %d, and an MP4 stores file-level tags only", tg.TargetID)
 			case !tg.FileLevel():
 				why = "targets " + tagTargetKinds(&tg) + ", and an MP4 stores file-level tags only"
-			case !known && st.Name != "TITLE":
-				why = "has no MP4 counterpart (an MP4 stores TITLE, " + strings.Join(slices.Sorted(maps.Keys(mp4MetaAtoms)), ", ") + ")"
-			case seen[st.Name]:
+			case key == "":
+				why = "has no MP4 counterpart (" + storedMovieTags + ")"
+			case seen[key]:
 				why = "is given twice, and an MP4 stores one value per tag"
+			case (key == atomSeason || key == atomEpisode) && !number:
+				why = fmt.Sprintf("is %q, and an MP4 stores a season or episode number as a whole number", st.Value)
 			case st.Value == "" && len(st.Binary) > 0:
 				why = "holds a binary value, which an MP4 tag cannot"
 			case len(st.SubTags) > 0:
@@ -559,15 +562,19 @@ func storableTags(tags []mkv.Tag, strict bool) ([]mkv.Tag, error) {
 				}
 				continue
 			}
-			seen[st.Name] = true
+			seen[key] = true
 			kept = append(kept, mkv.SimpleTag{Name: st.Name, Value: st.Value})
 		}
 		if len(kept) > 0 {
-			out = append(out, mkv.Tag{TargetType: tg.TargetType, SimpleTags: kept})
+			out = append(out, mkv.Tag{TargetTypeValue: tg.TargetTypeValue, TargetType: tg.TargetType, SimpleTags: kept})
 		}
 	}
 	return out, nil
 }
+
+// storedMovieTags says, for a refusal, which tags an MP4 stores.
+var storedMovieTags = "an MP4 stores TITLE, " + strings.Join(slices.Sorted(maps.Keys(mp4MetaAtoms)), ", ") +
+	", a show's TITLE at level 70 and the PART_NUMBER of a season at level 60 or of an episode at level 50"
 
 // tagTargetKinds names what a tag that is not file-level targets, for a refusal.
 func tagTargetKinds(tg *mkv.Tag) string {

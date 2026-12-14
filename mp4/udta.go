@@ -101,10 +101,16 @@ func parseIlstTags(udtaBoxes []memBox) (tags []mkv.SimpleTag, title string, cove
 			continue
 		}
 		name, ok := metaAtomNames[a.typ]
-		if !ok {
-			continue
+		val := ""
+		switch {
+		case ok, a.typ == atomShow:
+			val = ilstDataValue(a.payload)
+		case a.typ == atomSeason || a.typ == atomEpisode:
+			val = ilstIntegerValue(a.payload)
 		}
-		val := ilstDataValue(a.payload)
+		if !ok {
+			name = a.typ
+		}
 		if val == "" {
 			continue
 		}
@@ -198,6 +204,27 @@ func ilstDataValue(atomPayload []byte) string {
 		return ""
 	}
 	return strings.TrimRight(string(data.payload[8:]), "\x00")
+}
+
+// ilstIntegerValue is the big-endian integer of an ilst atom's "data" box (type 21, or 0 as older writers typed it),
+// of any width up to 8 bytes, in decimal; "" when the atom holds none.
+func ilstIntegerValue(atomPayload []byte) string {
+	boxes, err := iterBoxes(atomPayload)
+	if err != nil {
+		return ""
+	}
+	data, ok := findMemBox(boxes, "data")
+	if !ok || len(data.payload) < 9 || len(data.payload) > 16 {
+		return ""
+	}
+	if typ := binary.BigEndian.Uint32(data.payload[0:4]) & 0xFFFFFF; typ != 21 && typ != 0 {
+		return ""
+	}
+	var n uint64
+	for _, b := range data.payload[8:] {
+		n = n<<8 | uint64(b)
+	}
+	return strconv.FormatUint(n, 10)
 }
 
 // chapterTrackRefs returns the set of track_IDs referenced as QuickTime chapter
