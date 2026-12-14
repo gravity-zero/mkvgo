@@ -17,6 +17,15 @@ there are any; an older version moves to its series' file in
   did not; it was dropped, and a show or season tag read back as an
   episode's. `Tag.TargetTypeValue` and `target_type_value` in JSON carry it,
   `mkvgo tags` prints it as `level=`.
+- A rewritten file keeps every UID a tag targets: all its tracks, and its
+  editions, chapters and attachments (`Tag.OtherTrackUIDs`, `EditionUIDs`,
+  `ChapterUIDs`, `AttachmentUIDs`). Only the last track was kept, so a tag on
+  a chapter came back as a tag on the whole file. `Tag.TargetID` is now the
+  first track targeted, where it was the last.
+- A tag on a chapter, an edition or an attachment is no longer carried into
+  an MP4 as a tag of the file; `Options.Strict` and an MP4 edit refuse it by
+  what it targets. `remove-track` keeps a tag on several tracks for the ones
+  left.
 
 ## [0.76.0] - 2026-12-14
 

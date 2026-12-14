@@ -2556,7 +2556,7 @@ err = mp4.MergeSubtitle(ctx, "in.mp4", "subs.srt", "out.mp4", "fre", "Français"
   name), `IsDefault` (`tkhd` enabled flag: a track that is not enabled is one some players do not play) and `IsForced`
   (a DASH-role `kind` box). A new `Language` alone drops the `elng` tag, which described the old language. Any other
   change is refused by field name before anything is written, and so are chapters or tags an MP4 cannot hold as given (a
-  track-targeted tag, one outside the list, given twice, binary, with a language or nested tags; a title and a `TITLE`
+  tag targeting a track, an edition, a chapter or an attachment, one outside the list, given twice, binary, with a language or nested tags; a title and a `TITLE`
   tag set apart). An MP4 tag applies to the whole file, so a Matroska target level (`TRACK`, `ALBUM`...) is not stored.
   A `chpl` stores chapter starts only: the last chapter ends with the movie, which a merged track running longer
   lengthens. A MOV's QuickTime text atoms (`udta/©nam`…) are read, and replaced rather than duplicated.
@@ -2599,7 +2599,7 @@ err = mp4.MergeSubtitle(ctx, "in.mp4", "subs.srt", "out.mp4", "fre", "Français"
   temporary MP4 next to the output, which then joins the MP4/MOV sources, whose tracks keep their sample entries, edit
   lists and samples byte for byte. The temporary files are removed on every exit. A track that cannot go into an MP4 is
   refused by its place in `Tracks`, or under `Options.SkipUnsupported` dropped and reported through `OnDrop` with that
-  place as its ID. Tags an MP4 cannot store (targeting a track, with no MP4 counterpart, given twice, binary or nested)
+  place as its ID. Tags an MP4 cannot store (targeting a track, an edition, a chapter or an attachment, with no MP4 counterpart, given twice, binary or nested)
   are left out as `RemuxToMP4` leaves them, a tag's language is not kept, and `Options.Strict` refuses the first one
   left out. `Mux` and `AddTrack` also take a subtitle file as a `TrackInput` source, and `MergeSubtitle` adds one: SRT
   or WebVTT carried as plain `tx3g`, ASS/SSA flattened to plain text under `Options.FlattenStyledSubs` and refused

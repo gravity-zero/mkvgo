@@ -155,7 +155,7 @@ cat video.mkv | mkvgo attachments -
 
 ### tags
 
-Show all tags (target type, track associations, key-value pairs). When the file gives the level of a target (`TargetTypeValue`: 70 collection, 60 season, 50 episode or movie), it is printed as `level=` and is `target_type_value` in `-json`.
+Show all tags (target type, track associations, key-value pairs). When the file gives the level of a target (`TargetTypeValue`: 70 collection, 60 season, 50 episode or movie), it is printed as `level=` and is `target_type_value` in `-json`. A tag on several tracks, or on editions, chapters or attachments, lists their UIDs (`other_tracks=`, `editions=`, `chapters=`, `attachments=`; `other_track_uids`, `edition_uids`, `chapter_uids`, `attachment_uids` in `-json`).
 
 ```
 mkvgo tags [-json] <file.mkv|.mp4|->
@@ -1122,7 +1122,7 @@ Subtitles never fail the remux: SRT and WebVTT are carried as `tx3g` by default;
 
 Cover art IS carried: the first JPEG/PNG image attachment (one named `cover.*` preferred) becomes the iTunes `covr` atom, and `from-mp4` brings it back as an attachment.
 
-Not carried into MP4: **other attachments** (fonts - note an ASS track flattened with `--flatten-subs` loses its attached fonts), **track-targeted tags**, and global tags outside the mapped set (ARTIST, ALBUM, DATE_RELEASED, GENRE, COMMENT, ENCODER, COMPOSER, DESCRIPTION). Nested and untitled chapters are flattened out, and the Nero `chpl` chapter list caps at 255 entries (the QuickTime chapter track carries the full list).
+Not carried into MP4: **other attachments** (fonts - note an ASS track flattened with `--flatten-subs` loses its attached fonts), **tags targeting a track, an edition, a chapter or an attachment**, and global tags outside the mapped set (ARTIST, ALBUM, DATE_RELEASED, GENRE, COMMENT, ENCODER, COMPOSER, DESCRIPTION). Nested and untitled chapters are flattened out, and the Nero `chpl` chapter list caps at 255 entries (the QuickTime chapter track carries the full list).
 
 An incomplete source (it stops before the end it declares) is converted up to where it stops, with a warning on stderr saying how far its media plays; exit 0, with `--exit-damaged`: 3. A cut that leaves an audio or video track without any sample is refused instead.
 
