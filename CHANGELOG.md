@@ -10,12 +10,13 @@ there are any; an older version moves to its series' file in
 
 ## [Unreleased]
 
-### Fixed
+### Breaking
 
-- A tag keeps the level of its target (`TargetTypeValue`: 70 collection, 60
-  season, 50 episode or movie) when a file is rewritten; it was dropped, and
-  a show or season tag read back as an episode's. `Tag.TargetTypeValue` and
-  `target_type_value` in JSON carry it, `mkvgo tags` prints it as `level=`.
+- A rewritten file keeps the level of each tag's target (`TargetTypeValue`:
+  70 collection, 60 season, 50 episode or movie), so its Tags hold bytes they
+  did not; it was dropped, and a show or season tag read back as an
+  episode's. `Tag.TargetTypeValue` and `target_type_value` in JSON carry it,
+  `mkvgo tags` prints it as `level=`.
 
 ## [0.76.0] - 2026-12-14
 
