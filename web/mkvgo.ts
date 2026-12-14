@@ -180,8 +180,12 @@ export interface ProbeResult {
   [key: string]: unknown
 }
 
-/** One Matroska tag; `target_id` is the UID of what it targets ("0" for the whole file), a decimal string. */
+/**
+ * One Matroska tag; `target_id` is the UID of what it targets ("0" for the whole file), a decimal string.
+ * `target_type_value` is the level of the target (70 collection, 60 season, 50 episode or movie), absent when the file gives none.
+ */
 export interface Tag {
+  target_type_value?: number
   target_type: string
   target_id: string
   simple_tags: { name: string; value?: string; [key: string]: unknown }[]

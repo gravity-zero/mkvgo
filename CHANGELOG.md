@@ -8,6 +8,15 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
+## [Unreleased]
+
+### Fixed
+
+- A tag keeps the level of its target (`TargetTypeValue`: 70 collection, 60
+  season, 50 episode or movie) when a file is rewritten; it was dropped, and
+  a show or season tag read back as an episode's. `Tag.TargetTypeValue` and
+  `target_type_value` in JSON carry it, `mkvgo tags` prints it as `level=`.
+
 ## [0.76.0] - 2026-12-14
 
 ### Breaking

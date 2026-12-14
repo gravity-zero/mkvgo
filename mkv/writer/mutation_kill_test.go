@@ -592,6 +592,26 @@ func TestWriteTagFieldBoundaries(t *testing.T) {
 			t.Errorf("TargetType = %q, want MOVIE", got.Tags[0].TargetType)
 		}
 	})
+	t.Run("TargetTypeValue written and preserved", func(t *testing.T) {
+		for _, level := range []uint64{70, 60, 50, 30} {
+			got := writeAndRead(t, &mkv.Container{
+				Info: mkv.SegmentInfo{TimecodeScale: 1_000_000},
+				Tags: []mkv.Tag{{TargetTypeValue: level, TargetType: "X", SimpleTags: []mkv.SimpleTag{{Name: "TITLE", Value: "X"}}}},
+			})
+			if got.Tags[0].TargetTypeValue != level {
+				t.Errorf("TargetTypeValue = %d, want %d", got.Tags[0].TargetTypeValue, level)
+			}
+		}
+	})
+	t.Run("TargetTypeValue=0 not written", func(t *testing.T) {
+		var buf bytes.Buffer
+		if err := WriteTags(&buf, []mkv.Tag{{TargetType: "MOVIE", SimpleTags: []mkv.SimpleTag{{Name: "X", Value: "Y"}}}}); err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(buf.Bytes(), []byte{0x68, 0xCA}) {
+			t.Errorf("absent TargetTypeValue was written: % x", buf.Bytes())
+		}
+	})
 	t.Run("TargetID=0 not written", func(t *testing.T) {
 		got := writeAndRead(t, &mkv.Container{
 			Info: mkv.SegmentInfo{TimecodeScale: 1_000_000},

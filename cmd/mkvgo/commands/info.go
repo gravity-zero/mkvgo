@@ -182,6 +182,9 @@ func CmdTags(path string) {
 		if target == "" {
 			target = "global"
 		}
+		if tag.TargetTypeValue > 0 {
+			target += fmt.Sprintf("  level=%d", tag.TargetTypeValue)
+		}
 		if tag.TargetID > 0 {
 			fmt.Printf("Tag #%d  target=%s  track=%d\n", i+1, target, tag.TargetID)
 		} else {

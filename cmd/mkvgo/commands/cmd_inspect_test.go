@@ -302,10 +302,14 @@ func TestCmdTags_TargetIDBranches(t *testing.T) {
 		Tags: []matroska.Tag{
 			// empty TargetType → substituted with "global"; TargetID=5 → prints "track=5"
 			{TargetType: "", TargetID: 5, SimpleTags: []matroska.SimpleTag{{Name: "COMMENT", Value: "hello"}}},
+			{TargetTypeValue: 70, TargetType: "COLLECTION", SimpleTags: []matroska.SimpleTag{{Name: "TITLE", Value: "show"}}},
 		},
 	}
 	path := writeMKV(t, c)
 	out := capture(t, func() { commands.CmdTags(path) })
+	if !strings.Contains(out, "target=COLLECTION  level=70") {
+		t.Errorf("CmdTags branches: missing 'target=COLLECTION  level=70'\noutput:\n%s", out)
+	}
 	if !strings.Contains(out, "global") {
 		t.Errorf("CmdTags branches: missing 'global'\noutput:\n%s", out)
 	}

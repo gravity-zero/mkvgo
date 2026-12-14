@@ -776,13 +776,14 @@ func TestRead2AttachmentAllFields(t *testing.T) {
 // TestRead2TagAllFields kills reader.go:1031/1064/1098/1111.
 // Kills 1031 (parseTags else-skip) by putting IDVoid before IDTag.
 // Kills 1064 (parseTag default-skip) by putting IDVoid before IDSimpleTag.
-// Kills 1098 (parseTargets default-skip) by putting IDTargetTypeValue before IDTargetType.
+// Kills 1098 (parseTargets default-skip) by putting a TagChapterUID before IDTargetTypeValue.
 // Kills 1111 (parseSimpleTagDepth depth BOUNDARY) via the 65-level test below.
 func TestRead2TagAllFields(t *testing.T) {
-	// Targets: IDTargetTypeValue (numeric, default/skip) BEFORE IDTargetType + IDTagTrackUID.
-	// Mutation at 1098: after skipping IDTargetTypeValue (success), returns nil → IDTargetType unset.
+	// Targets: TagChapterUID (0x63C4, default/skip) BEFORE IDTargetTypeValue + IDTargetType + IDTagTrackUID.
+	// Mutation at 1098: after skipping it (success), returns nil → the three fields unset.
 	targets := masterElem(mkv.IDTargets,
-		uintElem(mkv.IDTargetTypeValue, 50, 1), // unknown in parseTargets → skip
+		uintElem(0x63C4, 7, 1), // unknown in parseTargets → skip
+		uintElem(mkv.IDTargetTypeValue, 70, 1),
 		strElem(mkv.IDTargetType, "ALBUM"),
 		uintElem(mkv.IDTagTrackUID, 42, 1),
 	)
@@ -815,6 +816,9 @@ func TestRead2TagAllFields(t *testing.T) {
 	tg := c.Tags[0]
 	if tg.TargetType != "ALBUM" {
 		t.Errorf("TargetType = %q, want %q", tg.TargetType, "ALBUM")
+	}
+	if tg.TargetTypeValue != 70 {
+		t.Errorf("TargetTypeValue = %d, want 70", tg.TargetTypeValue)
 	}
 	if tg.TargetID != 42 {
 		t.Errorf("TargetID = %d, want 42", tg.TargetID)
