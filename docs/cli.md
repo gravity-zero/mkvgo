@@ -155,7 +155,7 @@ cat video.mkv | mkvgo attachments -
 
 ### tags
 
-Show all tags (target type, track associations, key-value pairs).
+Show all tags (target type, track associations, key-value pairs). When the file gives the level of a target (`TargetTypeValue`: 70 collection, 60 season, 50 episode or movie), it is printed as `level=` and is `target_type_value` in `-json`.
 
 ```
 mkvgo tags [-json] <file.mkv|.mp4|->
