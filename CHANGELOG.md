@@ -35,6 +35,17 @@ there are any; an older version moves to its series' file in
 - `Demux` writes an AV1 track in IVF (`<trackID>.ivf`), each frame with its
   time, as VP8 and VP9; it wrote a bare `.obu`, whose frames had to be timed
   again by a frame rate. `Mux` reads both.
+- `RemuxToMP4` and `mp4.Mux` write MPEG-4 Part 2 (`mp4v`), ALAC (`alac`),
+  TrueHD (`mlpa`) and PCM (`sowt`/`twos` for 16-bit mono or stereo, else
+  the version 2 `lpcm` entry: 8 to 64 bits, any rate, one sample a frame),
+  the codecs `RemuxFromMP4` reads; they were refused, or left out under
+  `Options.SkipUnsupported` with a call of `OnDrop`. `SkipUnsupported` no
+  longer leaves these tracks out and `OnDrop` no longer reports them: a
+  TrueHD track flagged default is now the default audio of the MP4, where
+  the next audio track was the only one. `RemuxToMP4` takes every track:
+  for an output a player without these codecs reads, give `mp4.Mux` the
+  tracks to write (`mp4.MuxOptionsFrom` lists them).
+  HLS and DASH still refuse them as before.
 
 ### Added
 
@@ -120,10 +131,6 @@ there are any; an older version moves to its series' file in
 - `subtitle.ParseWebVTT` / `ParseWebVTTReader` (and in `matroska`) read a
   `.vtt` file: header, cue ids, settings, comments and text kept;
   `Track` and `Blocks` give the S_TEXT/WEBVTT track and its blocks.
-- `RemuxToMP4` and `mp4.Mux` write MPEG-4 Part 2 (`mp4v`), ALAC (`alac`),
-  TrueHD (`mlpa`) and PCM (`sowt`/`twos` for 16-bit mono or stereo, else
-  the version 2 `lpcm` entry: 8 to 64 bits, any rate, one sample a frame),
-  the codecs `RemuxFromMP4` reads; HLS and DASH still refuse them as before.
 
 ### Fixed
 
