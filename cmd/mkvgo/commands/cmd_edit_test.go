@@ -106,6 +106,18 @@ func TestApplyPatch_ViaEdit(t *testing.T) {
 			},
 		},
 		{
+			name:  "tags_target_level",
+			patch: `{"tags":[{"target_type_value":70,"target_type":"COLLECTION","simple_tags":[{"name":"TITLE","value":"Show"}]},{"target_type_value":60,"target_type":"SEASON","simple_tags":[{"name":"PART_NUMBER","value":"2"}]}]}`,
+			verify: func(t *testing.T, c *matroska.Container) {
+				if len(c.Tags) != 2 {
+					t.Fatalf("tags = %d, want 2", len(c.Tags))
+				}
+				if c.Tags[0].TargetTypeValue != 70 || c.Tags[1].TargetTypeValue != 60 {
+					t.Errorf("target levels = %d, %d, want 70, 60", c.Tags[0].TargetTypeValue, c.Tags[1].TargetTypeValue)
+				}
+			},
+		},
+		{
 			name:  "tags_replace",
 			patch: `{"tags":[{"target_type":"EPISODE","simple_tags":[{"name":"TITLE","value":"Ep1"}]}]}`,
 			verify: func(t *testing.T, c *matroska.Container) {

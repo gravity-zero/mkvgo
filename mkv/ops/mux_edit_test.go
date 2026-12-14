@@ -168,3 +168,26 @@ func TestMuxEditAttachmentByPathIsAnInput(t *testing.T) {
 		t.Fatalf("the attachment file changed: %q", b)
 	}
 }
+
+// TestMuxKeepsTagTargetLevel: the level of a tag's target, given in the options, is what the file reads back with.
+func TestMuxKeepsTagTargetLevel(t *testing.T) {
+	ctx := context.Background()
+	opts := muxEditSource(t, t.TempDir())
+	opts.Tags = []mkv.Tag{
+		{TargetTypeValue: 70, TargetType: "COLLECTION", SimpleTags: []mkv.SimpleTag{{Name: "TITLE", Value: "Show"}}},
+		{TargetTypeValue: 60, TargetType: "SEASON", SimpleTags: []mkv.SimpleTag{{Name: "PART_NUMBER", Value: "2"}}},
+	}
+	mustNil(t, Mux(ctx, opts))
+
+	got, err := reader.Open(ctx, opts.OutputPath)
+	mustNil(t, err)
+	levels := map[string]uint64{}
+	for _, tag := range got.Tags {
+		if tag.TargetType != "" {
+			levels[tag.TargetType] = tag.TargetTypeValue
+		}
+	}
+	if levels["COLLECTION"] != 70 || levels["SEASON"] != 60 {
+		t.Fatalf("target levels = %v, want COLLECTION 70 and SEASON 60", levels)
+	}
+}
