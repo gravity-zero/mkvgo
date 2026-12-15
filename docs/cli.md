@@ -155,7 +155,7 @@ cat video.mkv | mkvgo attachments -
 
 ### tags
 
-Show all tags (target type, track associations, key-value pairs). When the file gives the level of a target (`TargetTypeValue`: 70 collection, 60 season, 50 episode or movie), it is printed as `level=` and is `target_type_value` in `-json`. A tag on several tracks, or on editions, chapters or attachments, lists their UIDs (`other_tracks=`, `editions=`, `chapters=`, `attachments=`; `other_track_uids`, `edition_uids`, `chapter_uids`, `attachment_uids` in `-json`).
+Show all tags (target type, track associations, key-value pairs). When the file gives the level of a target (`TargetTypeValue`: 70 collection, 60 season, 50 episode or movie), it is printed as `level=` and is `target_type_value` in `-json`. A tag on several tracks, or on editions, chapters or attachments, lists their UIDs (`other_tracks=`, `editions=`, `chapters=`, `attachments=`; `other_track_uids`, `edition_uids`, `chapter_uids`, `attachment_uids` in `-json`). A value's language is followed by its BCP-47 tag when the file gives one and by `not default` when its default flag is off (`language_bcp47`, `default` in `-json`).
 
 ```
 mkvgo tags [-json] <file.mkv|.mp4|->

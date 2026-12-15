@@ -36,6 +36,9 @@ there are any; an older version moves to its series' file in
   `ChapterUIDs`, `AttachmentUIDs`). Only the last track was kept, so a tag on
   a chapter came back as a tag on the whole file. `Tag.TargetID` is now the
   first track targeted, where it was the last.
+- A rewritten file keeps the BCP-47 language of a simple tag and its default
+  flag (`SimpleTag.LanguageBCP47`, `SimpleTag.Default`, nil when the file
+  states none); both were dropped. `mkvgo tags` prints them after the language.
 - A tag on a chapter, an edition or an attachment is no longer carried into
   an MP4 as a tag of the file; `Options.Strict` and an MP4 edit refuse it by
   what it targets. `remove-track` keeps a tag on several tracks for the ones
