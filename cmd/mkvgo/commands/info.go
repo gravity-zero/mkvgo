@@ -202,6 +202,12 @@ func CmdTags(path string) {
 			if lang == "" {
 				lang = "und"
 			}
+			if st.LanguageBCP47 != "" {
+				lang += ", " + st.LanguageBCP47
+			}
+			if st.Default != nil && !*st.Default {
+				lang += ", not default"
+			}
 			fmt.Printf("  %s = %q  [%s]\n", st.Name, st.Value, lang)
 		}
 	}

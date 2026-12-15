@@ -194,7 +194,7 @@ export interface Tag {
   edition_uids?: string[]
   chapter_uids?: string[]
   attachment_uids?: string[]
-  simple_tags: { name: string; value?: string; [key: string]: unknown }[]
+  simple_tags: { name: string; value?: string; language?: string; language_bcp47?: string; default?: boolean; [key: string]: unknown }[]
   [key: string]: unknown
 }
 

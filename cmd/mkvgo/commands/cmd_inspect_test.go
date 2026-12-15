@@ -303,6 +303,7 @@ func TestCmdTags_TargetIDBranches(t *testing.T) {
 			// empty TargetType → substituted with "global"; TargetID=5 → prints "track=5"
 			{TargetType: "", TargetID: 5, SimpleTags: []matroska.SimpleTag{{Name: "COMMENT", Value: "hello"}}},
 			{TargetTypeValue: 70, TargetType: "COLLECTION", SimpleTags: []matroska.SimpleTag{{Name: "TITLE", Value: "show"}}},
+			{SimpleTags: []matroska.SimpleTag{{Name: "TITLE", Value: "titre", Language: "fre", LanguageBCP47: "fr-CA", Default: new(bool)}}},
 			{TargetTypeValue: 30, TargetType: "CHAPTER", TargetID: 5, OtherTrackUIDs: []uint64{6}, EditionUIDs: []uint64{7}, ChapterUIDs: []uint64{8, 9}, AttachmentUIDs: []uint64{10},
 				SimpleTags: []matroska.SimpleTag{{Name: "TITLE", Value: "scene"}}},
 		},
@@ -310,6 +311,9 @@ func TestCmdTags_TargetIDBranches(t *testing.T) {
 	path := writeMKV(t, c)
 	out := capture(t, func() { commands.CmdTags(path) })
 	if want := "target=CHAPTER  level=30  track=5  other_tracks=6  editions=7  chapters=8,9  attachments=10"; !strings.Contains(out, want) {
+		t.Errorf("CmdTags branches: missing %q\noutput:\n%s", want, out)
+	}
+	if want := `TITLE = "titre"  [fre, fr-CA, not default]`; !strings.Contains(out, want) {
 		t.Errorf("CmdTags branches: missing %q\noutput:\n%s", want, out)
 	}
 	if !strings.Contains(out, "target=COLLECTION  level=70") {

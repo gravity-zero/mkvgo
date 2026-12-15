@@ -563,6 +563,16 @@ func writeSimpleTagElement(parent *ew, st *mkv.SimpleTag) {
 		if st.Language != "" {
 			se.str(mkv.IDTagLanguage, st.Language)
 		}
+		if st.LanguageBCP47 != "" {
+			se.str(mkv.IDTagLanguageBCP47, st.LanguageBCP47)
+		}
+		if st.Default != nil {
+			def := uint64(0)
+			if *st.Default {
+				def = 1
+			}
+			se.uint(mkv.IDTagDefault, def)
+		}
 		for i := range st.SubTags {
 			writeSimpleTagElement(se, &st.SubTags[i])
 		}

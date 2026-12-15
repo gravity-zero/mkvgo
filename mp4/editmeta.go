@@ -279,7 +279,7 @@ func checkEditable(before, after *mkv.Container) error {
 					return fmt.Errorf("tag %q has no MP4 counterpart: %s", st.Name, storedMovieTags)
 				case seen[key]:
 					return fmt.Errorf("tag %q is given twice: an MP4 stores one value per tag", st.Name)
-				case len(st.Binary) > 0 || st.Language != "" || len(st.SubTags) > 0:
+				case len(st.Binary) > 0 || st.Language != "" || st.LanguageBCP47 != "" || len(st.SubTags) > 0:
 					return fmt.Errorf("tag %q carries a binary value, a language or nested tags, which an MP4 tag cannot hold: give it as plain text", st.Name)
 				case (key == atomSeason || key == atomEpisode) && !number:
 					return fmt.Errorf("tag %q is %q: an MP4 stores a season or episode number as a whole number", st.Name, st.Value)

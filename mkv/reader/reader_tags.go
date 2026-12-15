@@ -326,6 +326,22 @@ func (p *parser) parseSimpleTagDepth(size int64, depth int) (mkv.SimpleTag, erro
 				return st, err
 			}
 			st.Language = v
+		case mkv.IDTagLanguageBCP47:
+			if err := p.chargeMeta(eh.Size); err != nil {
+				return st, err
+			}
+			v, err := readStringOf(p.r, eh)
+			if err != nil {
+				return st, err
+			}
+			st.LanguageBCP47 = v
+		case mkv.IDTagDefault:
+			v, err := readUintOf(p.r, eh)
+			if err != nil {
+				return st, err
+			}
+			def := v != 0
+			st.Default = &def
 		case mkv.IDTagBinary:
 			if err := p.chargeMeta(eh.Size); err != nil {
 				return st, err

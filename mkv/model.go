@@ -668,12 +668,16 @@ func (t *Tag) TrackUIDs() []uint64 {
 }
 
 // SimpleTag is one name/value pair of a Tag, with its language and nested SimpleTags.
+// LanguageBCP47 is the language as a BCP-47 tag, which readers prefer to Language when both are given.
+// Default is the default flag as the file states it, nil when it states none, which readers take as true.
 type SimpleTag struct {
-	Name     string      `json:"name"`
-	Value    string      `json:"value,omitempty"`
-	Binary   []byte      `json:"binary,omitempty"`
-	Language string      `json:"language,omitempty"`
-	SubTags  []SimpleTag `json:"sub_tags,omitempty"`
+	Name          string      `json:"name"`
+	Value         string      `json:"value,omitempty"`
+	Binary        []byte      `json:"binary,omitempty"`
+	Language      string      `json:"language,omitempty"`
+	LanguageBCP47 string      `json:"language_bcp47,omitempty"`
+	Default       *bool       `json:"default,omitempty"`
+	SubTags       []SimpleTag `json:"sub_tags,omitempty"`
 }
 
 // Block is one frame (or laced group of frames) of a track: its timecode in milliseconds, keyframe flag and payload.

@@ -129,6 +129,8 @@ var matroskaIDs = map[uint32]bool{
 	mkv.IDTagName:               true,
 	mkv.IDTagString:             true,
 	mkv.IDTagLanguage:           true,
+	mkv.IDTagLanguageBCP47:      true,
+	mkv.IDTagDefault:            true,
 	mkv.IDTagBinary:             true,
 	mkv.IDTimestamp:             true,
 	mkv.IDSimpleBlock:           true,

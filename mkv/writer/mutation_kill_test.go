@@ -621,6 +621,18 @@ func TestWriteTagFieldBoundaries(t *testing.T) {
 			t.Errorf("tag = %+v, want %+v", got.Tags[0], want)
 		}
 	})
+	t.Run("simple tag BCP-47 language and default flag written and preserved", func(t *testing.T) {
+		no, yes := false, true
+		want := []mkv.SimpleTag{
+			{Name: "A", Value: "a", Language: "fre", LanguageBCP47: "fr-CA", Default: &no},
+			{Name: "B", Value: "b", Language: "und", Default: &yes, SubTags: []mkv.SimpleTag{{Name: "C", Value: "c", Language: "und", LanguageBCP47: "pt-BR", Default: &no}}},
+			{Name: "D", Value: "d", Language: "und"},
+		}
+		got := writeAndRead(t, &mkv.Container{Info: mkv.SegmentInfo{TimecodeScale: 1_000_000}, Tags: []mkv.Tag{{SimpleTags: want}}})
+		if !reflect.DeepEqual(got.Tags[0].SimpleTags, want) {
+			t.Errorf("simple tags = %+v, want %+v", got.Tags[0].SimpleTags, want)
+		}
+	})
 	t.Run("TargetID=0 not written", func(t *testing.T) {
 		got := writeAndRead(t, &mkv.Container{
 			Info: mkv.SegmentInfo{TimecodeScale: 1_000_000},

@@ -19,6 +19,7 @@ var (
 		mkv.IDColourTransfer:  2,
 		mkv.IDColourPrimaries: 2,
 		mkv.IDChannels:        1,
+		mkv.IDTagDefault:      1,
 	}
 	schemaFloat  = map[uint32]float64{mkv.IDSamplingFreq: 8000}
 	schemaString = map[uint32]string{mkv.IDLanguage: "eng", mkv.IDTagLanguage: "und"}

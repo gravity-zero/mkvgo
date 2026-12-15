@@ -201,6 +201,8 @@ const (
 	IDTagName          = 0x45A3
 	IDTagString        = 0x4487
 	IDTagLanguage      = 0x447A
+	IDTagLanguageBCP47 = 0x447B
+	IDTagDefault       = 0x4484
 	IDTagBinary        = 0x4485
 )
 
