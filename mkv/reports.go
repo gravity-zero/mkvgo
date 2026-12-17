@@ -202,7 +202,7 @@ const (
 	FindingDamaged               = "damaged"                // bytes that do not parse (Scope says where)
 	FindingTrailingJunk          = "trailing-junk"          // bytes past the declared end
 	FindingStreamedSize          = "streamed-size"          // a Segment of unknown size
-	FindingNullPadding           = "null-padding"           // null bytes between two elements, no loss (a note)
+	FindingNullPadding           = "null-padding"           // null bytes between two head elements, no media lost
 	FindingWrongContainer        = "wrong-container"        // a .mkv holding MP4/MOV
 	FindingNoMoov                = "no-moov"                // MP4 without a moov box
 	FindingSampleTable           = "sample-table"           // MP4 sample table the file cannot hold (Track)
@@ -248,8 +248,7 @@ type Diagnosis struct {
 	Healthy  bool      `json:"healthy"`
 	Findings []Finding `json:"findings"`
 	// Notes are facts about the file that are no defect and leave it Healthy:
-	// "streamed-size", a Segment that declares no size (a streamed write);
-	// "null-padding", null bytes between two elements that every reader steps over.
+	// "streamed-size", a Segment that declares no size (a streamed write).
 	Notes []Finding `json:"notes,omitempty"`
 	// CueHealth is the index classification behind the index findings.
 	// Matroska only: an MP4's sample table is its index by construction.

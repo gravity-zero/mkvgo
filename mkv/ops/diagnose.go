@@ -347,12 +347,13 @@ func Diagnose(ctx context.Context, path string, opts ...mkv.Options) (*Diagnosis
 	}
 
 	if meta.PaddingBytes > 0 {
-		d.Notes = append(d.Notes, Finding{
+		// No media is lost, but a reader that resynchronizes there can misread the head: a defect, not a note.
+		d.Findings = append(d.Findings, Finding{
 			Kind:  mkv.FindingNullPadding,
 			Scope: mkv.ScopeHead,
-			Detail: fmt.Sprintf("%d null byte(s) between elements ahead of the first Cluster, left by an element that declares fewer bytes than it holds; every command reads the file, nothing is lost",
+			Detail: fmt.Sprintf("%d null byte(s) between elements ahead of the first Cluster, where an element should start; mkvgo reads past them and no media is lost, but a reader that resynchronizes there can misread the head of the file",
 				meta.PaddingBytes),
-			Remedy: "mkvgo reindex, which leaves them out",
+			Remedy: "mkvgo reindex-inplace (grows the Void they follow over them), or mkvgo reindex",
 		})
 	}
 

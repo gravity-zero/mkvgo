@@ -570,7 +570,7 @@ export interface Finding {
 export interface Diagnosis {
   healthy: boolean
   findings: Finding[]
-  /** Facts that are no defect and leave the file healthy: "streamed-size", "null-padding". */
+  /** Facts that are no defect and leave the file healthy: "streamed-size". */
   notes?: Finding[]
   /** Matroska only: an MP4's sample table is its index by construction. */
   cue_health?: CueHealthReport

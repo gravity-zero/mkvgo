@@ -3107,8 +3107,9 @@ restore the tail), `damaged` (repairable: resync), `trailing-junk` (surplus byte
 benign, a rewrite drops them; never conflated with `truncated`), `streamed-size` (a Segment that declares no size:
 reported in `Diagnosis.Notes`, facts that are no defect and leave the file `Healthy`; `Reindex` seals the size),
 `null-padding` (up to `ebml.MaxNullPad` null bytes between two elements, left by an element that declares fewer bytes
-than it holds: a note in `Diagnosis.Notes`, counted in `Container.PaddingBytes` and not in `ResyncedBytes`; every
-command reads the file, `Reindex` rewrites it without them),
+than it holds, ahead of the first Cluster: counted in `Container.PaddingBytes` and not in `ResyncedBytes`; no media is
+lost and every mkvgo call reads the file, but a reader that resynchronizes there can misread its head; `ReindexInPlace`
+grows the Void they follow over them, `Reindex` rewrites the file without them),
 `wrong-container`, `undeclared-compression` (a subtitle track stores zlib blocks without declaring the compression;
 mkvgo inflates them, other readers do not), `unsized-laced-audio` (laced audio with no frame duration or count; MP4
 outputs spread each block's frames over its span), `sample-table` (MP4 only: a track's sample table the file cannot
@@ -4622,7 +4623,9 @@ the head, `resynced_bytes` in JSON): the read succeeded, but a strict rewrite wi
 unchanged. A run of 1 to `ebml.MaxNullPad` (64) null bytes between two segment-level elements, ended by the next one,
 is no junk: no element starts on 0x00, and an element declaring fewer bytes than it holds (a Void, on real files)
 leaves such a run. Every walk steps over it, the strict ones included; `Container.PaddingBytes` counts it, not
-`ResyncedBytes`, and `Diagnose` reports it as a `null-padding` note, the file staying `Healthy`. A longer run is a
+`ResyncedBytes`. Ahead of the first Cluster, `Diagnose` reports it as a `null-padding` finding (no media is lost, but a
+reader that resynchronizes there can misread the head), whose remedy `ReindexInPlace` grows the Void the run follows
+over it. A longer run is a
 zeroed region and stays damage. A read the source itself fails (an I/O error, a cancelled context) is never taken for damage: its error is
 returned, and `errors.Is(err, ebml.ErrMalformed)` tells bytes that do not decode from a source that failed. A live or
 streamed recording - unknown-size Segment, unknown-size Clusters, no SeekHead, no Cues - reads like any other file: a

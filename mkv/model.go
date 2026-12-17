@@ -133,9 +133,10 @@ type Container struct {
 
 	// PaddingBytes counts the null bytes the reader stepped over between two
 	// elements, at most ebml.MaxNullPad in a row: an element that declares
-	// fewer bytes than it holds (a Void, on real files) leaves them. Nothing is
-	// lost and every command reads the file; `mkvgo reindex` rewrites it
-	// without them. They are not in ResyncedBytes.
+	// fewer bytes than it holds (a Void, on real files) leaves them. No media is
+	// lost and every mkvgo command reads the file; a reader that resynchronizes
+	// there can misread it, so Diagnose reports a "null-padding" finding when
+	// they lie ahead of the first Cluster. They are not in ResyncedBytes.
 	PaddingBytes int64 `json:"padding_bytes,omitempty"`
 
 	// SegmentStart is the absolute file offset of the Segment body - the origin

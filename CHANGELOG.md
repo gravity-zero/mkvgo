@@ -14,11 +14,12 @@ there are any; an older version moves to its series' file in
 
 - Up to 64 null bytes between two elements are padding, not damage: no
   element starts on 0x00, and an element that declares fewer bytes than it
-  holds leaves such a run. `Diagnose` keeps the file healthy with a
-  `null-padding` note where it reported it `damaged` (exit 1) and named
-  `reindex --resync`; `Validate` warns `null-padding` where it warned
-  `undecodable-bytes`; `Analyze` and the commands that read a source no
-  longer warn. The reader counts the run in the new
+  holds leaves such a run. Ahead of the first Cluster, `Diagnose` reports
+  them as a `null-padding` finding with the remedy `reindex-inplace` where
+  it reported them `damaged` and named `reindex --resync`; the file stays
+  unhealthy, since a reader that resynchronizes there can misread its head.
+  `Validate` warns `null-padding` where it warned `undecodable-bytes`;
+  `Analyze` and the commands that read a source no longer warn. The reader counts the run in the new
   `Container.PaddingBytes` (`padding_bytes`), not in `ResyncedBytes`. A
   longer run is still damage.
 

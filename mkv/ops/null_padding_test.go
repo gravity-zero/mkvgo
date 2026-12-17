@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/ebml"
@@ -16,8 +17,8 @@ import (
 )
 
 // TestNullPaddingIsNoDamage: the null bytes a short head Void leaves are padding for every reader. The read counts
-// them in PaddingBytes, not ResyncedBytes; Diagnose keeps the file healthy with a null-padding note; Validate names
-// them as padding; a tolerant block walk passes over no damaged region.
+// them in PaddingBytes, not ResyncedBytes; Diagnose reports a null-padding finding naming reindex-inplace, not damage;
+// Validate names them as padding; a tolerant block walk passes over no damaged region.
 func TestNullPaddingIsNoDamage(t *testing.T) {
 	ctx := context.Background()
 	src, _, _ := shortenHeadVoid(t, 5)
@@ -30,11 +31,9 @@ func TestNullPaddingIsNoDamage(t *testing.T) {
 
 	d, err := Diagnose(ctx, src)
 	mustNil(t, err)
-	if !d.Healthy || len(d.Findings) != 0 {
-		t.Errorf("diagnose: healthy=%v findings=%+v", d.Healthy, d.Findings)
-	}
-	if !slices.ContainsFunc(d.Notes, func(f mkv.Finding) bool { return f.Kind == mkv.FindingNullPadding }) {
-		t.Errorf("diagnose: no null-padding note in %+v", d.Notes)
+	if d.Healthy || len(d.Findings) != 1 || d.Findings[0].Kind != mkv.FindingNullPadding ||
+		!strings.HasPrefix(d.Findings[0].Remedy, "mkvgo reindex-inplace") {
+		t.Errorf("diagnose: healthy=%v findings=%+v, want one null-padding finding naming reindex-inplace", d.Healthy, d.Findings)
 	}
 
 	issues, err := Validate(ctx, src)
@@ -174,6 +173,9 @@ func TestReindexInPlaceGrowsTheVoidOverNullPadding(t *testing.T) {
 	}
 	if got := trackTimecodes(t, path, 1); !slices.Equal(got, want) {
 		t.Errorf("blocks at %v, want %v", got, want)
+	}
+	if d, err := Diagnose(ctx, path); err != nil || !d.Healthy {
+		t.Errorf("diagnose after the repair: %v %+v", err, d)
 	}
 	restored := path + ".restored"
 	mustNil(t, ApplyRollback(ctx, path, &delta, restored))
