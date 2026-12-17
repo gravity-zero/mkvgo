@@ -1021,7 +1021,7 @@ mkvgo reindex-inplace <file.mkv> [--deep-verify] [--rollback] [--strict] [--roll
 - `--deep-verify` runs the full-read validation (every cue checked against real video keyframes) before committing the patch; a failure rolls the patch back.
 - `--rollback` only restores a file left mid-operation by a crash (no reindexing); it reports when the file carries no journal.
 - Streamed files (unknown-size clusters), truncated files, and files with no head SeekHead or Void to hold the rebuilt SeekHead are refused with an explicit message -- use `mkvgo reindex` (copy) for those. Damage inside a cluster body is not detected (the clusters are not walked): run `diagnose --deep-verify` first, and `reindex --resync` on a damaged file.
-- Up to 64 null bytes between two top-level elements are skipped and left in the file. A longer run is refused as damage.
+- Up to 64 null bytes between two top-level elements are skipped. When they follow a Void, the patch grows that Void over them (its size field, journaled like every other patch), so the file holds elements only; otherwise they stay in the file. A longer run is refused as damage.
 - Once the command has succeeded there is no undo: the journal exists only during the operation. Use `reindex --replace --keep-backup` when you want to keep the pre-op file.
 
 ```bash

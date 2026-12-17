@@ -151,3 +151,83 @@ func insertNullsBeforeSecondCluster(t *testing.T, src string, n int) string {
 		_, _ = r.Seek(eh.Size, io.SeekCurrent)
 	}
 }
+
+// TestReindexInPlaceGrowsTheVoidOverNullPadding: the in-place reindex grows the Void the null bytes follow over them,
+// so the file holds elements only: no padding left for a reader to step over, the bytes themselves unchanged, every
+// block kept; its rollback delta gives the source back byte for byte.
+func TestReindexInPlaceGrowsTheVoidOverNullPadding(t *testing.T) {
+	ctx := context.Background()
+	path, data, cluster := shortenHeadVoid(t, 5)
+	want := trackTimecodes(t, path, 1)
+	var delta bytes.Buffer
+	mustNil(t, ReindexInPlace(ctx, path, mkv.Options{RollbackSink: &delta}))
+
+	c, err := reader.Open(ctx, path)
+	mustNil(t, err)
+	if c.PaddingBytes != 0 || c.ResyncedBytes != 0 || len(c.Cues) == 0 {
+		t.Errorf("padding %d, resynced %d, %d cues; want 0, 0 and cues", c.PaddingBytes, c.ResyncedBytes, len(c.Cues))
+	}
+	after, err := os.ReadFile(path)
+	mustNil(t, err)
+	if !bytes.Equal(after[cluster-5:cluster], make([]byte, 5)) {
+		t.Error("the null bytes changed")
+	}
+	if got := trackTimecodes(t, path, 1); !slices.Equal(got, want) {
+		t.Errorf("blocks at %v, want %v", got, want)
+	}
+	restored := path + ".restored"
+	mustNil(t, ApplyRollback(ctx, path, &delta, restored))
+	if got, _ := os.ReadFile(restored); !bytes.Equal(got, data) {
+		t.Error("the rollback does not give the source back")
+	}
+}
+
+// TestReindexInPlaceRewritesTheSlotVoidOverNullPadding: when the Void the null bytes follow is the one behind the head
+// SeekHead, the rewritten SeekHead slot covers them: no padding left, every block kept, the rollback exact.
+func TestReindexInPlaceRewritesTheSlotVoidOverNullPadding(t *testing.T) {
+	ctx := context.Background()
+	path, data, _ := shortenHeadVoid(t, 0)
+	r := bytes.NewReader(data)
+	h, _, err := ebml.ReadElementHeader(r)
+	mustNil(t, err)
+	_, _ = r.Seek(h.Size, io.SeekCurrent)
+	_, _, err = ebml.ReadElementHeader(r)
+	mustNil(t, err)
+	sawSeekHead := false
+	for {
+		pos := int(r.Size()) - r.Len()
+		eh, n, err := ebml.ReadElementHeader(r)
+		mustNil(t, err)
+		if eh.ID == mkv.IDSeekHead {
+			sawSeekHead = true
+		}
+		if eh.ID == mkv.IDVoid {
+			if !sawSeekHead || eh.Size < 5 || !bytes.Equal(data[pos+n+int(eh.Size)-5:pos+n+int(eh.Size)], make([]byte, 5)) {
+				t.Fatal("no Void with a null tail behind the head SeekHead")
+			}
+			width := n - 1
+			var buf [8]byte
+			binary.BigEndian.PutUint64(buf[:], uint64(1)<<(7*width)|uint64(eh.Size-5))
+			copy(data[pos+1:], buf[8-width:])
+			break
+		}
+		_, _ = r.Seek(eh.Size, io.SeekCurrent)
+	}
+	mustNil(t, os.WriteFile(path, data, 0o644))
+	want := trackTimecodes(t, path, 1)
+	var delta bytes.Buffer
+	mustNil(t, ReindexInPlace(ctx, path, mkv.Options{RollbackSink: &delta}))
+	c, err := reader.Open(ctx, path)
+	mustNil(t, err)
+	if c.PaddingBytes != 0 || c.ResyncedBytes != 0 || len(c.Cues) == 0 {
+		t.Errorf("padding %d, resynced %d, %d cues; want 0, 0 and cues", c.PaddingBytes, c.ResyncedBytes, len(c.Cues))
+	}
+	if got := trackTimecodes(t, path, 1); !slices.Equal(got, want) {
+		t.Errorf("blocks at %v, want %v", got, want)
+	}
+	restored := path + ".restored"
+	mustNil(t, ApplyRollback(ctx, path, &delta, restored))
+	if got, _ := os.ReadFile(restored); !bytes.Equal(got, data) {
+		t.Error("the rollback does not give the source back")
+	}
+}

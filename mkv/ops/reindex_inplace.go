@@ -135,6 +135,13 @@ func ReindexInPlace(ctx context.Context, path string, opts ...mkv.Options) error
 		}
 		zones = append(zones, inplaceZone{off: oc.off, orig: orig})
 	}
+	for _, v := range patch.voidSizes {
+		orig, err := readOrig(v.off, len(v.data))
+		if err != nil {
+			return fmt.Errorf("reindex inplace: read original Void size bytes: %w", err)
+		}
+		zones = append(zones, inplaceZone{off: v.off, orig: orig})
+	}
 	intentOff := int64(-1) // where the intent record goes: the tail of the head Void, when it is free (zeros) before and after the patch
 	if slack := patch.slotLen - int64(len(slotPatch)); slack >= intentLen {
 		at := slotOff + patch.slotLen - intentLen
@@ -200,6 +207,11 @@ func ReindexInPlace(ctx context.Context, path string, opts ...mkv.Options) error
 	for i, oc := range scan.oldCues {
 		if err := applyPatch(oc.off, oldCuesHdrs[i]); err != nil {
 			return rollback(fmt.Errorf("apply old-Cues void patch: %w", err))
+		}
+	}
+	for _, v := range patch.voidSizes {
+		if err := applyPatch(v.off, v.data); err != nil {
+			return rollback(fmt.Errorf("apply Void size patch: %w", err))
 		}
 	}
 	if err := sync(); err != nil {
@@ -305,12 +317,13 @@ func RecoverInPlace(ctx context.Context, path string, opts ...mkv.Options) (reco
 // Cues element). It is pure - computed from the scan, no I/O - so the write
 // orchestration (journal, apply, verify, rollback) stays separate.
 type inplacePatch struct {
-	cuesBytes    []byte   // appended at the old EOF
-	segSizePatch []byte   // written at scan.segSizeOff (same VINT width)
-	slotOff      int64    // where slotPatch goes (head SeekHead or a head Void)
-	slotPatch    []byte   // rebuilt SeekHead + any trailing Void header
-	slotLen      int64    // the slot's length: past slotPatch, Void payload
-	oldCuesHdrs  [][]byte // parallel to scan.oldCues; a Void header per stale Cues
+	cuesBytes    []byte         // appended at the old EOF
+	segSizePatch []byte         // written at scan.segSizeOff (same VINT width)
+	slotOff      int64          // where slotPatch goes (head SeekHead or a head Void)
+	slotPatch    []byte         // rebuilt SeekHead + any trailing Void header
+	slotLen      int64          // the slot's length: past slotPatch, Void payload
+	oldCuesHdrs  [][]byte       // parallel to scan.oldCues; a Void header per stale Cues
+	voidSizes    []inplaceWrite // a grown size field per Void outside the slot that null padding follows
 }
 
 // buildInPlacePatch computes the in-place edit set from a completed scan. Any
@@ -408,7 +421,20 @@ func buildInPlacePatch(scan *inplaceScan, size, timecodeScale int64) (*inplacePa
 		oldCuesHdrs[i] = hdr
 	}
 
+	// A Void the slot holds is rewritten with it, over the padding; any other grows by its size field, when the field's
+	// width holds the new size (else the padding stays, which every reader steps over).
+	var voidSizes []inplaceWrite
+	for _, g := range scan.voidGrows {
+		if g.off >= slotOff && g.off < slotOff+slotLen {
+			continue
+		}
+		if b, err := encodeDataSizeFixed(g.size+g.by, g.sizeLen); err == nil {
+			voidSizes = append(voidSizes, inplaceWrite{off: g.sizeOff, data: b})
+		}
+	}
+
 	return &inplacePatch{
+		voidSizes:    voidSizes,
 		cuesBytes:    cuesBytes,
 		segSizePatch: segSizePatch,
 		slotOff:      slotOff,
@@ -438,6 +464,15 @@ type inplaceScan struct {
 	seekEntries    []writer.SeekEntry // parsed from that SeekHead's body
 	voidCandidates []inplaceSpan      // standalone head Voids, for files with no SeekHead
 	oldCues        []inplaceSpan      // every Cues element found (current or stale, all get voided)
+	voidGrows      []voidGrow         // Voids followed by null padding, to grow over it
+}
+
+// voidGrow is a Void that declares fewer bytes than it holds: null padding follows it. Its size field, sizeLen bytes
+// at sizeOff, is rewritten to size+by, so the Void covers the padding and the file holds elements only.
+type voidGrow struct {
+	off, sizeOff int64
+	sizeLen      int
+	size, by     int64
 }
 
 // scanInPlace walks path's Segment sequentially (its own read-only handle,
@@ -497,15 +532,18 @@ func scanInPlace(ctx context.Context, path string, fs *mkv.FS, timecodeScale int
 	}
 
 	var firstClusterSeen bool
-	var clusterBuf []byte // reused across clusters, grown as needed (mirrors reindexFastCopy)
+	var clusterBuf []byte  // reused across clusters, grown as needed (mirrors reindexFastCopy)
+	var lastVoid *voidGrow // the element just walked, when it is a Void
 	for {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		if n := peekZeroGap(r, pos, scan.segDataStart+segHdr.Size); n > 0 {
-			_, _ = r.Discard(n) // left in the file as it is: no element starts in it
+			_, _ = r.Discard(n) // no element starts in it: the Void before it, if any, grows over it
+			scan.growOver(lastVoid, pos, int64(n))
 			pos += int64(n)
 		}
+		lastVoid = nil
 		h, hdrBytes, err := ebml.ReadElementHeader(r)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -564,6 +602,8 @@ func scanInPlace(ctx context.Context, path string, fs *mkv.FS, timecodeScale int
 				return nil, fmt.Errorf("reindex inplace: unknown-size Void")
 			}
 			voidLen := int64(hdrBytes) + h.Size
+			idLen := int64(ebml.ElementIDLen(mkv.IDVoid))
+			lastVoid = &voidGrow{off: elemOff, sizeOff: elemOff + idLen, sizeLen: hdrBytes - int(idLen), size: h.Size}
 			switch {
 			case scan.seekHeadSlot != nil && elemOff == scan.seekHeadSlot.off+scan.seekHeadSlot.len:
 				scan.seekHeadSlot.len += voidLen
@@ -597,6 +637,24 @@ func scanInPlace(ctx context.Context, path string, fs *mkv.FS, timecodeScale int
 	}
 
 	return scan, nil
+}
+
+// growOver records that the Void v, when it ends at pos, grows over the n null bytes there; the head span that holds
+// it (the SeekHead slot, a Void candidate) grows with it.
+func (scan *inplaceScan) growOver(v *voidGrow, pos, n int64) {
+	if v == nil || v.sizeOff+int64(v.sizeLen)+v.size != pos {
+		return
+	}
+	v.by = n
+	scan.voidGrows = append(scan.voidGrows, *v)
+	if s := scan.seekHeadSlot; s != nil && s.off+s.len == pos {
+		s.len += n
+	}
+	for i := range scan.voidCandidates {
+		if c := &scan.voidCandidates[i]; c.off+c.len == pos {
+			c.len += n
+		}
+	}
 }
 
 // inplaceReadErr wraps a read failure encountered while scanning. A genuine
@@ -863,6 +921,12 @@ func headVoidEnds(head []byte) []int {
 
 // inplaceZone is one region of the file whose original bytes were captured
 // before being overwritten, so a rollback can restore them verbatim.
+// inplaceWrite is bytes a patch writes at off.
+type inplaceWrite struct {
+	off  int64
+	data []byte
+}
+
 type inplaceZone struct {
 	off  int64
 	orig []byte

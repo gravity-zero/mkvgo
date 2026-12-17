@@ -3265,7 +3265,9 @@ declares verified. That is what `Options.Resync` is for. The rollback delta, whe
 
 `Reindex`, `ReindexInPlace`, `RetimeTracks` and `EditInPlace` skip up to 64 null bytes between two top-level elements
 inside the Segment (a Void whose declared size is too small leaves such a run). `Reindex` drops them (the rollback delta
-keeps them), `EditInPlace` makes them part of its new Void, the others leave them in the file. A longer run is refused
+keeps them), `EditInPlace` makes them part of its new Void, `ReindexInPlace` grows the Void they follow over them (its
+size field, in the journal and the rollback delta; when the field is too narrow for the new size, or no Void precedes
+them, they stay), `RetimeTracks` in place leaves them in the file. A longer run is refused
 as damage; `Reindex` and `RetimeTracks` wrap `ErrCorruptSource`.
 
 ```go
