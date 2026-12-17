@@ -8,6 +8,17 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
+## [Unreleased]
+
+### Fixed
+
+- `edit-inplace`, `hash`, `reindex`, `reindex-inplace` and `retime` skip up
+  to 64 null bytes between two top-level elements (a Void whose declared
+  size is too small leaves such a run). They refused the file with
+  `invalid VINT: leading zero byte`. `edit-inplace` and `hash` make the run
+  part of their new Void, `reindex` drops it, `reindex-inplace` and `retime`
+  leave it. A longer run is still refused as damage.
+
 ## [0.77.0] - 2026-12-15
 
 ### Breaking

@@ -502,6 +502,10 @@ func scanInPlace(ctx context.Context, path string, fs *mkv.FS, timecodeScale int
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if n := peekZeroGap(r, pos, scan.segDataStart+segHdr.Size); n > 0 {
+			_, _ = r.Discard(n) // left in the file as it is: no element starts in it
+			pos += int64(n)
+		}
 		h, hdrBytes, err := ebml.ReadElementHeader(r)
 		if err != nil {
 			if errors.Is(err, io.EOF) {

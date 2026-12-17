@@ -644,6 +644,16 @@ func findMetadataRegion(path string, fs *mkv.FS) (metadataRegion, error) {
 			if errors.Is(err, io.EOF) {
 				break
 			}
+			if next, ok := zeroGapEnd(f, pos, segEnd); ok {
+				// The region takes in a gap right after its last element, so the edit's Void fills it.
+				if region.start >= 0 && closedBy == 0 && region.end == pos {
+					region.end = next
+				}
+				if _, err := f.Seek(next, io.SeekStart); err != nil {
+					return metadataRegion{}, err
+				}
+				continue
+			}
 			return metadataRegion{}, err
 		}
 

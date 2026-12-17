@@ -516,6 +516,10 @@ func retimeScan(ctx context.Context, f io.ReadSeeker, size int64, shiftTC map[ui
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
+		if n := peekZeroGap(r, consumed, segEnd); n > 0 {
+			_, _ = r.Discard(n)
+			consumed += int64(n)
+		}
 		elemStart := consumed
 		h, hdrBytes, err := ebml.ReadElementHeader(r)
 		if err != nil {

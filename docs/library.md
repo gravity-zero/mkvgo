@@ -3260,6 +3260,11 @@ decode): the strict copy carries cluster bytes verbatim, and never carries bytes
 declares verified. That is what `Options.Resync` is for. The rollback delta, when requested, carries the dropped bytes:
 `ApplyRollback` keeps reconstructing the original byte for byte, junk included.
 
+`Reindex`, `ReindexInPlace`, `RetimeTracks` and `EditInPlace` skip up to 64 null bytes between two top-level elements
+inside the Segment (a Void whose declared size is too small leaves such a run). `Reindex` drops them (the rollback delta
+keeps them), `EditInPlace` makes them part of its new Void, the others leave them in the file. A longer run is refused
+as damage; `Reindex` and `RetimeTracks` wrap `ErrCorruptSource`.
+
 ```go
 import "github.com/gravity-zero/mkvgo/mkv/ops"
 

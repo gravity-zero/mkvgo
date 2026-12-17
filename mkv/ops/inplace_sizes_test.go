@@ -75,6 +75,94 @@ func TestEditInPlaceRefusesAHeadRunningOverTheClusters(t *testing.T) {
 	}
 }
 
+// shortenHeadVoid writes a muxed file whose head Void declares gap bytes less than it fills, leaving that many null
+// bytes before the first cluster. It returns the file, its bytes and where the first cluster starts.
+func shortenHeadVoid(t *testing.T, gap int) (string, []byte, int) {
+	t.Helper()
+	dir := t.TempDir()
+	var blocks []mkv.Block
+	for tc := int64(0); tc <= 2000; tc += 100 {
+		blocks = append(blocks, mkv.Block{TrackNumber: 1, Timecode: tc, Keyframe: true, Data: make([]byte, 500)})
+	}
+	src := buildMinimalMKV(t, dir, "src.mkv", []mkv.Track{videoTrack(1)}, blocks, 2100)
+	out := filepath.Join(dir, "muxed.mkv")
+	mustNil(t, Mux(context.Background(), mkv.MuxOptions{OutputPath: out, Tracks: []mkv.TrackInput{{SourcePath: src, TrackID: 1}}}))
+	data, err := os.ReadFile(out)
+	mustNil(t, err)
+
+	r := bytes.NewReader(data)
+	h, _, err := ebml.ReadElementHeader(r)
+	mustNil(t, err)
+	_, _ = r.Seek(h.Size, 1)
+	_, _, err = ebml.ReadElementHeader(r) // Segment
+	mustNil(t, err)
+	voidPos, voidHdr, voidSize := -1, 0, int64(0)
+	for {
+		pos := int(r.Size()) - r.Len()
+		eh, n, err := ebml.ReadElementHeader(r)
+		mustNil(t, err)
+		if eh.ID == mkv.IDCluster {
+			if voidPos < 0 || voidPos+voidHdr+int(voidSize) != pos {
+				t.Fatal("no Void right before the first cluster")
+			}
+			if voidSize < int64(gap) || !bytes.Equal(data[pos-gap:pos], make([]byte, gap)) {
+				t.Fatalf("the last %d bytes of the Void are not null", gap)
+			}
+			width := voidHdr - 1
+			var buf [8]byte
+			binary.BigEndian.PutUint64(buf[:], uint64(1)<<(7*width)|uint64(voidSize-int64(gap)))
+			copy(data[voidPos+1:], buf[8-width:])
+			mustNil(t, os.WriteFile(out, data, 0o644))
+			return out, data, pos
+		}
+		if eh.ID == mkv.IDVoid {
+			voidPos, voidHdr, voidSize = pos, n, eh.Size
+		}
+		_, _ = r.Seek(eh.Size, 1)
+	}
+}
+
+// TestEditInPlaceFillsNullBytesBeforeTheClusters: a head Void that declares 5 bytes less than it fills leaves 5 null
+// bytes before the first cluster, which every player steps over. The edit steps over them too, its Void fills them,
+// and the clusters stay as they were.
+func TestEditInPlaceFillsNullBytesBeforeTheClusters(t *testing.T) {
+	path, data, cluster := shortenHeadVoid(t, 5)
+	mustNil(t, EditInPlace(context.Background(), path, func(c *mkv.Container) { c.Info.Title = "edited" }))
+	after, err := os.ReadFile(path)
+	mustNil(t, err)
+	if !bytes.Equal(after[cluster:], data[cluster:]) {
+		t.Error("the clusters changed")
+	}
+	region, err := findMetadataRegion(path, mkv.FSFrom(nil))
+	mustNil(t, err)
+	if region.end != int64(cluster) {
+		t.Errorf("the head ends at %d, want the first cluster at %d", region.end, cluster)
+	}
+	r := bytes.NewReader(after[region.start:cluster])
+	for r.Len() > 0 {
+		eh, _, err := ebml.ReadElementHeader(r)
+		mustNil(t, err) // the null bytes are gone: the head is whole elements up to the first cluster
+		_, _ = r.Seek(eh.Size, 1)
+	}
+	c, err := reader.Open(context.Background(), path)
+	mustNil(t, err)
+	if c.Info.Title != "edited" {
+		t.Errorf("title %q", c.Info.Title)
+	}
+}
+
+// TestEditInPlaceRefusesALongNullRunBeforeTheClusters: a run of null bytes longer than maxZeroGap is damage, not a
+// Void's miscount; the edit is refused and the file left as it was.
+func TestEditInPlaceRefusesALongNullRunBeforeTheClusters(t *testing.T) {
+	path, data, _ := shortenHeadVoid(t, maxZeroGap+1)
+	if err := EditInPlace(context.Background(), path, func(c *mkv.Container) { c.Info.Title = "edited" }); err == nil {
+		t.Error("an edit over a long null run succeeded")
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, data) {
+		t.Error("the file was changed")
+	}
+}
+
 // TestReindexInPlaceRefusesBytesPastTheSegment: a file with another appended after its Segment would have the
 // appended bytes swallowed into the extended Segment; the in-place reindex is refused and the file left as it was.
 func TestReindexInPlaceRefusesBytesPastTheSegment(t *testing.T) {

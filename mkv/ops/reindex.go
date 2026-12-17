@@ -90,6 +90,10 @@ func reindexFastCopy(mw *writer.MKVWriter, srcPath string, timecodeScale int64, 
 	)
 
 	for {
+		if n := peekZeroGap(r, consumed, -1); n > 0 {
+			_, _ = r.Discard(n)
+			consumed += int64(n)
+		}
 		h, hdrBytes, err := ebml.ReadElementHeader(r)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -778,6 +782,14 @@ func reindexCopyOut(ctx context.Context, srcPath, dstPath string, fs *mkv.FS, sy
 	for {
 		if ctx.Err() != nil {
 			return nil, 0, nil, ctx.Err()
+		}
+		if n := peekZeroGap(r, consumed, segEnd); n > 0 {
+			// The output has no trace of the run: it goes to the delta as a literal.
+			_, _ = r.Discard(n)
+			if rb != nil {
+				rb.literal(make([]byte, n))
+			}
+			consumed += int64(n)
 		}
 		elemStart := consumed
 		h, hdrBytes, err := ebml.ReadElementHeader(r)

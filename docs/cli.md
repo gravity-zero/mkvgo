@@ -601,6 +601,9 @@ rewrite (`edit`) is needed, only on a file with no SeekHead or with bytes
 after its Segment. The
 head SeekHead is rebuilt in place (its Cues entry preserved), and tags kept
 after the clusters (mux statistics) are folded into the head, not duplicated.
+Up to 64 null bytes between two head elements become part of the new Void
+(a Void whose declared size is too small leaves such a run). A longer run
+is refused as damage.
 
 ```bash
 mkvgo edit-inplace video.mkv '{"title":"Quick Fix"}'
@@ -981,6 +984,7 @@ mkvgo reindex <input.mkv> [output.mkv] [--deep-verify] [--replace] [--keep-backu
 - `--replace` rebuilds `<input.mkv>` in place: no output path is given (supplying one is a usage error). The rebuild happens in a temporary file in the same directory, is verified, and only then atomically replaces the original -- the source is never touched until every check has passed. This needs write permission on the directory (temp file + rename), not just on the file itself.
 - `--keep-backup` (only with `--replace`) preserves the pre-op original as `<input.mkv>.bak` instead of discarding it.
 - Trailing junk needs no flag: a few unparseable bytes past the declared Segment end (zero padding from batch tools, a crashed in-place journal) are dropped from the rewrite and printed (`dropped N B of trailing junk...`), after a bounded scan proved they carry no trace of a Cluster - not even the bare Cluster ID of one cut mid-write. Real media behind an undershooting declared size keeps being copied, and any hint of media in the trailing bytes keeps the strict refusal below.
+- Up to 64 null bytes between two top-level elements are dropped from the output (a Void whose declared size is too small leaves such a run); the rollback delta keeps them. A longer run keeps the strict refusal.
 - A live or streamed recording (unknown-size Clusters) needs no flag: each such Cluster is measured by walking its children, and the output states the sizes the source left open - and the duration, when the source declares none (where the content ends; the rest of the Info is copied as it is).
 - `--resync` (opt-in; works with and without `--replace`) tolerates corrupted regions in the cluster stream -- an element header that does not decode, a declared size that does not match the element's real extent, damaged bytes inside a cluster body, raw junk between clusters. Instead of refusing the file, the walk repairs surgically: a lying size over an intact payload is corrected with zero loss, and damage inside a cluster is cut around (the valid blocks on both sides are kept, chain-validated against the file's real track numbers and timecodes) rather than dropping the whole cluster. Only what cannot be recovered is skipped. Every repaired region and every dropped range is printed (byte offsets + approximate presentation time), so the operator knows exactly what happened -- the loss is usually a few KB, a fraction of a second of one track. The repair is still refused when no valid resume point is found within the scan window (64 MiB), when no cluster survives, or when more than half of the walked payload would be dropped: a mostly-damaged file must not silently "repair" into a stub (use `mkvgo salvage` for best-effort recovery without that cap). Without the flag the strict refusal stays the contract, and the refusal message points at `--resync` when a corrupted region is what stopped it.
 - `--clean-cut` (only with `--resync`) resumes video after each damage gap at the next video keyframe instead of the first recovered frame: post-gap P/B frames reference lost pictures and decode with artifacts until the keyframe. Audio resumes immediately (its frames are independent). Preview the cost with `mkvgo salvage --dry-run --clean-cut`.
@@ -1017,6 +1021,7 @@ mkvgo reindex-inplace <file.mkv> [--deep-verify] [--rollback] [--strict] [--roll
 - `--deep-verify` runs the full-read validation (every cue checked against real video keyframes) before committing the patch; a failure rolls the patch back.
 - `--rollback` only restores a file left mid-operation by a crash (no reindexing); it reports when the file carries no journal.
 - Streamed files (unknown-size clusters), truncated files, and files with no head SeekHead or Void to hold the rebuilt SeekHead are refused with an explicit message -- use `mkvgo reindex` (copy) for those. Damage inside a cluster body is not detected (the clusters are not walked): run `diagnose --deep-verify` first, and `reindex --resync` on a damaged file.
+- Up to 64 null bytes between two top-level elements are skipped and left in the file. A longer run is refused as damage.
 - Once the command has succeeded there is no undo: the journal exists only during the operation. Use `reindex --replace --keep-backup` when you want to keep the pre-op file.
 
 ```bash
@@ -1044,6 +1049,7 @@ Two engines, picked automatically: the **in-place patch** (2 bytes per block und
 - `--rollback-delta <file>` captures the patches as a rollback delta, tens of bytes per shifted block (see the `rollback` command).
 - Refused with an explicit message: a shift finer than the file's timecode resolution, a resulting relative timecode outside int16, an absolute timestamp that would go negative, an unknown track or one with no blocks, a cue mixing shifted and unshifted tracks, and streamed (unknown-size) files - repair those with `reindex` first. Each refusal also wraps a typed sentinel for library callers (`matroska.ErrShiftOutOfRange`, `ErrUnknownTrack`, ... - see library.md): all of them permanent for the same call, none worth retrying.
 - Trailing junk past the declared Segment end never blocks the rewrite engine: it is dropped and printed (`dropped N B of trailing junk...`), exactly as `reindex` does. The in-place engine is bounded by the declared end and never even reads it (the junk then stays in the file; `reindex` removes it).
+- Up to 64 null bytes between two top-level elements are skipped: the in-place patch leaves them in the file, the rewrite drops them. A longer run is refused as damage.
 
 ```bash
 # Audio (track 2) starts 900 ms late: pull it back into sync, keep an undo delta
