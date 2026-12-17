@@ -1,0 +1,153 @@
+package ops
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/gravity-zero/mkvgo/ebml"
+	"github.com/gravity-zero/mkvgo/mkv"
+	"github.com/gravity-zero/mkvgo/mkv/reader"
+)
+
+// TestNullPaddingIsNoDamage: the null bytes a short head Void leaves are padding for every reader. The read counts
+// them in PaddingBytes, not ResyncedBytes; Diagnose keeps the file healthy with a null-padding note; Validate names
+// them as padding; a tolerant block walk passes over no damaged region.
+func TestNullPaddingIsNoDamage(t *testing.T) {
+	ctx := context.Background()
+	src, _, _ := shortenHeadVoid(t, 5)
+
+	c, err := reader.Open(ctx, src)
+	mustNil(t, err)
+	if c.PaddingBytes != 5 || c.ResyncedBytes != 0 {
+		t.Errorf("padding %d, resynced %d; want 5 and 0", c.PaddingBytes, c.ResyncedBytes)
+	}
+
+	d, err := Diagnose(ctx, src)
+	mustNil(t, err)
+	if !d.Healthy || len(d.Findings) != 0 {
+		t.Errorf("diagnose: healthy=%v findings=%+v", d.Healthy, d.Findings)
+	}
+	if !slices.ContainsFunc(d.Notes, func(f mkv.Finding) bool { return f.Kind == mkv.FindingNullPadding }) {
+		t.Errorf("diagnose: no null-padding note in %+v", d.Notes)
+	}
+
+	issues, err := Validate(ctx, src)
+	mustNil(t, err)
+	codes := make([]string, 0, len(issues))
+	for _, is := range issues {
+		codes = append(codes, is.Code)
+	}
+	if !slices.Contains(codes, "null-padding") || slices.Contains(codes, "undecodable-bytes") {
+		t.Errorf("validate codes %v, want null-padding and no undecodable-bytes", codes)
+	}
+
+	f, err := os.Open(src)
+	mustNil(t, err)
+	defer f.Close()
+	br, err := reader.NewBlockReader(f, c.Info.TimecodeScale)
+	mustNil(t, err)
+	br.SetSkipDamage(true)
+	n := 0
+	for {
+		if _, err := br.Next(); errors.Is(err, io.EOF) {
+			break
+		} else {
+			mustNil(t, err)
+		}
+		n++
+	}
+	if br.SkippedBytes() != 0 || n == 0 {
+		t.Errorf("tolerant walk: %d blocks, %d bytes passed over as damage %v", n, br.SkippedBytes(), br.SkippedRanges())
+	}
+}
+
+// TestStrictBlockWalkStepsOverNullBytesBetweenClusters: null bytes between two Clusters do not stop a strict block
+// walk; a run longer than ebml.MaxNullPad still does.
+func TestStrictBlockWalkStepsOverNullBytesBetweenClusters(t *testing.T) {
+	src, _, _ := shortenHeadVoid(t, 0)
+	want := trackTimecodes(t, src, 1)
+	for _, tc := range []struct {
+		gap  int
+		pass bool
+	}{{5, true}, {ebml.MaxNullPad, true}, {ebml.MaxNullPad + 1, false}} {
+		path := insertNullsBeforeSecondCluster(t, src, tc.gap)
+		got, err := strictTimecodes(path, 1)
+		if tc.pass && (err != nil || !slices.Equal(got, want)) {
+			t.Errorf("%d null bytes: %v, blocks at %v, want %v", tc.gap, err, got, want)
+		}
+		if !tc.pass && err == nil {
+			t.Errorf("%d null bytes: the walk passed over them", tc.gap)
+		}
+	}
+}
+
+// strictTimecodes walks every block of path with a strict BlockReader and returns track's timecodes.
+func strictTimecodes(path string, track uint64) ([]int64, error) {
+	c, err := reader.Open(context.Background(), path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	br, err := reader.NewBlockReader(f, c.Info.TimecodeScale)
+	if err != nil {
+		return nil, err
+	}
+	var out []int64
+	for {
+		b, err := br.Next()
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+		if b.TrackNumber == track {
+			out = append(out, b.Timecode)
+		}
+	}
+}
+
+// insertNullsBeforeSecondCluster writes a copy of src with n null bytes ahead of its second Cluster and its Segment
+// size grown to hold them.
+func insertNullsBeforeSecondCluster(t *testing.T, src string, n int) string {
+	t.Helper()
+	data, err := os.ReadFile(src)
+	mustNil(t, err)
+	r := bytes.NewReader(data)
+	h, _, err := ebml.ReadElementHeader(r)
+	mustNil(t, err)
+	_, _ = r.Seek(h.Size, io.SeekCurrent)
+	segSizeAt := int(r.Size()) - r.Len() + 4
+	seg, segHdr, err := ebml.ReadElementHeader(r)
+	mustNil(t, err)
+	clusters := 0
+	for {
+		pos := int(r.Size()) - r.Len()
+		eh, _, err := ebml.ReadElementHeader(r)
+		mustNil(t, err)
+		if eh.ID == mkv.IDCluster {
+			clusters++
+			if clusters == 2 {
+				out := append(append(slices.Clone(data[:pos]), make([]byte, n)...), data[pos:]...)
+				width := segHdr - 4
+				var buf [8]byte
+				binary.BigEndian.PutUint64(buf[:], uint64(1)<<(7*width)|uint64(seg.Size+int64(n)))
+				copy(out[segSizeAt:], buf[8-width:])
+				path := src + ".nulls.mkv"
+				mustNil(t, os.WriteFile(path, out, 0o644))
+				return path
+			}
+		}
+		_, _ = r.Seek(eh.Size, io.SeekCurrent)
+	}
+}

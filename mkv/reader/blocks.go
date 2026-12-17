@@ -631,6 +631,27 @@ func (br *BlockReader) resyncHead(at int64) bool {
 	return true
 }
 
+// nullPad seats the walk past a run of null bytes at at, between two segment-level elements (ebml.NullPadAt):
+// padding, not damage. With none, the source is left where it was.
+func (br *BlockReader) nullPad(at int64) bool {
+	if br.raw == nil {
+		return false
+	}
+	cur, err := br.raw.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return false
+	}
+	end := br.segEnd
+	if br.segUnsized {
+		end = -1
+	}
+	if n := ebml.NullPadAt(br.raw, at, end); n > 0 && br.r.reset(at+n) == nil {
+		return true
+	}
+	_, _ = br.raw.Seek(cur, io.SeekStart)
+	return false
+}
+
 // headJunk is the head reads' junkAt for the block walk: an element ahead of the first Cluster whose declared end
 // frames nothing (junkHeader) is bytes that happen to decode as a header, not an element to skip by its size. The
 // walk is left where it was.
@@ -904,6 +925,9 @@ func (br *BlockReader) next() (mkv.Block, error) {
 			if err != nil {
 				if errors.Is(err, io.EOF) {
 					return mkv.Block{}, io.EOF
+				}
+				if br.nullPad(hdrStart) {
+					continue
 				}
 				if br.atHead && br.resyncHead(hdrStart) {
 					continue

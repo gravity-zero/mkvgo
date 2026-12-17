@@ -233,6 +233,12 @@ metaLoop:
 			break metaLoop
 		}
 		if derr := peekHeaderErr(br0); derr != nil {
+			if b, _ := br0.Peek(ebml.MaxNullPad + 1); ebml.NullPadLen(b) > 0 && (segEnd < 0 || p.pos+int64(ebml.NullPadLen(b)) < segEnd) {
+				n, _ := br0.Discard(ebml.NullPadLen(b))
+				p.pos += int64(n)
+				c.PaddingBytes += int64(n)
+				continue
+			}
 			// Junk ahead of (or between) the head elements: scan forward to
 			// the next segment-level element, as the seekable readers do. A
 			// stream with nothing valid behind the junk keeps the decode error.

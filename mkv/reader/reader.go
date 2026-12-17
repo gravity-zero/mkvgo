@@ -245,6 +245,20 @@ func (p *parser) pastParent(eh ebml.ElementHeader, end int64) bool {
 	return true
 }
 
+// nullPad steps the parser over a run of null bytes at at (ebml.NullPadAt, before end) and counts it as padding;
+// with none, it reports false and the position is left anywhere.
+func (p *parser) nullPad(c *mkv.Container, at, end int64) bool {
+	n := ebml.NullPadAt(p.r, at, end)
+	if n == 0 {
+		return false
+	}
+	if _, err := p.r.Seek(at+n, io.SeekStart); err != nil {
+		return false
+	}
+	c.PaddingBytes += n
+	return true
+}
+
 // junkAt reports a segment child whose declared end leads to no segment-level element nor the Segment's end
 // (junkHeader): bytes read as a header where the framing was lost, to resync past rather than skip by the size they
 // happen to declare. The read position is kept.
@@ -495,6 +509,9 @@ func (p *parser) parseSegment(ctx context.Context, c *mkv.Container) error {
 			// it would open the file without the metadata behind it.
 			if !errors.Is(err, ebml.ErrMalformed) && !errors.Is(err, io.ErrUnexpectedEOF) {
 				return err
+			}
+			if p.nullPad(c, elemStart, endPos) {
+				continue
 			}
 			off, rerr := p.resyncToSegmentElement(p.pad.from(elemStart), -1, endPos)
 			if rerr != nil {

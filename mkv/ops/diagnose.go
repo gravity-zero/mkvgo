@@ -346,6 +346,16 @@ func Diagnose(ctx context.Context, path string, opts ...mkv.Options) (*Diagnosis
 		})
 	}
 
+	if meta.PaddingBytes > 0 {
+		d.Notes = append(d.Notes, Finding{
+			Kind:  mkv.FindingNullPadding,
+			Scope: mkv.ScopeHead,
+			Detail: fmt.Sprintf("%d null byte(s) between elements ahead of the first Cluster, left by an element that declares fewer bytes than it holds; every command reads the file, nothing is lost",
+				meta.PaddingBytes),
+			Remedy: "mkvgo reindex, which leaves them out",
+		})
+	}
+
 	// Whatever showed the file damaged - junk in its head, a region the tail
 	// walk passed over, ranges the tolerant walk mapped inside the Segment -
 	// the strict reindex is refused on it. A remedy naming it (for a missing

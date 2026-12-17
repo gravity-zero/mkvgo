@@ -131,6 +131,13 @@ type Container struct {
 	// Diagnose, which does) and not by a plain ReadMeta.
 	ResyncedBytes int64 `json:"resynced_bytes,omitempty"`
 
+	// PaddingBytes counts the null bytes the reader stepped over between two
+	// elements, at most ebml.MaxNullPad in a row: an element that declares
+	// fewer bytes than it holds (a Void, on real files) leaves them. Nothing is
+	// lost and every command reads the file; `mkvgo reindex` rewrites it
+	// without them. They are not in ResyncedBytes.
+	PaddingBytes int64 `json:"padding_bytes,omitempty"`
+
 	// SegmentStart is the absolute file offset of the Segment body - the origin
 	// CuePoint.ClusterPos values are relative to. Filled by the seekable readers
 	// (Read/ReadMeta); 0 is a valid value only for a file with no EBML header,

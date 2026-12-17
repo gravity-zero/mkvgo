@@ -167,6 +167,9 @@ func (p *parser) parseSegmentMeta(ctx context.Context, c *mkv.Container, o readO
 			// Tracks behind it. Look for the next segment-level element, as
 			// Read does, but no further than headResyncCap: a head scan must
 			// not turn into a read of the whole file on a wrecked one.
+			if p.nullPad(c, elemStart, endPos) {
+				continue
+			}
 			off, rerr := p.resyncToSegmentElement(p.pad.from(elemStart), elemStart+1+headResyncCap, endPos)
 			if rerr != nil {
 				return rerr

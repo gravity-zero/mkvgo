@@ -52,6 +52,11 @@ func Validate(ctx context.Context, path string, opts ...mkv.Options) ([]mkv.Issu
 			Message: fmt.Sprintf("%d undecodable byte(s) between elements were skipped to read the file (padding or damage; a reader that does not resynchronize stops there - `mkvgo reindex --resync` rewrites the file without them)", c.ResyncedBytes)})
 	}
 
+	if c.PaddingBytes > 0 {
+		issues = append(issues, mkv.Issue{Severity: mkv.SeverityWarning, Code: "null-padding",
+			Message: fmt.Sprintf("%d null byte(s) between elements, left by an element that declares fewer bytes than it holds: readers step over them, nothing is lost (`mkvgo reindex` rewrites the file without them)", c.PaddingBytes)})
+	}
+
 	hasVideo := false
 	trackIDs := map[uint64]bool{}
 	for _, t := range c.Tracks {

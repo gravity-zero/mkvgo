@@ -202,6 +202,7 @@ const (
 	FindingDamaged               = "damaged"                // bytes that do not parse (Scope says where)
 	FindingTrailingJunk          = "trailing-junk"          // bytes past the declared end
 	FindingStreamedSize          = "streamed-size"          // a Segment of unknown size
+	FindingNullPadding           = "null-padding"           // null bytes between two elements, no loss (a note)
 	FindingWrongContainer        = "wrong-container"        // a .mkv holding MP4/MOV
 	FindingNoMoov                = "no-moov"                // MP4 without a moov box
 	FindingSampleTable           = "sample-table"           // MP4 sample table the file cannot hold (Track)
@@ -213,7 +214,7 @@ const (
 func FindingKinds() []string {
 	return []string{FindingNoIndex, FindingIndexMisskeyed, FindingIndexSparse, FindingIndexStaleTracks,
 		FindingAudioDelay, FindingAudioShort, FindingPictureMissing, FindingTruncated, FindingDamaged,
-		FindingTrailingJunk, FindingStreamedSize, FindingWrongContainer, FindingNoMoov, FindingSampleTable,
+		FindingTrailingJunk, FindingStreamedSize, FindingNullPadding, FindingWrongContainer, FindingNoMoov, FindingSampleTable,
 		FindingUndeclaredCompression, FindingUnsizedLacedAudio}
 }
 
@@ -228,7 +229,7 @@ const (
 type Finding struct {
 	// Kind is one of FindingKinds: "no-index" | "index-misskeyed" | "index-sparse" |
 	// "index-stale-tracks" | "audio-delay" | "audio-short" | "picture-missing" |
-	// "truncated" | "damaged" | "trailing-junk" | "streamed-size" | "wrong-container" |
+	// "truncated" | "damaged" | "trailing-junk" | "streamed-size" | "null-padding" | "wrong-container" |
 	// "no-moov" | "sample-table" | "undeclared-compression" | "unsized-laced-audio".
 	Kind   string `json:"kind"`
 	Detail string `json:"detail"`
@@ -247,7 +248,8 @@ type Diagnosis struct {
 	Healthy  bool      `json:"healthy"`
 	Findings []Finding `json:"findings"`
 	// Notes are facts about the file that are no defect and leave it Healthy:
-	// "streamed-size", a Segment that declares no size (a streamed write).
+	// "streamed-size", a Segment that declares no size (a streamed write);
+	// "null-padding", null bytes between two elements that every reader steps over.
 	Notes []Finding `json:"notes,omitempty"`
 	// CueHealth is the index classification behind the index findings.
 	// Matroska only: an MP4's sample table is its index by construction.

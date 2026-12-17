@@ -163,6 +163,12 @@ export interface ProbeResult {
    * but a strict rewrite refuses such a file: repair with reindex + resync.
    */
   resynced_bytes?: number
+  /**
+   * Null bytes the reader stepped over between two elements (64 in a row at
+   * most), left by an element that declares fewer bytes than it holds; absent
+   * when none. Nothing is lost and every command reads the file.
+   */
+  padding_bytes?: number
   tracks: Track[]
   /** The default chapter edition's chapters (EditionFlagDefault, else the first edition). */
   chapters: Chapter[]
@@ -540,7 +546,7 @@ export interface Finding {
    * "picture-missing" (a stretch without any video block: playback freezes
    * there whatever the index does) | "audio-short" (an audio track ends
    * before the picture) | "audio-delay" | "truncated" | "damaged" |
-   * "trailing-junk" | "streamed-size" | "no-moov" | "wrong-container" |
+   * "trailing-junk" | "streamed-size" | "null-padding" | "no-moov" | "wrong-container" |
    * "sample-table" (MP4) | "undeclared-compression" | "unsized-laced-audio"
    */
   kind: string
@@ -564,7 +570,7 @@ export interface Finding {
 export interface Diagnosis {
   healthy: boolean
   findings: Finding[]
-  /** Facts that are no defect and leave the file healthy: "streamed-size". */
+  /** Facts that are no defect and leave the file healthy: "streamed-size", "null-padding". */
   notes?: Finding[]
   /** Matroska only: an MP4's sample table is its index by construction. */
   cue_health?: CueHealthReport
