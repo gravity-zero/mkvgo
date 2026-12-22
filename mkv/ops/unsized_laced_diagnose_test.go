@@ -68,8 +68,8 @@ func TestDiagnoseFindsUnsizedLacedAudio(t *testing.T) {
 		want    string // in the remedy, "" for no finding
 	}{
 		{false, 171, []byte{0xFF, 0}, "statistics"}, {true, 171, []byte{0xFF, 0}, ""}, // packets stating no length
-		{false, 160, []byte{0xFC}, ""},                                                            // eight packets of 20 ms
-		{false, 171, []byte{0xFC}, "without lacing"}, {true, 171, []byte{0xFC}, "without lacing"}, // not all of 20 ms
+		{false, 160, []byte{0xFC}, ""}, // eight packets of 20 ms
+		{false, 171, []byte{0xFC}, ""}, // packets that state their length are timed on it, whatever the blocks say
 	} {
 		d, err := Diagnose(context.Background(), build(tc.stats, tc.blockMs, tc.toc...))
 		if err != nil {

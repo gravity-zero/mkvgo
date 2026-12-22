@@ -465,6 +465,8 @@ func buildTrak(t *outTrack, mdatBase int64, co64 bool) ([]byte, uint32) {
 		tim = textTiming(t.samples.samples)
 	} else if t.spec.pcm {
 		tim = pcmTiming(t.samples.samples, pcmFrameBytes(&t.mkv))
+	} else if t.ownTimed() {
+		tim = t.ownTiming(t.samples.samples, mts)
 	} else {
 		grid := audioGridTS(t, mts)
 		if grid == 0 {
@@ -481,6 +483,10 @@ func buildTrak(t *outTrack, mdatBase int64, co64 bool) ([]byte, uint32) {
 			tim = fixedFrameTiming(t.samples.samples, mts, grid)
 		} else {
 			tim = reconstructTiming(t.samples.samples, t.frameDurMs, mts, grid)
+			if n := len(tim.durations); n > 0 {
+				short := shortTail(grid, t.samples.samples[n-1].own)
+				tim.durations[n-1], tim.total = max(tim.durations[n-1]-short, 1), tim.total-short
+			}
 		}
 	}
 	if t.cadence != nil && t.spec.video {

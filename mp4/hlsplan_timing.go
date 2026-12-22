@@ -18,7 +18,7 @@ type segSample struct {
 
 // sampleOf frames one walked block as a window sample: its decoded bytes, or when the walk skipped its payload its place in the source.
 func sampleOf(pt *planTrack, b mkv.Block, structure bool) (segSample, error) {
-	meta := fragSample{ptsMs: b.Timecode, blockPtsMs: b.BlockTimecode, sync: b.Keyframe, srcOff: b.DataOffset}
+	meta := fragSample{ptsMs: b.Timecode, blockPtsMs: b.BlockTimecode, sync: b.Keyframe, srcOff: b.DataOffset, own: blockOwn(&pt.ft.outTrack.mkv, b)}
 	if structure {
 		meta.size = uint32(len(pt.ft.outTrack.mkv.HeaderStripping) + int(b.Size))
 		return segSample{fragSample: meta, off: b.DataOffset, end: b.DataOffset + b.Size}, nil
@@ -59,7 +59,7 @@ func (p *HLSPlan) fillDamage(windows [][]segSample, nextPts []int64, resume []*s
 		case len(w) == 0 && resume[ti] != nil:
 			windows[ti] = keyframeCopies(*resume[ti], segStart, segEnd)
 		case len(w) > 0 && w[len(w)-1].cut && w[0].sync:
-			from := lastWalkedMs(w) + max(pt.lastDurTS*1000/int64(pt.ft.timescale), 1)
+			from := lastWalkedMs(w) + max(pt.finalTS()*1000/int64(pt.ft.timescale), 1)
 			if from >= segEnd {
 				continue
 			}
@@ -127,7 +127,22 @@ func emptyWindowTS(timescale uint32, originMs, segStartMs, endTS int64) int64 {
 // nextPts's.
 func timeSegmentWindow(window []fragSample, pt *planTrack, nextPts int64, span gridSpan) (baseDecodeTS int64, hasCTS bool) {
 	if len(window) == 0 {
-		return pt.ft.durMediaTS, false
+		return pt.endTS(), false
+	}
+	if pt.gridTS == gridOwn {
+		c := pt.ft.outTrack.ownClock(pt.ft.timescale, pt.firstPtsMs)
+		pts, own := func(i int) int64 { return window[i].blockPtsMs }, func(i int) uint32 { return window[i].own }
+		end := c.trackEnd(len(window), pts, own) // known from the window alone: a growing source has no tail yet
+		if nextPts >= 0 {
+			end = c.pos(nextPts)
+		}
+		c.time(len(window), pts, own, end, func(i int, dts, dur int64) {
+			window[i].dtsTS, window[i].durTS, window[i].ctsTS = dts, dur, 0
+			if window[i].cut { // a sample a damaged region cut short
+				window[i].durTS = c.length(window[i].own)
+			}
+		})
+		return window[0].dtsTS, false
 	}
 	gridTS := pt.gridTS
 	late := false // laces after a first block of one frame (lateLace): spread too, and the window without any is timed the same by either rule
@@ -144,7 +159,7 @@ func timeSegmentWindow(window []fragSample, pt *planTrack, nextPts int64, span g
 		anchor := scale(pt.firstPtsMs) - scale(window[0].blockPtsMs)
 		lastSpan := func(m int64) int64 {
 			if late {
-				return pt.lastDurTS
+				return pt.finalTS()
 			}
 			return lastBlockSpan(scale(pt.laceSecondMs)-scale(pt.firstPtsMs), pt.laceFirstFrames, m)
 		}
@@ -169,6 +184,9 @@ func timeSegmentWindow(window []fragSample, pt *planTrack, nextPts int64, span g
 				window[x].durTS = gridTS
 			}
 		}
+		if last := &window[len(window)-1]; nextPts < 0 && !last.cut {
+			last.durTS = max(last.durTS-shortTail(gridTS, last.own), 1)
+		}
 		return window[0].dtsTS, false
 	}
 	scale := tsScale(pt.ft.timescale)
@@ -190,14 +208,14 @@ func timeSegmentWindow(window []fragSample, pt *planTrack, nextPts int64, span g
 	for x := 0; x < len(window)-1; x++ {
 		window[x].durTS = dts[x+1] - dts[x]
 		if window[x].cut {
-			window[x].durTS = pt.lastDurTS
+			window[x].durTS = pt.finalTS()
 		}
 	}
 	if last := len(window) - 1; nextPts >= 0 && !window[last].cut {
 		window[last].durTS = scale(nextPts) - dts[last]
 		keepLastForward(window)
 	} else { // the track's final sample (fillFragTimingTS's rule), or one a damaged region cut short
-		window[last].durTS = pt.lastDurTS
+		window[last].durTS = pt.finalTS()
 	}
 	return dts[0] - base, windowHasCTS(window)
 }
@@ -256,7 +274,7 @@ func (p *HLSPlan) timeWindow(ti, n int, window []segSample, nextPts int64, span 
 	}
 	seg.baseDecodeTS, seg.hasCTS = timeSegmentWindow(metas, pt, nextPts, span)
 	if len(window) == 0 {
-		seg.baseDecodeTS = emptyWindowTS(pt.ft.timescale, pt.firstPtsMs, p.bounds[n], pt.ft.durMediaTS)
+		seg.baseDecodeTS = emptyWindowTS(pt.ft.timescale, pt.firstPtsMs, p.bounds[n], pt.endTS())
 	}
 	if len(window) > 0 {
 		for x := range window {

@@ -257,9 +257,6 @@ func mp4PlanSamples(ctx context.Context, ps *packagingSource, media []*outTrack,
 				lastFrames++
 			}
 			grid = settleStride(grid, ps.c, t, ft.timescale, ft.samples[0].blockPtsMs, last, lastFrames)
-			if grid == 0 && ps.mv == nil && lateLace(len(ft.samples), func(i int) int64 { return ft.samples[i].blockPtsMs }) {
-				grid = gridSpread
-			}
 		}
 		if grid == 0 {
 			grid = mp4FrameGridTS(ps, t, ft.timescale)

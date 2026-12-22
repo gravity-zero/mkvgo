@@ -383,7 +383,18 @@ func remuxToHLSInto(ctx context.Context, srcPath, outputDir string, op *Options)
 		if grid == 0 && ps.mv != nil {
 			grid = mp4FrameGridTS(ps, ft.outTrack, ft.timescale)
 		}
-		off, hasCTS, totalTS, ctsShift := fillFragTimingTS(ft.samples, ft.ptsTS, ft.outTrack.frameDurMs, ft.timescale, grid, gridBounds, declaredReorderDepth(&ft.outTrack.mkv), ft.outTrack.spec.video, o.SignedCompositionOffsets)
+		var (
+			off, totalTS, ctsShift int64
+			hasCTS                 bool
+		)
+		if ps.mv == nil && ft.outTrack.ownTimed() {
+			off, totalTS = ft.outTrack.ownClock(ft.timescale, ft.samples[0].blockPtsMs).timeOwn(ft.samples, gridBounds)
+		} else {
+			off, hasCTS, totalTS, ctsShift = fillFragTimingTS(ft.samples, ft.ptsTS, ft.outTrack.frameDurMs, ft.timescale, grid, gridBounds, declaredReorderDepth(&ft.outTrack.mkv), ft.outTrack.spec.video, o.SignedCompositionOffsets)
+			last := &ft.samples[len(ft.samples)-1]
+			short := shortTail(grid, last.own)
+			last.durTS, totalTS = max(last.durTS-short, 1), totalTS-short
+		}
 		ft.ptsTS = nil
 		ft.offsetMs, ft.hasCTS, ft.durMediaTS = off, hasCTS, totalTS
 		ft.ctsShiftTS = ctsShift
@@ -625,6 +636,7 @@ func collectFragSamples(ctx context.Context, srcPath string, fs *mkv.FS, c *mkv.
 		br.KeepTracks(kept...)
 		br.SetHeaderOnly(true)
 		br.SetHeaderOnlyTracks(headerOnly...)
+		frameHeads(br, c.Tracks)
 		br.SetSparse(true)
 	}
 	for {
@@ -683,6 +695,7 @@ func collectFragSamples(ctx context.Context, srcPath string, fs *mkv.FS, c *mkv.
 		}
 		fs := fragSample{size: uint32(len(data)), ptsMs: b.Timecode, blockPtsMs: b.BlockTimecode, sync: b.Keyframe}
 		if ft.outTrack.conv == nil {
+			fs.own = blockOwn(&ft.outTrack.mkv, b)
 			fs.srcOff = b.DataOffset // a converted frame is not the source's bytes: it has no place there
 		}
 		ft.samples = append(ft.samples, fs)
@@ -704,7 +717,7 @@ func collectDirectSample(ft *fragTrack, b mkv.Block, src io.ReadSeeker) error {
 	}
 	ft.offs = append(ft.offs, b.DataOffset)
 	ft.samples = append(ft.samples, fragSample{size: uint32(size),
-		ptsMs: b.Timecode, blockPtsMs: b.BlockTimecode, sync: b.Keyframe, srcOff: b.DataOffset})
+		ptsMs: b.Timecode, blockPtsMs: b.BlockTimecode, sync: b.Keyframe, srcOff: b.DataOffset, own: blockOwn(&t.mkv, b)})
 	return nil
 }
 

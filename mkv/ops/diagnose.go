@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/gravity-zero/mkvgo/ebml"
-	"github.com/gravity-zero/mkvgo/internal/codec/flac"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
@@ -560,8 +559,7 @@ func unsizedLacedAudioFindings(ctx context.Context, path string, fs *mkv.FS, met
 	stats := mkv.TrustedTrackStatistics(meta)
 	for i := range meta.Tracks {
 		t := &meta.Tracks[i]
-		if t.Type == mkv.AudioTrack && t.DefaultDurationNs <= 0 && mp4.AudioFrameSamples(t, nil) == 0 &&
-			(stats[t.ID].Frames == 0 || t.Codec == "opus" || t.Codec == "flac") {
+		if t.Type == mkv.AudioTrack && t.DefaultDurationNs <= 0 && stats[t.ID].Frames == 0 && mp4.AudioFrameSamples(t, nil) == 0 {
 			candidates = append(candidates, t)
 		}
 	}
@@ -588,7 +586,6 @@ func unsizedLacedAudioFindings(ctx context.Context, path string, fs *mkv.FS, met
 		blockTC int64
 		frames  int
 		laced   bool
-		spanMs  int64 // to the track's next block, 0 until it is met
 	}
 	probes := map[uint64]*probe{}
 	for n := 0; n < 4096; n++ {
@@ -607,12 +604,10 @@ func unsizedLacedAudioFindings(ctx context.Context, path string, fs *mkv.FS, met
 		if b.BlockTimecode == pr.blockTC {
 			pr.frames++
 			pr.laced = pr.frames > 1
-		} else if pr.spanMs == 0 {
-			pr.spanMs = b.BlockTimecode - pr.blockTC
 		}
 		done := len(probes) == len(candidates)
 		for _, p := range probes {
-			done = done && p.spanMs != 0
+			done = done && p.laced || done && p.blockTC != b.BlockTimecode
 		}
 		if done {
 			break
@@ -621,20 +616,7 @@ func unsizedLacedAudioFindings(ctx context.Context, path string, fs *mkv.FS, met
 	var out []Finding
 	for _, t := range candidates {
 		pr := probes[t.ID]
-		if pr == nil || !pr.laced {
-			continue
-		}
-		stated, vary := firstFrameSize(t, pr.first, pr.frames, pr.spanMs)
-		if vary {
-			out = append(out, Finding{
-				Kind:   mkv.FindingUnsizedLacedAudio,
-				Detail: fmt.Sprintf("audio track %d (%s) laces frames of differing lengths under one timecode: MP4 outputs spread each block's frames over its span instead of timing them exactly", t.ID, t.Codec),
-				Remedy: "re-mux the track without lacing, so that each frame carries its own timecode",
-				Track:  t.ID,
-			})
-			continue
-		}
-		if stated || stats[t.ID].Frames > 0 {
+		if pr == nil || !pr.laced || mp4.AudioFrameSamples(t, pr.first) > 0 {
 			continue
 		}
 		out = append(out, Finding{
@@ -645,21 +627,6 @@ func unsizedLacedAudioFindings(ctx context.Context, path string, fs *mkv.FS, met
 		})
 	}
 	return out
-}
-
-// firstFrameSize reports whether t's first frame states the size of them all, or that they vary: an Opus packet speaks for
-// the others only when its block's span agrees, as the MP4 paths hold it to.
-func firstFrameSize(t *mkv.Track, first []byte, frames int, spanMs int64) (stated, vary bool) {
-	n := mp4.AudioFrameSamples(t, first)
-	if t.Codec == "flac" && n <= 0 {
-		h, hn := flac.ParseFrameHeader(first)
-		return false, hn > 0 && h.Variable
-	}
-	if n <= 0 || t.Codec != "opus" {
-		return n > 0, false
-	}
-	agrees := math.Abs(float64(n)*1000 / *t.SampleRate * float64(frames) - float64(spanMs)) <= float64(frames)/2
-	return agrees, !agrees
 }
 
 // hasKind reports whether findings hold one of the given kind.

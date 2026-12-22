@@ -106,12 +106,13 @@ func frameSamplesFromPayload(t *mkv.Track, data []byte) int64 {
 	return 0
 }
 
-// learnFrame records the track's frame size from its first payload when the header left it unknown.
+// learnFrame records what the track's first payload states of its frames: the size when the header left it unknown, and its own length.
 func (t *outTrack) learnFrame(data []byte) {
-	if t.frameSamples == 0 && !t.frameLearned {
-		t.frameSamples = frameSamplesFromPayload(&t.mkv, data)
-		h, n := flac.ParseFrameHeader(data)
-		t.variableFrames = t.mkv.Codec == "flac" && n > 0 && h.Variable
+	if !t.frameLearned {
+		t.ownFirst = ownLength(&t.mkv, data)
+		if t.frameSamples == 0 {
+			t.frameSamples = frameSamplesFromPayload(&t.mkv, data)
+		}
 	}
 	t.frameLearned = true
 }
@@ -132,7 +133,7 @@ func codecFrameSamples(codec string) []int64 {
 }
 
 // statedTicks is the frame duration the stream states, 0 when it states none. An Opus packet speaks for itself alone:
-// its length is taken when the measure agrees to half a millisecond a frame, what rounding two timecodes can move it by.
+// without ownTimed its length is taken when the measure agrees to half a millisecond a frame, what rounding two timecodes can move it by.
 func (t *outTrack) statedTicks(measured int64, mts uint32) int64 {
 	if t.frameSamples <= 0 {
 		return 0
@@ -228,12 +229,6 @@ func strideConfirmed(stride int64, t *outTrack, mts uint32) bool {
 	return false
 }
 
-// framesVary reports a stream whose own frames say they do not share one length, once the measure is not confirmed:
-// FLAC of a variable block size, Opus packets whose blocks contradict the first.
-func (t *outTrack) framesVary() bool {
-	return t != nil && (t.variableFrames || t.mkv.Codec == "opus" && t.frameSamples > 0)
-}
-
 // settleStride turns a measured lace stride into the one the timing runs on:
 // confirmed by the stream or a codec table it stands; else the whole-track
 // measurement within a percent of it; else gridSpread, the bounded fallback.
@@ -241,9 +236,6 @@ func (t *outTrack) framesVary() bool {
 func settleStride(measured int64, c *mkv.Container, t *outTrack, mts uint32, firstTC, lastTC, lastFrames int64) int64 {
 	if measured <= 0 || strideConfirmed(measured, t, mts) {
 		return measured
-	}
-	if t.framesVary() { // an average would be false for each frame
-		return gridSpread
 	}
 	if long := longStrideTS(c, t, mts, firstTC, lastTC, lastFrames); long > 0 && within(measured, long, 1) {
 		return long
@@ -341,7 +333,10 @@ func AudioFrameSamples(t *mkv.Track, firstFrame []byte) int64 {
 	if n := frameSamplesFromHeader(t); n > 0 {
 		return n
 	}
-	return frameSamplesFromPayload(t, firstFrame)
+	if n := frameSamplesFromPayload(t, firstFrame); n > 0 {
+		return n
+	}
+	return ownLength(t, firstFrame)
 }
 
 // laceGridTS is deriveGridTS snapped to the track's frame size.

@@ -44,10 +44,9 @@ type outTrack struct {
 	// frameSamples is the samples one frame covers at the track's rate, from
 	// its header (frameSamplesFromHeader) or its first payload (learnFrame); 0 unknown.
 	frameSamples int64
-	// variableFrames is set when the first payload says each frame has its own size.
-	variableFrames bool
-	frameLearned   bool
-	mp3Delay       bool // Options.MP3ContainerDelay: carry an MP3 delay as an edit list
+	ownFirst     int64 // the length the first frame states, for a codec whose frames may differ (ownLength)
+	frameLearned bool
+	mp3Delay     bool // Options.MP3ContainerDelay: carry an MP3 delay as an edit list
 	// conv, when non-nil (Options.FrameConverter claimed this track), re-encodes
 	// each frame just before it is written to a segment. The track's identity
 	// (Codec, CodecPrivate, spec) has already been rebound to the output codec.
@@ -392,6 +391,10 @@ func planTracksFor(c *mkv.Container, o Options, subs bool) ([]*outTrack, []strin
 			}
 			spec = s
 		}
+		if t.Codec == "opus" { // decodes at 48 kHz whatever rate the source was: what its sample entry must state
+			rate := 48000.0
+			t.SampleRate = &rate
+		}
 		dv, err := dovi.For(&t, o.DolbyVision)
 		if err != nil {
 			return nil, nil, err
@@ -477,6 +480,11 @@ func sizeByHeaders(br *reader.BlockReader, tracks []*outTrack) {
 	br.KeepTracks(ids...)
 	br.SetHeaderOnly(true)
 	br.SetHeaderOnlyTracks(sized...)
+	media := make([]mkv.Track, len(tracks))
+	for i, t := range tracks {
+		media[i] = t.mkv
+	}
+	frameHeads(br, media)
 	br.SetSparse(true)
 }
 
@@ -771,6 +779,7 @@ func streamSamples(ctx context.Context, br blockSource, tracks []*outTrack, rout
 			if err := t.emitSized(cw, int64(len(t.mkv.HeaderStripping))+b.Size, b.Timecode, b.BlockTimecode, 0, b.Keyframe); err != nil {
 				return 0, err
 			}
+			t.samples.setOwn(blockOwn(&t.mkv, b))
 			continue
 		}
 		data, err := t.mkv.DecodePayload(b.Data)
@@ -792,6 +801,7 @@ func streamSamples(ctx context.Context, br blockSource, tracks []*outTrack, rout
 		if err := t.emitSample(cw, data, b.Timecode, b.BlockTimecode, 0, b.Keyframe); err != nil {
 			return 0, err
 		}
+		t.samples.setOwn(blockOwn(&t.mkv, b))
 	}
 	// Flush the final buffered cue of each text track, emit chapter samples, then
 	// flush all pending chunks.

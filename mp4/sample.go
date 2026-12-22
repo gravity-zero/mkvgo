@@ -14,7 +14,8 @@ import (
 // sample is the metadata mkvgo retains for one MP4 sample (one decoded frame).
 type sample struct {
 	size uint32
-	pts  int64 // composition time in the track timescale (milliseconds)
+	own  uint32 // the length a frame states (blockOwn), 0 for none
+	pts  int64  // composition time in the track timescale (milliseconds)
 	// blockPts is the stored timecode of the source block (mkv.Block
 	// .BlockTimecode; equal to pts for unlaced sources): grid timing derives
 	// each audio frame's index from it, so the millisecond rounding of the
@@ -43,6 +44,9 @@ type trackSamples struct {
 func (ts *trackSamples) addDur(size uint32, pts, blockPts, dur int64, sync bool) {
 	ts.samples = append(ts.samples, sample{size: size, pts: pts, blockPts: blockPts, sync: sync, dur: dur})
 }
+
+// setOwn records the length the last sample states.
+func (ts *trackSamples) setOwn(own uint32) { ts.samples[len(ts.samples)-1].own = own }
 
 // addChunk records a flushed chunk of count samples starting at offset.
 func (ts *trackSamples) addChunk(offset uint64, count int) {

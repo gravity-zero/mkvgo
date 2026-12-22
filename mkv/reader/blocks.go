@@ -115,6 +115,9 @@ type BlockReader struct {
 	// after (real muxers do not lace video, the track this mode targets).
 	headerOnly    bool
 	headerOnlyFor map[uint64]bool
+	// headBytes is how many bytes of each frame a header-only walk still hands out on Block.Head (SetFrameHeads).
+	headBytes int
+	headsFor  map[uint64]bool
 	// trackDurNs maps track number → DefaultDuration (ns), the per-frame stride
 	// that times the frames of a laced block (they share one stored timecode).
 	// Filled by SetTrackDefaultDurations, or opportunistically from the Tracks
@@ -398,6 +401,15 @@ func (br *BlockReader) SetHeaderOnlyTracks(tracks ...uint64) {
 		for _, id := range tracks {
 			br.headerOnlyFor[id] = true
 		}
+	}
+}
+
+// SetFrameHeads makes a header-only walk hand out the first n bytes of each frame of these tracks on Block.Head, where an
+// Opus packet or a FLAC frame states its own length: a block stores one timecode, whatever it holds.
+func (br *BlockReader) SetFrameHeads(n int, tracks ...uint64) {
+	br.headBytes, br.headsFor = n, make(map[uint64]bool, len(tracks))
+	for _, id := range tracks {
+		br.headsFor[id] = true
 	}
 }
 
@@ -1043,12 +1055,18 @@ func (br *BlockReader) parseBlock(size int64, simple bool) (mkv.Block, error) {
 		}
 		dataOff := br.r.tell()
 		if br.skipsPayload(uint64(trackNum)) {
-			if err := br.r.discard(dataSize); err != nil {
+			var head []byte
+			if br.headsFor[uint64(trackNum)] {
+				if head, err = readExact(br.r, min(dataSize, int64(br.headBytes))); err != nil {
+					return mkv.Block{}, err
+				}
+			}
+			if err := br.r.discard(dataSize - int64(len(head))); err != nil {
 				return mkv.Block{}, err
 			}
 			return mkv.Block{
 				TrackNumber: uint64(trackNum), Timecode: tc, BlockTimecode: tc,
-				Keyframe: keyframe, Size: dataSize, DataOffset: dataOff,
+				Keyframe: keyframe, Size: dataSize, DataOffset: dataOff, Head: head,
 			}, nil
 		}
 		var data []byte
@@ -1070,6 +1088,7 @@ func (br *BlockReader) parseBlock(size int64, simple bool) (mkv.Block, error) {
 
 	laceOff := br.r.tell()
 	var raw []byte
+	var heads bool
 	var frameCount, headerBytes int
 	var frameSizes []int
 	if br.skipsPayload(uint64(trackNum)) {
@@ -1085,7 +1104,12 @@ func (br *BlockReader) parseBlock(size int64, simple bool) (mkv.Block, error) {
 		if frameSizes, headerBytes, err = readLaceHeader(br.r, lacing, frameCount, dataSize-1); err != nil {
 			return mkv.Block{}, fmt.Errorf("decode lacing: %w", err)
 		}
-		if err := br.r.discard(dataSize - 1 - int64(headerBytes)); err != nil {
+		if heads = br.headsFor[uint64(trackNum)]; heads {
+			raw, err = readExact(br.r, dataSize-1-int64(headerBytes))
+		} else {
+			err = br.r.discard(dataSize - 1 - int64(headerBytes))
+		}
+		if err != nil {
 			return mkv.Block{}, err
 		}
 	} else {
@@ -1135,7 +1159,9 @@ func (br *BlockReader) parseBlock(size int64, simple bool) (mkv.Block, error) {
 			Keyframe: keyframe, Size: int64(frameSizes[i]), Laced: frameCount > 1,
 			DataOffset: framesOff + int64(offset),
 		}
-		if raw != nil {
+		if heads {
+			blocks[i].Head = append([]byte(nil), raw[offset:min(end, offset+br.headBytes)]...)
+		} else if raw != nil {
 			blocks[i].Data = append([]byte(nil), raw[offset:end]...)
 		}
 		offset = end

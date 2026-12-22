@@ -328,7 +328,9 @@ type lacedAudio struct {
 	codec     string
 	private   []byte
 	perLace   int
-	loneFirst bool // the first block holds one frame
+	rate      float64 // SamplingFrequency, 48000 when 0
+	loneFirst bool    // the first block holds one frame
+	lateMs    int64   // how far behind the video the blocks are written
 	blockPts  func(block int) int64
 	frame     func(block, i int) []byte
 }
@@ -344,6 +346,9 @@ func buildLacedAudioFixture(t testing.TB, a lacedAudio, durMs, statedMs int64) (
 	defer f.Close()
 	const scale = 1_000_000
 	sr := 48000.0
+	if a.rate > 0 {
+		sr = a.rate
+	}
 	ch := uint8(2)
 	w, h := uint32(320), uint32(240)
 	tracks := []mkv.Track{
@@ -378,7 +383,7 @@ func buildLacedAudioFixture(t testing.TB, a lacedAudio, durMs, statedMs int64) (
 		}
 		for audioBlocks < blocks {
 			pts := a.blockPts(audioBlocks)
-			if pts >= ts+1000 {
+			if pts >= ts+1000-a.lateMs && ts+1000 < durMs {
 				break
 			}
 			fr := make([][]byte, a.perLace)

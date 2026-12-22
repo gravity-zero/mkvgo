@@ -72,6 +72,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"sync"
 
 	"github.com/gravity-zero/mkvgo/ebml"
@@ -159,6 +160,7 @@ type GrowingHLSPlan struct {
 	// window whose grid-timed audio ends late is published only once the window after it is whole (gridSettledLocked).
 	gridPts map[*planTrack][]int64
 	gridWin int
+	met     map[*planTrack]trackTail // each audio track's end so far: a track ending before the video is served parked there
 
 	master []byte
 	inits  [][]byte
@@ -253,6 +255,7 @@ func PlanGrowingHLS(ctx context.Context, srcPath string, opts ...Options) (*Grow
 	p.headNeed = len(p.full.tracks)
 	p.headProbes = map[*planTrack]*growingGridProbe{}
 	p.gridPts = map[*planTrack][]int64{}
+	p.met = map[*planTrack]trackTail{}
 	for _, pt := range p.full.tracks {
 		mk := &pt.ft.outTrack.mkv
 		if mk.Type == mkv.AudioTrack && mk.DefaultDurationNs <= 0 {
@@ -402,13 +405,14 @@ func (p *GrowingHLSPlan) scanCluster(ctx context.Context, src mkv.ReadSeekCloser
 		return p.publish(func() error { return p.scanClusterLocked(ctx, src, clusterStart, bodyEnd) })
 	}
 	var keys []int64
-	audio := map[*planTrack][]int64{}
+	audio, met := map[*planTrack][]int64{}, maps.Clone(p.met) // the scan alone writes p.met
 	err := p.walkCluster(ctx, src, clusterStart, bodyEnd, func(pt *planTrack, b mkv.Block) error {
 		if pt.ft.outTrack.spec.video && b.Keyframe {
 			keys = append(keys, b.BlockTimecode)
 		}
 		if pt.ft.outTrack.mkv.Type == mkv.AudioTrack {
 			audio[pt] = append(audio[pt], b.BlockTimecode)
+			meetTail(met, pt, b)
 		}
 		return nil
 	})
@@ -422,9 +426,31 @@ func (p *GrowingHLSPlan) scanCluster(ctx context.Context, src mkv.ReadSeekCloser
 		for pt, pts := range audio {
 			p.gridPts[pt] = append(p.gridPts[pt], pts...)
 		}
+		p.met = met
+		p.settleMetLocked()
 		p.updateSegCountLocked()
 		return nil
 	})
+}
+
+// meetTail folds a block into its track's end so far.
+func meetTail(met map[*planTrack]trackTail, pt *planTrack, b mkv.Block) {
+	e, ok := met[pt]
+	if !ok {
+		e = newTrackTail()
+	}
+	e.meet(&pt.ft.outTrack.mkv, b)
+	met[pt] = e
+}
+
+// settleMetLocked hands each audio track its end so far, once the head has settled how it is timed.
+func (p *GrowingHLSPlan) settleMetLocked() {
+	if !p.headDone {
+		return
+	}
+	for pt, e := range p.met {
+		pt.settleMet(e)
+	}
 }
 
 // scanClusterLocked folds one confirmed-whole cluster's blocks into head
@@ -439,6 +465,7 @@ func (p *GrowingHLSPlan) scanClusterLocked(ctx context.Context, src mkv.ReadSeek
 		}
 		if pt.ft.outTrack.mkv.Type == mkv.AudioTrack {
 			p.gridPts[pt] = append(p.gridPts[pt], b.BlockTimecode)
+			meetTail(p.met, pt, b)
 		}
 		if pt.ft.outTrack.spec.video {
 			p.extendLeadLocked(b)
@@ -454,6 +481,7 @@ func (p *GrowingHLSPlan) scanClusterLocked(ctx context.Context, src mkv.ReadSeek
 	if !p.headDone && p.headNeed == 0 && p.headNeedGrid == 0 {
 		p.resolveHeadLocked()
 	}
+	p.settleMetLocked()
 	p.updateSegCountLocked()
 	return nil
 }
@@ -588,7 +616,7 @@ func (p *GrowingHLSPlan) resolveHeadLocked() {
 		// The tail is not there to measure the stride against: the statistics may state it, else it is spread.
 		measured := pt.gridTS
 		pt.gridTS = settleStride(measured, nil, pt.ft.outTrack, pt.ft.timescale, 0, 0, 0)
-		if pt.gridTS == gridSpread && !pt.ft.outTrack.framesVary() {
+		if pt.gridTS == gridSpread {
 			if stated := statedStrideTS(p.trackStats[pt.ft.outTrack.mkv.ID], pt.ft.timescale, pr.firstTC, pr.frames); stated > 0 && within(measured, stated, 1) {
 				pt.gridTS = stated
 			}
@@ -596,7 +624,9 @@ func (p *GrowingHLSPlan) resolveHeadLocked() {
 		pt.laceSecondMs, pt.laceFirstFrames = pr.secondTC, pr.frames
 	}
 	for _, pt := range p.full.tracks {
-		if pt.gridTS == 0 { // a DefaultDuration's grid, as PlanHLS sets it
+		if pt.ft.outTrack.ownTimed() {
+			pt.gridTS = gridOwn
+		} else if pt.gridTS == 0 { // a DefaultDuration's grid, as PlanHLS sets it
 			pt.gridTS = audioGridTS(pt.ft.outTrack, pt.ft.timescale)
 		}
 	}
@@ -659,14 +689,11 @@ func (p *GrowingHLSPlan) gridWindowEnd(pts []int64, i, m int) int {
 }
 
 // gridSettledLocked reports whether window m (gridWin, the first not yet published, its next bound known) is timed for
-// good on every grid-timed audio track: its frames and the first after them are met, and, when its audio ends past
+// good on every audio track: its frames and the first after them are met, and, when grid-timed audio ends past
 // that frame's own slot, the window after it is whole too, since where it opens decides where m ends (gridSpanFor).
 // A track the video has gone a whole window past without a frame is taken as it was before.
 func (p *GrowingHLSPlan) gridSettledLocked(m int) bool {
 	for pt, pts := range p.gridPts {
-		if pt.gridTS <= 0 {
-			continue
-		}
 		from := 0 // pts opens on window m: the windows before it were dropped as published
 		to := p.gridWindowEnd(pts, from, m)
 		if to == len(pts) {
@@ -675,7 +702,7 @@ func (p *GrowingHLSPlan) gridSettledLocked(m int) bool {
 			}
 			return false
 		}
-		if to == from {
+		if to == from || pt.gridTS <= 0 { // off a grid, the frame after the window is what closes it
 			continue
 		}
 		scale := tsScale(pt.ft.timescale)

@@ -3111,8 +3111,8 @@ than it holds, ahead of the first Cluster: counted in `Container.PaddingBytes` a
 lost and every mkvgo call reads the file, but a reader that resynchronizes there can misread its head; `ReindexInPlace`
 grows the Void they follow over them, `Reindex` rewrites the file without them),
 `wrong-container`, `undeclared-compression` (a subtitle track stores zlib blocks without declaring the compression;
-mkvgo inflates them, other readers do not), `unsized-laced-audio` (laced audio with no frame duration or count, or whose frames
-differ in length; MP4 outputs spread each block's frames over its span), `sample-table` (MP4 only: a track's sample table the file cannot
+mkvgo inflates them, other readers do not), `unsized-laced-audio` (laced audio with no frame duration or count, whose frames do not
+state their length either; MP4 outputs spread each block's frames over its span), `sample-table` (MP4 only: a track's sample table the file cannot
 hold, or a sample lying outside every `mdat` box - the edits and remuxes refuse or misread it; re-download the source.
 Only `Diagnose` looks for a sample outside every `mdat`: the remux and HLS paths read a sample at the offset its table
 gives, since checking it on every open would cost a remote source more requests). Each kind is a constant

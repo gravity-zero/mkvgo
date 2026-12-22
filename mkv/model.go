@@ -717,6 +717,9 @@ type Block struct {
 	// Data nil and reports the size here alone, so a caller that only needs
 	// sample sizes (not bytes) never pays for the payload read.
 	Size int64
+	// Head is the first bytes of the frame such a walk was asked for
+	// (BlockReader.SetFrameHeads), nil otherwise.
+	Head []byte
 }
 
 // BlockAddition is one BlockMore of a BlockGroup: data a block carries beside its frame, keyed by ID (its

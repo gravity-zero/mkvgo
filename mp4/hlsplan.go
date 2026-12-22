@@ -248,6 +248,11 @@ type planTrack struct {
 	// (audioGridTS); windows are then timed on the grid, exactly like
 	// fillFragTimingTS's grid branch, instead of on the ms-rounded timecodes.
 	gridTS int64
+	// tailOwn and tailBare are the lengths the last block's frames state and how many state none (peekTail).
+	tailOwn, tailBare int64
+	tailLast          uint32 // what its last frame states
+	// metEndTS and metFinalTS stand for the track's end and final duration until a growing source gives them (settleMet).
+	metEndTS, metFinalTS int64
 }
 
 // PlanHLS reads the source's metadata, Cues, first and last clusters - a few
@@ -529,7 +534,9 @@ func planHLS(ctx context.Context, srcPath string, opts ...Options) (*HLSPlan, er
 		if pt.firstPtsMs < 0 {
 			return nil, errf("track %d produced no samples", ft.outTrack.mp4ID)
 		}
-		if pt.gridTS <= 0 { // peekHead may already have recovered a no-DefaultDuration stride
+		if ft.outTrack.ownTimed() {
+			pt.gridTS = gridOwn
+		} else if pt.gridTS <= 0 { // peekHead may already have recovered a no-DefaultDuration stride
 			pt.gridTS = audioGridTS(ft.outTrack, ft.timescale)
 		} else if ft.outTrack.mkv.DefaultDurationNs <= 0 {
 			pt.gridTS = settleStride(pt.gridTS, c, ft.outTrack, ft.timescale, pt.firstPtsMs, lastPts[i], lastFrames[i])
@@ -809,11 +816,21 @@ func (p *HLSPlan) Resource(ctx context.Context, name string) ([]byte, string, er
 	return nil, "", noResource("unknown HLS resource %q (see Resources())", name)
 }
 
+// mediaTracks lists the source tracks the renditions are cut from.
+func (p *HLSPlan) mediaTracks() []mkv.Track {
+	tracks := make([]mkv.Track, len(p.tracks))
+	for i, pt := range p.tracks {
+		tracks[i] = pt.ft.outTrack.mkv
+	}
+	return tracks
+}
+
 // blockReaderAt opens a block walk at off, bounded to the Segment's end: what lies past it is no part of the media.
 func (p *HLSPlan) blockReaderAt(src io.ReadSeeker, off int64) (*reader.BlockReader, error) {
 	br, err := reader.NewBlockReaderAt(src, p.tcScale, off)
 	if err == nil {
 		br.SetSegmentEnd(p.segEnd)
+		frameHeads(br, p.mediaTracks())
 	}
 	return br, err
 }
@@ -823,6 +840,7 @@ func (p *HLSPlan) blockReaderFrom(src io.ReadSeeker, pos reader.BlockPos) (*read
 	br, err := reader.NewBlockReaderFrom(src, p.tcScale, pos)
 	if err == nil {
 		br.SetSegmentEnd(p.segEnd)
+		frameHeads(br, p.mediaTracks())
 	}
 	return br, err
 }

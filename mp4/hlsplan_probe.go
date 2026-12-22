@@ -3,6 +3,7 @@ package mp4
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
 
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -125,7 +126,9 @@ func (pt *planTrack) settleDuration(lastPts, prevPts, lastFrames int64) {
 	case pt.gridTS > 0:
 		// Grid-timed audio: the final frame's index recovers its exact
 		// slot from the ms timecode (fillFragTimingTS's grid rule).
-		pt.lastDurTS = pt.gridTS
+		pt.lastDurTS = pt.gridTS - shortTail(pt.gridTS, pt.tailLast)
+	case pt.gridTS == gridOwn:
+		pt.lastDurTS = pt.tailOwn + pt.tailBare*ft.outTrack.ownFirst
 	case pt.gridTS == gridSpread:
 		pt.lastDurTS = lastBlockSpan(scale(pt.laceSecondMs)-scale(pt.firstPtsMs), pt.laceFirstFrames, lastFrames) // spreadLaced's final lace
 	case ft.outTrack.frameDurMs > 0:
@@ -147,7 +150,9 @@ func (pt *planTrack) settleDuration(lastPts, prevPts, lastFrames int64) {
 		if ft.outTrack.mkv.DefaultDurationNs <= 0 && lastFrames > 1 {
 			kLast += lastFrames - 1
 		}
-		ft.durMediaTS = (kLast + 1) * pt.gridTS
+		ft.durMediaTS = kLast*pt.gridTS + pt.lastDurTS
+	} else if pt.gridTS == gridOwn {
+		ft.durMediaTS = ft.outTrack.ownClock(ft.timescale, pt.firstPtsMs).pos(lastPts) + pt.lastDurTS
 	} else {
 		ft.durMediaTS = scale(lastPts) - scale(pt.firstPtsMs) + pt.lastDurTS
 	}
@@ -156,6 +161,63 @@ func (pt *planTrack) settleDuration(lastPts, prevPts, lastFrames int64) {
 		ft.durMovieMs = ft.durMediaTS * int64(movieTimescale) / int64(ft.timescale)
 	}
 	ft.presentMs = ft.offsetMs + ft.durMovieMs
+}
+
+// trackTail is the end of a track as far as its blocks were met: its two largest PTS (-1 when unseen), its last block's
+// timecode and frames, the lengths those state (own), how many state none (bare),
+// and what the last frame states.
+type trackTail struct {
+	lastPts, prevPts, blockTC, frames, own, bare int64
+	last                                         uint32
+}
+
+func newTrackTail() trackTail { return trackTail{lastPts: -1, prevPts: -1, blockTC: -1} }
+
+// meet folds one more block of track t in.
+func (e *trackTail) meet(t *mkv.Track, b mkv.Block) {
+	switch {
+	case b.Timecode > e.lastPts:
+		e.prevPts, e.lastPts = e.lastPts, b.Timecode
+	case b.Timecode > e.prevPts:
+		e.prevPts = b.Timecode
+	}
+	switch {
+	case b.BlockTimecode > e.blockTC:
+		e.blockTC, e.frames, e.own, e.bare = b.BlockTimecode, 1, 0, 0
+	case b.BlockTimecode == e.blockTC:
+		e.frames++
+	default:
+		return
+	}
+	if e.last = blockOwn(t, b); e.last > 0 {
+		e.own += int64(e.last)
+	} else {
+		e.bare++
+	}
+}
+
+// settleMet derives where the track ends as far as a growing source shows it, for the windows past it (endTS, finalTS).
+func (pt *planTrack) settleMet(e trackTail) {
+	at, ft := *pt, *pt.ft
+	at.ft, at.tailOwn, at.tailBare, at.tailLast = &ft, e.own, e.bare, e.last
+	at.settleDuration(e.lastPts, e.prevPts, e.frames)
+	pt.metEndTS, pt.metFinalTS = ft.durMediaTS, at.lastDurTS
+}
+
+// endTS is the track's end, as far as it is known.
+func (pt *planTrack) endTS() int64 {
+	if pt.ft.durMediaTS > 0 {
+		return pt.ft.durMediaTS
+	}
+	return pt.metEndTS
+}
+
+// finalTS is the duration of the track's final sample, as far as it is known.
+func (pt *planTrack) finalTS() int64 {
+	if pt.lastDurTS > 0 {
+		return pt.lastDurTS
+	}
+	return pt.metFinalTS
 }
 
 // peekTail reads from the last cued cluster to EOF and returns each track's
@@ -167,34 +229,15 @@ func (pt *planTrack) settleDuration(lastPts, prevPts, lastFrames int64) {
 // A track absent from that tail ended earlier: it is looked for one segment
 // back at a time, header-only, so its final pair is its own, not invented.
 func (p *HLSPlan) peekTail(ctx context.Context, off int64) (lastPts, prevPts, lastFrames []int64, err error) {
-	lastPts = make([]int64, len(p.tracks))
-	prevPts = make([]int64, len(p.tracks))
-	lastFrames = make([]int64, len(p.tracks))
-	lastBlockTC := make([]int64, len(p.tracks))
+	tails := make([]trackTail, len(p.tracks))
 	missing := make([]bool, len(p.tracks))
-	for i := range lastPts {
-		lastPts[i], prevPts[i], lastBlockTC[i], missing[i] = -1, -1, -1, true
-	}
 	idx := map[*planTrack]int{}
 	for i, pt := range p.tracks {
-		idx[pt] = i
+		idx[pt], tails[i], missing[i] = i, newTrackTail(), true
 	}
 	fold := func(b mkv.Block, pt *planTrack) (bool, error) {
-		i := idx[pt]
-		if !missing[i] {
-			return true, nil
-		}
-		switch {
-		case b.Timecode > lastPts[i]:
-			prevPts[i], lastPts[i] = lastPts[i], b.Timecode
-		case b.Timecode > prevPts[i]:
-			prevPts[i] = b.Timecode
-		}
-		switch {
-		case b.BlockTimecode > lastBlockTC[i]:
-			lastBlockTC[i], lastFrames[i] = b.BlockTimecode, 1
-		case b.BlockTimecode == lastBlockTC[i]:
-			lastFrames[i]++
+		if i := idx[pt]; missing[i] {
+			tails[i].meet(&pt.ft.outTrack.mkv, b)
 		}
 		return true, nil
 	}
@@ -205,18 +248,26 @@ func (p *HLSPlan) peekTail(ctx context.Context, off int64) (lastPts, prevPts, la
 	if n := len(starts); n == 0 || starts[n-1] < off {
 		starts = append(starts, off)
 	}
+	pairSteps := 4 // how many segments further back a track's last sample but one is looked for
 	for k := len(starts) - 2; k >= 0; k-- {
 		absent := false
 		for i := range missing {
-			missing[i] = lastPts[i] < 0
+			missing[i] = tails[i].lastPts < 0 || tails[i].prevPts < 0 && pairSteps > 0
 			absent = absent || missing[i]
 		}
 		if !absent {
 			break
 		}
+		if !slices.ContainsFunc(tails, func(t trackTail) bool { return t.lastPts < 0 }) {
+			pairSteps--
+		}
 		if err = p.walkBlocks(ctx, starts[k], starts[k+1], true, fold); err != nil {
 			return nil, nil, nil, err
 		}
+	}
+	for i, t := range tails {
+		lastPts, prevPts, lastFrames = append(lastPts, t.lastPts), append(prevPts, t.prevPts), append(lastFrames, t.frames)
+		p.tracks[i].tailOwn, p.tracks[i].tailBare, p.tracks[i].tailLast = t.own, t.bare, t.last
 	}
 	return lastPts, prevPts, lastFrames, nil
 }
