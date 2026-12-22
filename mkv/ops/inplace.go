@@ -132,6 +132,75 @@ func EditInPlace(ctx context.Context, path string, edit func(*mkv.Container), op
 	available := region.end - region.start
 	newSize := int64(len(metaBytes))
 
+	write := func(f mkv.ReadWriteSeekCloser) error {
+		// The moved elements land first, the Segment grown over them, before the head points at them: a crash in between
+		// leaves the old head, whole, and a Segment that ends in elements no SeekHead names.
+		if len(moved) > 0 {
+			if err := appendMoved(f, appendAt, moved, region.segSizePos, segSize); err != nil {
+				return err
+			}
+		}
+		if _, err := f.Seek(region.start, io.SeekStart); err != nil {
+			return err
+		}
+		if reserve > 0 {
+			if _, err := f.Write(seekData); err != nil {
+				return err
+			}
+			if pad := int(reserve) - len(seekData); pad >= 2 {
+				if err := writer.WriteVoid(f, pad); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := f.Write(metaBytes); err != nil {
+			return err
+		}
+
+		// The layout above leaves either nothing or a paddable gap: a 1-byte
+		// leftover was refused before the first write.
+		if remaining := int(available - newSize - reserve); remaining >= 2 {
+			if err := writer.WriteVoid(f, remaining); err != nil {
+				return err
+			}
+		}
+
+		// Tail elements folded into the head are voided where they were, so they are not read twice; those the head
+		// could not hold are rewritten there.
+		for id, t := range region.tail {
+			if stay[id] && !rewrite[id] {
+				continue
+			}
+			if _, err := f.Seek(t.pos, io.SeekStart); err != nil {
+				return err
+			}
+			voided := t.size
+			if rewrite[id] {
+				if _, err := f.Write(after[id]); err != nil {
+					return err
+				}
+				voided -= int64(len(after[id]))
+			}
+			if voided > 0 {
+				if err := writer.WriteVoid(f, int(voided)); err != nil {
+					return err
+				}
+			}
+		}
+
+		// Flush to stable storage. NOTE: the write above is in-place and NOT atomic  -
+		// a crash mid-write can corrupt the source file. Use EditMetadata (full
+		// rewrite to a new file) when crash safety matters.
+		if s, ok := f.(interface{ Sync() error }); ok {
+			if err := s.Sync(); err != nil {
+				return fmt.Errorf("sync: %w", err)
+			}
+		}
+		return nil
+	}
+	if err := readsBack(ctx, path, fs, c, write); err != nil {
+		return err
+	}
 	f, err := fs.DoOpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return err
@@ -139,73 +208,9 @@ func EditInPlace(ctx context.Context, path string, edit func(*mkv.Container), op
 	// The region is overwritten from its first byte, so a Close that fails to
 	// flush leaves the file's head half-rewritten. Reporting nil there would
 	// say the edit landed. This is about the write being SEEN, not about crash
-	// safety: the Sync below stays best-effort, as documented.
+	// safety: the Sync stays best-effort, as documented.
 	defer closeWithErr(f, &err)
-
-	// The moved elements land first, the Segment grown over them, before the head points at them: a crash in between
-	// leaves the old head, whole, and a Segment that ends in elements no SeekHead names.
-	if len(moved) > 0 {
-		if err := appendMoved(f, appendAt, moved, region.segSizePos, segSize); err != nil {
-			return err
-		}
-	}
-	if _, err := f.Seek(region.start, io.SeekStart); err != nil {
-		return err
-	}
-	if reserve > 0 {
-		if _, err := f.Write(seekData); err != nil {
-			return err
-		}
-		if pad := int(reserve) - len(seekData); pad >= 2 {
-			if err := writer.WriteVoid(f, pad); err != nil {
-				return err
-			}
-		}
-	}
-	if _, err := f.Write(metaBytes); err != nil {
-		return err
-	}
-
-	// The layout above leaves either nothing or a paddable gap: a 1-byte
-	// leftover was refused before the first write.
-	if remaining := int(available - newSize - reserve); remaining >= 2 {
-		if err := writer.WriteVoid(f, remaining); err != nil {
-			return err
-		}
-	}
-
-	// Tail elements folded into the head are voided where they were, so they are not read twice; those the head
-	// could not hold are rewritten there.
-	for id, t := range region.tail {
-		if stay[id] && !rewrite[id] {
-			continue
-		}
-		if _, err := f.Seek(t.pos, io.SeekStart); err != nil {
-			return err
-		}
-		voided := t.size
-		if rewrite[id] {
-			if _, err := f.Write(after[id]); err != nil {
-				return err
-			}
-			voided -= int64(len(after[id]))
-		}
-		if voided > 0 {
-			if err := writer.WriteVoid(f, int(voided)); err != nil {
-				return err
-			}
-		}
-	}
-
-	// Flush to stable storage. NOTE: the write above is in-place and NOT atomic  -
-	// a crash mid-write can corrupt the source file. Use EditMetadata (full
-	// rewrite to a new file) when crash safety matters.
-	if s, ok := f.(interface{ Sync() error }); ok {
-		if err := s.Sync(); err != nil {
-			return fmt.Errorf("sync: %w", err)
-		}
-	}
-	return nil
+	return write(f)
 }
 
 // moveOrder is the order head elements leave a full head for the end of the Segment: the Tags first, which RFC 9559
@@ -214,7 +219,8 @@ var moveOrder = []uint32{mkv.IDTags, mkv.IDChapters, mkv.IDInfo, mkv.IDTracks}
 
 // moveToSegmentEnd moves head elements, in moveOrder, to the end of the Segment until lay fits the rest in the head,
 // and returns the Segment's grown size field (nil for a Segment of unknown size). It returns noRoom, the head's own
-// refusal, when the file has no SeekHead to point at them, bytes after its Segment, or no move that fits.
+// refusal, when the file has no SeekHead to point at them, bytes after its Segment, no element
+// at its end, or no move that fits.
 func moveToSegmentEnd(path string, fs *mkv.FS, c *mkv.Container, region *metadataRegion, stay map[uint32]bool, raw, after,
 	moved map[uint32][]byte, appendAt *int64, noRoom error, lay func() error) ([]byte, error) {
 	st, err := fs.DoStat(path)
@@ -222,6 +228,12 @@ func moveToSegmentEnd(path string, fs *mkv.FS, c *mkv.Container, region *metadat
 		return nil, err
 	}
 	if !region.hadSeekHead || (region.segSize >= 0 && region.segDataStart+region.segSize != st.Size()) {
+		return nil, noRoom
+	}
+	if clean, err := endsOnElement(path, fs, region.segDataStart, st.Size(), c.Cues); err != nil || !clean {
+		if err != nil {
+			return nil, err
+		}
 		return nil, noRoom
 	}
 	*appendAt = st.Size()
@@ -259,6 +271,46 @@ func moveToSegmentEnd(path string, fs *mkv.FS, c *mkv.Container, region *metadat
 		return nil, noRoom
 	}
 	return size.Bytes(), nil
+}
+
+// endsOnElement reports whether the Segment's data closes on an element at end: behind a hole of null bytes or stray
+// ones, where a reader stops as at the end of the file, or behind an element cut short, one more could not be read.
+// It steps from the last cluster the Cues name, from start without any.
+func endsOnElement(path string, fs *mkv.FS, start, end int64, cues []mkv.CuePoint) (bool, error) {
+	f, err := fs.DoOpen(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	header := func(pos int64) (ebml.ElementHeader, int64, error) {
+		if _, err := f.Seek(pos, io.SeekStart); err != nil {
+			return ebml.ElementHeader{}, 0, err
+		}
+		h, n, err := ebml.ReadElementHeader(f)
+		return h, int64(n), err
+	}
+	pos, last := start, int64(0)
+	for _, cp := range cues {
+		last = max(last, cp.ClusterPos)
+	}
+	if h, _, err := header(start + last); err == nil && h.ID == mkv.IDCluster {
+		pos += last
+	}
+	for pos < end {
+		h, n, err := header(pos)
+		if err != nil {
+			return false, nil
+		}
+		pos += n
+		if h.ID == mkv.IDCluster && (h.Size < 0 || pos+h.Size >= end) {
+			continue // the last one: step through its children
+		}
+		if h.Size < 0 {
+			return false, nil
+		}
+		pos += h.Size
+	}
+	return pos == end, nil
 }
 
 // appendMoved writes the moved elements at the end of the Segment, in moveOrder, then its grown size field (none for
@@ -580,7 +632,7 @@ type metadataRegion struct {
 	// region.start: a file may reserve a Void before it.
 	seekHeadPos int64
 	// keptSeekEntries are the old SeekHead entries pointing OUTSIDE the head
-	// region (e.g. the Cues after the clusters), preserved verbatim.
+	// region (e.g. the Cues after the clusters) at the element they name.
 	keptSeekEntries []writer.SeekEntry
 	// tail holds the Tags, Chapters and Attachments elements after the clusters, by ID, with the old SeekHead
 	// entry kept when they stay where they are.
@@ -824,6 +876,12 @@ func classifyTailEntries(f mkv.ReadSeekCloser, path string, fs *mkv.FS, region *
 		}
 		if e.ID == mkv.IDInfo || e.ID == mkv.IDTracks {
 			continue // stale: the head holds the element, which gets a fresh entry or moves with one
+		}
+		if _, err := f.Seek(abs, io.SeekStart); err != nil {
+			return err
+		}
+		if h, _, err := ebml.ReadElementHeader(f); err != nil || h.ID != e.ID {
+			continue // stale: a reader sent there would distrust the whole SeekHead, the entries the edit adds included
 		}
 		region.keptSeekEntries = append(region.keptSeekEntries, e)
 	}
