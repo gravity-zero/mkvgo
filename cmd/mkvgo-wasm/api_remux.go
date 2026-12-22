@@ -60,6 +60,7 @@ func readRemuxOpts(args []js.Value, idx int) (mp4.Options, error) {
 		o.SubtitleOffsetMs = int64(n)
 	}
 	o.SynthesizeIndex = v.Get("synthesizeIndex").Truthy()
+	o.MeasureBandwidth = v.Get("measureBandwidth").Truthy()
 	// windowCacheBytes: what an on-demand plan may hold for the renditions of a
 	// window nobody has collected. Omit it and the plan sizes itself from the
 	// source; a negative value turns the sharing off (every rendition then

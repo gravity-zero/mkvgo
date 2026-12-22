@@ -514,7 +514,7 @@ func TestCENCBytePartity(t *testing.T) {
 		t.Run(scheme, func(t *testing.T) {
 			src := buildCENCFixture(t)
 			cenc := &CENCOptions{Scheme: scheme, Key: cencKey, KeyID: cencKID, IV: cencIVFor(scheme), KeyURI: "https://example.test/key"}
-			opts := Options{SegmentMs: 1000, CENC: cenc}
+			opts := Options{SegmentMs: 1000, CENC: cenc, MeasureBandwidth: true}
 
 			fullDir := t.TempDir()
 			if err := RemuxToHLS(context.Background(), src, fullDir, opts); err != nil {
@@ -525,11 +525,8 @@ func TestCENCBytePartity(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// master.m3u8/manifest.mpd are NOT expected to be byte-identical for
-			// a Matroska source (BANDWIDTH is estimated from cue cluster offsets,
-			// see hlsplan.go's PlanHLS doc comment) - every packaged media
-			// resource is, which is the sacred invariant this test proves.
-			names := []string{"init.mp4", "init_a1.mp4",
+			// MeasureBandwidth: the manifests too are the full pass's own.
+			names := []string{"master.m3u8", "manifest.mpd", "init.mp4", "init_a1.mp4",
 				"playlist.m3u8", "audio1.m3u8",
 				"seg00001.m4s", "seg00002.m4s", "seg00003.m4s", "seg00004.m4s",
 				"seg_a1_00001.m4s", "seg_a1_00002.m4s", "seg_a1_00003.m4s", "seg_a1_00004.m4s"}

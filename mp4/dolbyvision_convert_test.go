@@ -178,10 +178,27 @@ func dolbyVisionHLS(t *testing.T, hdr bool) {
 			t.Errorf("%s: the plan served %d media bytes, want %d", tc.name, len(got), len(want))
 		}
 		checkMaster(t, tc.name+" plan", tc.conv, hdr, string(p.MasterPlaylist()))
+		o.MeasureBandwidth = true
+		if p, err = PlanHLS(context.Background(), fx.Path, o); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got, want := variantLine(p.MasterPlaylist()), variantLine(master); got != want || want == "" {
+			t.Errorf("%s: the measured plan declares %q, the full pass %q", tc.name, got, want)
+		}
 		if init := p.InitSegment(); bytes.Contains(init, []byte("dvvC")) != (tc.conv == mkv.DolbyVisionToProfile81) || bytes.Contains(init, []byte("dvcC")) {
 			t.Errorf("%s: the plan's init segment carries the wrong Dolby Vision box", tc.name)
 		}
 	}
+}
+
+// variantLine is a master's first variant.
+func variantLine(master []byte) string {
+	for l := range strings.Lines(string(master)) {
+		if strings.HasPrefix(l, "#EXT-X-STREAM-INF") {
+			return l
+		}
+	}
+	return ""
 }
 
 // checkMaster holds a master playlist to the stream a conversion leaves: profile 8.1 is named beside a PQ base, and

@@ -266,6 +266,15 @@ type Options struct {
 	// corrupt sources still refuse (repair first).
 	SynthesizeIndex bool
 
+	// MeasureBandwidth makes PlanHLS, PlanABR and PlanConcat of a Matroska source declare the bit rates of the segments
+	// they serve - BANDWIDTH, AVERAGE-BANDWIDTH and the I-frame stream in the master, every bandwidth in the DASH
+	// manifest - instead of an estimate from the Cues: both manifests are then the ones RemuxToHLS writes (but
+	// for the I-frame stream under Options.DolbyVision, which a converting plan does not serve). The price is
+	// paid once, when the plan is built: about the whole file is read (seconds on a local film, where the estimate takes
+	// a fraction of one). Cache the plan to pay it once. An MP4 source needs none: its sample table holds
+	// every size. PlanGrowingHLS, whose file is not whole yet, ignores it.
+	MeasureBandwidth bool
+
 	// AudioPresentationShift re-bases audio tracks in presentation at
 	// packaging time (Track.ID -> shift in nanoseconds, positive
 	// = the track's content starts late and is presented earlier - hand it

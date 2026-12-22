@@ -52,10 +52,16 @@ func frameHeads(br *reader.BlockReader, tracks []mkv.Track) {
 	}
 }
 
-// blockOwn is the length a frame states in ticks of its track's rate, 0 for none.
-func blockOwn(t *mkv.Track, b mkv.Block) uint32 {
+// ownFrame is what a frame states of itself, in ticks of its track's rate.
+type ownFrame struct {
+	size uint32 // its length, 0 for none
+	at   uint32 // its place in the stream plus one (modulo 2^32), 0 for none: a FLAC frame is numbered
+}
+
+// blockOwn reads what a frame states.
+func blockOwn(t *mkv.Track, b mkv.Block) ownFrame {
 	if !statesLengths(t) {
-		return 0
+		return ownFrame{}
 	}
 	frame := b.Data
 	if frame == nil {
@@ -64,20 +70,38 @@ func blockOwn(t *mkv.Track, b mkv.Block) uint32 {
 	if len(t.HeaderStripping) > 0 {
 		frame = append(append([]byte(nil), t.HeaderStripping...), frame[:min(len(frame), ownHeadBytes)]...)
 	}
-	return uint32(ownLength(t, frame))
+	return ownFrame{size: uint32(ownLength(t, frame)), at: ownPlace(t, frame)}
+}
+
+// ownPlace is ownFrame.at. A fixed-size stream numbers its frames, not its samples: only a size its configuration states turns one into a place.
+func ownPlace(t *mkv.Track, frame []byte) uint32 {
+	if t.Codec != "flac" {
+		return 0
+	}
+	h, n := flac.ParseFrameHeader(frame)
+	switch size := frameSamplesFromHeader(t); {
+	case n <= 0:
+		return 0
+	case h.Variable:
+		return uint32(h.Number) + 1
+	case size > 0:
+		return uint32(h.Number*uint64(size)) + 1
+	}
+	return 0
 }
 
 // ownClock places blocks on a track's timeline and lays their frames out.
 type ownClock struct {
 	scale  func(int64) int64
 	anchor int64
-	unit   int64 // what blocks lie on multiples of, their true place recovered from a rounded timecode: 2.5 ms for Opus, else the first length
-	slack  int64 // what rounding two timecodes to the millisecond moves a block by
-	first  int64 // the length a frame that states none is given: the first frame's
+	unit   int64  // what blocks lie on multiples of, their true place recovered from a rounded timecode: 2.5 ms for Opus, else the first length
+	slack  int64  // what rounding two timecodes to the millisecond moves a block by
+	first  int64  // the length a frame that states none is given: the first frame's
+	origin uint32 // the first frame's place (ownFrame.at)
 }
 
 func (t *outTrack) ownClock(mts uint32, firstMs int64) ownClock {
-	c := ownClock{scale: tsScale(mts), unit: t.ownFirst, first: t.ownFirst}
+	c := ownClock{scale: tsScale(mts), unit: t.ownFirst, first: t.ownFirst, origin: t.ownOrigin}
 	c.anchor, c.slack = c.scale(firstMs), c.scale(1)+1
 	if t.mkv.Codec == "opus" {
 		c.unit = 1
@@ -88,8 +112,21 @@ func (t *outTrack) ownClock(mts uint32, firstMs int64) ownClock {
 	return c
 }
 
-// pos is the decode time of a block stored at ms.
-func (c ownClock) pos(ms int64) int64 {
+// placed is the decode time the place a block's first frame states gives it, when it agrees with the timecode ms.
+func (c ownClock) placed(ms int64, f ownFrame) (int64, bool) {
+	if f.at == 0 || c.origin == 0 {
+		return 0, false
+	}
+	rel := max(c.scale(ms)-c.anchor, 0)
+	off := int64(int32(f.at - c.origin - uint32(rel)))
+	return rel + off, max(off, -off) <= c.slack && rel+off >= 0
+}
+
+// pos is the decode time of a block stored at ms, its first frame f when it was read.
+func (c ownClock) pos(ms int64, f ownFrame) int64 {
+	if at, ok := c.placed(ms, f); ok {
+		return at
+	}
 	rel := max(c.scale(ms)-c.anchor, 0)
 	if near := (rel + c.unit/2) / c.unit * c.unit; max(near-rel, rel-near) <= c.slack {
 		return near
@@ -97,29 +134,46 @@ func (c ownClock) pos(ms int64) int64 {
 	return rel
 }
 
-// length is a frame's length, own as blockOwn gives it.
-func (c ownClock) length(own uint32) int64 {
-	if own == 0 {
+// length is a frame's length, as blockOwn gives it.
+func (c ownClock) length(f ownFrame) int64 {
+	if f.size == 0 {
 		return c.first
 	}
-	return int64(own)
+	return int64(f.size)
 }
 
 // trackEnd is where a track ends: its last block's place, then the frames it holds.
-func (c ownClock) trackEnd(n int, blockPts func(int) int64, own func(int) uint32) int64 {
-	last := blockPts(n - 1)
-	end := c.pos(last)
-	for i := n - 1; i >= 0 && blockPts(i) == last; i-- {
-		end += c.length(own(i))
+func (c ownClock) trackEnd(n int, blockPts func(int) int64, own func(int) ownFrame) int64 {
+	a, held := c.lastBlock(n, blockPts, own)
+	return c.pos(blockPts(a), own(a)) + held
+}
+
+// lastBlock is where the last block of n frames opens, and the length it holds.
+func (c ownClock) lastBlock(n int, blockPts func(int) int64, own func(int) ownFrame) (first int, held int64) {
+	first = n
+	for first > 0 && blockPts(first-1) == blockPts(n-1) {
+		first--
+		held += c.length(own(first))
 	}
-	return end
+	return first, held
+}
+
+// windowEnd is where a window of n frames ends, the block after it stored at next: where its own last block ends when
+// that one's place is stated and next agrees, since the block after it states the same place.
+func (c ownClock) windowEnd(n int, blockPts func(int) int64, own func(int) ownFrame, next int64) int64 {
+	a, held := c.lastBlock(n, blockPts, own)
+	at := c.pos(next, ownFrame{})
+	if start, ok := c.placed(blockPts(a), own(a)); ok && max(start+held-at, at-start-held) <= c.slack {
+		return start + held
+	}
+	return at
 }
 
 // time lays n frames out up to end (their own end when -1). A block opens where the one before it ends when its timecode
 // says so to the millisecond, else on its own place: the last frame before a gap lasts through it, and frames running past
 // the next block share what room there is.
-func (c ownClock) time(n int, blockPts func(int) int64, own func(int) uint32, end int64, set func(i int, dts, dur int64)) {
-	start := c.pos(blockPts(0))
+func (c ownClock) time(n int, blockPts func(int) int64, own func(int) ownFrame, end int64, set func(i int, dts, dur int64)) {
+	start := c.pos(blockPts(0), own(0))
 	for a := 0; a < n; {
 		b, total := a, int64(0)
 		for ; b < n && blockPts(b) == blockPts(a); b++ {
@@ -127,7 +181,7 @@ func (c ownClock) time(n int, blockPts func(int) int64, own func(int) uint32, en
 		}
 		stop := start + total
 		if b < n {
-			if at := c.pos(blockPts(b)); max(at-stop, stop-at) > c.slack {
+			if at := c.pos(blockPts(b), own(b)); max(at-stop, stop-at) > c.slack {
 				stop = at
 			}
 		} else if end >= 0 {
@@ -156,7 +210,7 @@ func (c ownClock) time(n int, blockPts func(int) int64, own func(int) uint32, en
 // plan derives for each window alone.
 func (c ownClock) timeOwn(samples []fragSample, bounds []int64) (offsetMs, totalTS int64) {
 	pts := func(from int) func(int) int64 { return func(i int) int64 { return samples[from+i].blockPtsMs } }
-	own := func(from int) func(int) uint32 { return func(i int) uint32 { return samples[from+i].own } }
+	own := func(from int) func(int) ownFrame { return func(i int) ownFrame { return samples[from+i].own } }
 	totalTS = c.trackEnd(len(samples), pts(0), own(0))
 	for from, k := 0, 0; from < len(samples); k++ {
 		to := len(samples)
@@ -170,7 +224,7 @@ func (c ownClock) timeOwn(samples []fragSample, bounds []int64) (offsetMs, total
 		}
 		end := totalTS
 		if to < len(samples) {
-			end = c.pos(samples[to].blockPtsMs)
+			end = c.windowEnd(to-from, pts(from), own(from), samples[to].blockPtsMs)
 		}
 		c.time(to-from, pts(from), own(from), end, func(i int, dts, dur int64) {
 			s := &samples[from+i]
@@ -193,7 +247,7 @@ func (t *outTrack) ownTiming(samples []sample, mts uint32) timing {
 		return tim
 	}
 	t.ownClock(mts, samples[0].blockPts).time(n, func(i int) int64 { return samples[i].blockPts },
-		func(i int) uint32 { return samples[i].own }, -1, func(i int, _, dur int64) {
+		func(i int) ownFrame { return samples[i].own }, -1, func(i int, _, dur int64) {
 			tim.durations[i] = dur
 			tim.total += dur
 		})
@@ -201,9 +255,9 @@ func (t *outTrack) ownTiming(samples []sample, mts uint32) timing {
 }
 
 // shortTail is what the track's last frame lacks of a whole grid stride: a FLAC stream ends on a shorter one.
-func shortTail(gridTS int64, own uint32) int64 {
-	if gridTS <= 0 || own == 0 {
+func shortTail(gridTS int64, last ownFrame) int64 {
+	if gridTS <= 0 || last.size == 0 {
 		return 0
 	}
-	return max(gridTS-int64(own), 0)
+	return max(gridTS-int64(last.size), 0)
 }

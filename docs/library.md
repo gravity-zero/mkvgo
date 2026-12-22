@@ -424,7 +424,11 @@ video segment; only the whole-track `subN.vtt` costs a full pass. The seek
 fast path assumes self-contained cues (explicit block durations, as real
 muxers write); tracks with duration-less or over-long cues are served through
 the always-exact prefix scan. The remaining difference: the master
-`BANDWIDTH` is estimated from cluster sizes. The source must carry a Cues
+`BANDWIDTH` (and the MPD's `bandwidth`) is estimated from cluster sizes, unless
+`Options.MeasureBandwidth` reads the file once, as the plan is built, to declare
+the full pass's own figures: both manifests are then byte-identical to its files
+(about 10 s for a 2.3 GB film on a local disk, against 0.15 s for the estimate, so
+cache the plan). The source must carry a Cues
 index. The plan is immutable and safe for concurrent `Segment` calls.
 
 Two serving-side repairs, nothing written to the source:
@@ -563,7 +567,7 @@ the RPUs the conversion removes. Both figures stay upper bounds of what is serve
 layer's share. The HLS authoring specification for Apple devices asks the measured average of a VOD variant to stay
 within 10 % of its `AVERAGE-BANDWIDTH` (item 1.26) and its measured peak within 10 % of its `BANDWIDTH` (item 1.27): a
 converted plan whose real peak falls under 90 % of the declared figure is outside that tolerance. Package with
-`RemuxToHLS` when the declared rates must be the measured ones.
+`RemuxToHLS`, or plan with `Options.MeasureBandwidth`, when the declared rates must be the measured ones.
 
 To convert a file once and for all, `matroska.ConvertDolbyVision(ctx, src, dst, conv)` writes a Matroska file with the
 same rules, its statistics and content-hash tags measured on the bytes written. The Matroska `Split`, `Join`, `Mux` and

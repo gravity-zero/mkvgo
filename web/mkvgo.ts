@@ -651,6 +651,8 @@ export interface RemuxOptions extends AbortOptions {
    * read-only source; repair persistently with reindex when you can write.
    */
   synthesizeIndex?: boolean
+  /** openHLS: read the file once to declare the exact bit rates in the manifests, not an estimate. */
+  measureBandwidth?: boolean
   /**
    * HLS/openHLS only: re-base audio tracks in presentation (Matroska track
    * number -> shift in milliseconds, positive = the track's content starts

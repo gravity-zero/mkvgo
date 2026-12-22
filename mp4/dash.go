@@ -233,22 +233,38 @@ func dashAudioBandwidth(ft *fragTrack) int64 {
 	return 0
 }
 
-// sampleBandwidth is the bit rate a track's samples measure - their bytes over
-// the span of their timestamps; ok is false when they span no time.
+// sampleSpan adds up a track's samples: their bytes and the span of their timestamps.
+type sampleSpan struct {
+	n              int
+	bytes          int64
+	firstMs, endMs int64
+}
+
+func (s *sampleSpan) add(f fragSample) {
+	if s.n == 0 {
+		s.firstMs = f.ptsMs
+	}
+	s.n++
+	s.bytes += int64(f.size)
+	s.endMs = f.ptsMs
+}
+
+// bps is the bit rate they measure, ok false when they span no time.
+func (s *sampleSpan) bps() (bps int64, ok bool) {
+	span := s.endMs - s.firstMs
+	if s.n < 2 || span <= 0 {
+		return 0, false
+	}
+	return s.bytes * 8 * 1000 / span, true
+}
+
+// sampleBandwidth is the bit rate a track's samples measure.
 func sampleBandwidth(samples []fragSample) (bps int64, ok bool) {
-	n := len(samples)
-	if n < 2 {
-		return 0, false
+	var s sampleSpan
+	for _, f := range samples {
+		s.add(f)
 	}
-	span := samples[n-1].ptsMs - samples[0].ptsMs
-	if span <= 0 {
-		return 0, false
-	}
-	var bytes int64
-	for _, s := range samples {
-		bytes += int64(s.size)
-	}
-	return bytes * 8 * 1000 / span, true
+	return s.bps()
 }
 
 // dashLabel is the AdaptationSet's Label element (one line, indented) for a

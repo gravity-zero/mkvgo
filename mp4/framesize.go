@@ -109,7 +109,7 @@ func frameSamplesFromPayload(t *mkv.Track, data []byte) int64 {
 // learnFrame records what the track's first payload states of its frames: the size when the header left it unknown, and its own length.
 func (t *outTrack) learnFrame(data []byte) {
 	if !t.frameLearned {
-		t.ownFirst = ownLength(&t.mkv, data)
+		t.ownFirst, t.ownOrigin = ownLength(&t.mkv, data), ownPlace(&t.mkv, data)
 		if t.frameSamples == 0 {
 			t.frameSamples = frameSamplesFromPayload(&t.mkv, data)
 		}

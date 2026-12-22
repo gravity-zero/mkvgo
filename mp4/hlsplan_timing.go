@@ -131,10 +131,10 @@ func timeSegmentWindow(window []fragSample, pt *planTrack, nextPts int64, span g
 	}
 	if pt.gridTS == gridOwn {
 		c := pt.ft.outTrack.ownClock(pt.ft.timescale, pt.firstPtsMs)
-		pts, own := func(i int) int64 { return window[i].blockPtsMs }, func(i int) uint32 { return window[i].own }
+		pts, own := func(i int) int64 { return window[i].blockPtsMs }, func(i int) ownFrame { return window[i].own }
 		end := c.trackEnd(len(window), pts, own) // known from the window alone: a growing source has no tail yet
 		if nextPts >= 0 {
-			end = c.pos(nextPts)
+			end = c.windowEnd(len(window), pts, own, nextPts)
 		}
 		c.time(len(window), pts, own, end, func(i int, dts, dur int64) {
 			window[i].dtsTS, window[i].durTS, window[i].ctsTS = dts, dur, 0

@@ -38,7 +38,7 @@ const (
 // order. The data bytes live in a per-track temp file (streamed, not held).
 type fragSample struct {
 	size  uint32
-	own   uint32 // the length a frame states (blockOwn), 0 for none
+	own   ownFrame // what a frame states (blockOwn)
 	ptsMs int64
 	// blockPtsMs is the stored timecode of the sample's source block
 	// (mkv.Block.BlockTimecode): segment windows key on it so the frames of a

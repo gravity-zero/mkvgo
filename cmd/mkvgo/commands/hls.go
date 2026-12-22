@@ -35,6 +35,7 @@ type hlsFlags struct {
 	skipUnsupported bool
 	sourceAccess    mp4.SourceAccess
 	synthIndex      bool
+	measureBW       bool
 	audioShift      map[uint64]int64
 	rest            []string
 }
@@ -113,6 +114,7 @@ func parseHLSFlags(args []string) hlsFlags {
 	}, "--source-access")
 	fl.Missing("--source-access", "--source-access needs auto, local or network")
 	fl.Bool(&f.synthIndex, "--synthesize-index")
+	fl.Bool(&f.measureBW, "--measure-bandwidth")
 	fl.Func(func(v string) {
 		track, ms, err := parseShift(v)
 		if err != nil {
@@ -312,6 +314,7 @@ func (f hlsFlags) options(src string) mp4.Options {
 		SkipUnsupported:          f.skipUnsupported,
 		Strict:                   Strict,
 		SynthesizeIndex:          f.synthIndex,
+		MeasureBandwidth:         f.measureBW,
 		AudioPresentationShift:   f.audioShift,
 		SourceAccess:             f.sourceAccess,
 	}

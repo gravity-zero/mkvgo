@@ -152,7 +152,7 @@ func (pt *planTrack) settleDuration(lastPts, prevPts, lastFrames int64) {
 		}
 		ft.durMediaTS = kLast*pt.gridTS + pt.lastDurTS
 	} else if pt.gridTS == gridOwn {
-		ft.durMediaTS = ft.outTrack.ownClock(ft.timescale, pt.firstPtsMs).pos(lastPts) + pt.lastDurTS
+		ft.durMediaTS = ft.outTrack.ownClock(ft.timescale, pt.firstPtsMs).pos(lastPts, pt.tailFirst) + pt.lastDurTS
 	} else {
 		ft.durMediaTS = scale(lastPts) - scale(pt.firstPtsMs) + pt.lastDurTS
 	}
@@ -165,10 +165,10 @@ func (pt *planTrack) settleDuration(lastPts, prevPts, lastFrames int64) {
 
 // trackTail is the end of a track as far as its blocks were met: its two largest PTS (-1 when unseen), its last block's
 // timecode and frames, the lengths those state (own), how many state none (bare),
-// and what the last frame states.
+// and what its first and last frames state.
 type trackTail struct {
 	lastPts, prevPts, blockTC, frames, own, bare int64
-	last                                         uint32
+	first, last                                  ownFrame
 }
 
 func newTrackTail() trackTail { return trackTail{lastPts: -1, prevPts: -1, blockTC: -1} }
@@ -183,14 +183,14 @@ func (e *trackTail) meet(t *mkv.Track, b mkv.Block) {
 	}
 	switch {
 	case b.BlockTimecode > e.blockTC:
-		e.blockTC, e.frames, e.own, e.bare = b.BlockTimecode, 1, 0, 0
+		e.blockTC, e.frames, e.own, e.bare, e.first = b.BlockTimecode, 1, 0, 0, blockOwn(t, b)
 	case b.BlockTimecode == e.blockTC:
 		e.frames++
 	default:
 		return
 	}
-	if e.last = blockOwn(t, b); e.last > 0 {
-		e.own += int64(e.last)
+	if e.last = blockOwn(t, b); e.last.size > 0 {
+		e.own += int64(e.last.size)
 	} else {
 		e.bare++
 	}
@@ -199,7 +199,7 @@ func (e *trackTail) meet(t *mkv.Track, b mkv.Block) {
 // settleMet derives where the track ends as far as a growing source shows it, for the windows past it (endTS, finalTS).
 func (pt *planTrack) settleMet(e trackTail) {
 	at, ft := *pt, *pt.ft
-	at.ft, at.tailOwn, at.tailBare, at.tailLast = &ft, e.own, e.bare, e.last
+	at.ft, at.tailOwn, at.tailBare, at.tailLast, at.tailFirst = &ft, e.own, e.bare, e.last, e.first
 	at.settleDuration(e.lastPts, e.prevPts, e.frames)
 	pt.metEndTS, pt.metFinalTS = ft.durMediaTS, at.lastDurTS
 }
@@ -267,7 +267,7 @@ func (p *HLSPlan) peekTail(ctx context.Context, off int64) (lastPts, prevPts, la
 	}
 	for i, t := range tails {
 		lastPts, prevPts, lastFrames = append(lastPts, t.lastPts), append(prevPts, t.prevPts), append(lastFrames, t.frames)
-		p.tracks[i].tailOwn, p.tracks[i].tailBare, p.tracks[i].tailLast = t.own, t.bare, t.last
+		p.tracks[i].tailOwn, p.tracks[i].tailBare, p.tracks[i].tailLast, p.tracks[i].tailFirst = t.own, t.bare, t.last, t.first
 	}
 	return lastPts, prevPts, lastFrames, nil
 }

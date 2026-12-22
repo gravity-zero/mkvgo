@@ -1335,7 +1335,7 @@ and reading only that window - first-play latency is milliseconds and storage
 cost is zero, whatever the file size.
 
 ```
-mkvgo hls-segment <input.mkv|url> <master|playlist|init|N> [-o out] [-segment 6] [--keep-tracks 1,2 | --keep-lang fre] [--dolby-vision 8.1|base] [--sub-offset <ms>] [--audio-shift <track>=<ms>] [--synthesize-index] [--chapter-markers] [--no-iframes] [--signed-offsets] [--damage-bytes <n>]
+mkvgo hls-segment <input.mkv|url> <master|playlist|init|N> [-o out] [-segment 6] [--keep-tracks 1,2 | --keep-lang fre] [--dolby-vision 8.1|base] [--sub-offset <ms>] [--audio-shift <track>=<ms>] [--synthesize-index] [--measure-bandwidth] [--chapter-markers] [--no-iframes] [--signed-offsets] [--damage-bytes <n>]
 ```
 
 Without `-o` the resource goes to stdout (pipe it from a server handler).
@@ -1369,7 +1369,9 @@ renditions (`subN.m3u8` + windowed `subN_00001.vtt`…, plus the whole track as
 the clusters - incremental, bounded and cached: a windowed request costs one
 bounded read whether playback is sequential or seeking, only the whole-track
 `subN.vtt` costs a full pass. The remaining difference from `to-hls`: the master
-playlist's `BANDWIDTH` is estimated from the source's cluster sizes. The
+playlist's `BANDWIDTH` is estimated from the source's cluster sizes, unless
+`--measure-bandwidth` reads the file once to declare the exact figures, which
+suits `serve` for the same reason as the flag below. The
 source must carry a Cues index (`mkvgo reindex` adds one) - or pass
 `--synthesize-index`: when the index is missing or references no video
 keyframes, the plan walks the clusters once (block headers only, no payload
@@ -1392,7 +1394,7 @@ mkvgo hls-segment https://nas/movie.mkv 3          # remote: reads only segment 
 Serve one file's on-demand HLS presentation over plain HTTP -- `hls-segment` wrapped in a long-running `net/http` server (`mkvhttp.Handler`), so a player can be pointed straight at it: nothing is written to disk, every resource is built the first time it is requested.
 
 ```
-mkvgo serve <file.mkv|url> [-addr 127.0.0.1:8478] [-segment 6] [--keep-tracks 1,2 | --keep-lang fre] [--window-cache <MiB>|off] [--window-bytes <MiB>|off] [--max-walks N] [--max-in-flight N] [--max-waiting N] [--memory-limit <MiB>] [--cors] [--signed-offsets]
+mkvgo serve <file.mkv|url> [-addr 127.0.0.1:8478] [-segment 6] [--keep-tracks 1,2 | --keep-lang fre] [--window-cache <MiB>|off] [--window-bytes <MiB>|off] [--max-walks N] [--max-in-flight N] [--max-waiting N] [--memory-limit <MiB>] [--cors] [--signed-offsets] [--measure-bandwidth]
 mkvgo serve <file.mkv|url> [-addr 127.0.0.1:8478] --direct
 mkvgo serve <file.mkv|url> [-addr 127.0.0.1:8478] --auto [-target mse-generic]
 ```
@@ -1496,7 +1498,7 @@ resource name (`master.m3u8`, or `v{k}/<name>` such as `v2/seg00042.m4s`), the
 rest are the quality variants best first.
 
 ```
-mkvgo abr-segment <master.m3u8|v{k}/name> <best> <lower> [...] [-o out] [-segment 6] [--sub-offset <ms>] [--chapter-markers] [--no-iframes] [--damage-bytes <n>]
+mkvgo abr-segment <master.m3u8|v{k}/name> <best> <lower> [...] [-o out] [-segment 6] [--sub-offset <ms>] [--chapter-markers] [--no-iframes] [--damage-bytes <n>] [--measure-bandwidth]
 ```
 
 ```bash
@@ -1505,7 +1507,7 @@ mkvgo abr-segment v2/seg00042.m4s 1080p.mp4 720p.mp4 -o s.m4s    # one segment
 ```
 
 Every `v{k}/<name>` is byte-identical to the file `to-abr` would have written. On Matroska variants the on-demand
-`master.m3u8` is estimated (`BANDWIDTH` from cluster sizes; in `manifest.mpd` an audio `bandwidth` is the track's `BPS` tag, `0` in a file that carries none, and the trick-play one is bounded by the segment's) and declares no I-frame stream.
+`master.m3u8` is estimated (`BANDWIDTH` from cluster sizes; in `manifest.mpd` an audio `bandwidth` is the track's `BPS` tag, `0` in a file that carries none, and the trick-play one is bounded by the segment's) and declares no I-frame stream, unless `--measure-bandwidth` reads the files once for the exact master.
 The library equivalent is `mp4.PlanABR` (see library.md).
 
 ### cmaf-mpd
@@ -1653,7 +1655,7 @@ pre-generated. The first argument is the resource name (`master.m3u8`, or
 in playback order.
 
 ```
-mkvgo concat-segment <master.m3u8|p{k}/name> <in1> <in2> [...] [-o out] [-segment 6]
+mkvgo concat-segment <master.m3u8|p{k}/name> <in1> <in2> [...] [-o out] [-segment 6] [--measure-bandwidth]
 ```
 
 ```bash

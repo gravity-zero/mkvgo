@@ -250,7 +250,8 @@ type planTrack struct {
 	gridTS int64
 	// tailOwn and tailBare are the lengths the last block's frames state and how many state none (peekTail).
 	tailOwn, tailBare int64
-	tailLast          uint32 // what its last frame states
+	tailLast          ownFrame // what its last frame states
+	tailFirst         ownFrame // what its last block's first frame states
 	// metEndTS and metFinalTS stand for the track's end and final duration until a growing source gives them (settleMet).
 	metEndTS, metFinalTS int64
 }
@@ -578,9 +579,11 @@ func planHLS(ctx context.Context, srcPath string, opts ...Options) (*HLSPlan, er
 		}
 		segs = append(segs, segInfo{durSec: p.durs[k], bytes: end - p.offsets[k]})
 	}
-	confirm, closeConfirm := p.foreignBlockChecker(ctx, srcPath, fs, segs)
-	segs = boundSegmentSpans(segs, confirm)
-	closeConfirm()
+	if !o.MeasureBandwidth {
+		confirm, closeConfirm := p.foreignBlockChecker(ctx, srcPath, fs, segs)
+		segs = boundSegmentSpans(segs, confirm)
+		closeConfirm()
+	}
 	if err := ctx.Err(); err != nil { // a span left unchecked must not reach the master
 		return nil, err
 	}
@@ -617,14 +620,25 @@ func planHLS(ctx context.Context, srcPath string, opts ...Options) (*HLSPlan, er
 	if p.hasIframe {
 		est = peakSegmentIframe(segs)
 	}
-	p.master = buildMasterPlaylist(&o, fts, p.subs, segs, est)
 	p.stampSource()
 	p.tabAcct = newTableAccount(p)
+	if o.MeasureBandwidth {
+		if segs, est, err = p.measureSegments(ctx); err != nil {
+			return nil, err
+		}
+		p.segs = segs
+		if len(est) > 0 {
+			p.iframes, p.iframe = est, buildIFramePlaylist(&o, p.durs, est)
+		}
+	}
+	p.master = buildMasterPlaylist(&o, fts, p.subs, segs, est)
 	if o.Encrypt == nil {
 		// Its I-frames are read on demand, after the manifest: each segment opens on a cued keyframe, so the trick-mode
 		// set lists one per segment, as the full pass of the same source does, its bandwidth bounded by the segment's.
 		var trick []iframeRef
-		if p.hasIframe && p.opensOnKeyframe {
+		if o.MeasureBandwidth {
+			trick = est
+		} else if p.hasIframe && p.opensOnKeyframe {
 			for k, s := range segs {
 				trick = append(trick, iframeRef{seg: k, length: s.bytes})
 			}

@@ -66,7 +66,7 @@ dependencies). Every method but `version()` returns a Promise and every error is
 Probe options: `{ keyframes?, bitrate?, inbandColour? }`. Remux options:
 `{ fastStart?, skipUnsupported?, flattenSubs?, nativeWebVTT?,
 mp3ContainerDelay?, contentHashes?, segmentSeconds?, keepTracks?, subOffsetMs?,
-synthesizeIndex?, audioShiftMs?, windowCacheBytes? }`
+synthesizeIndex?, measureBandwidth?, audioShiftMs?, windowCacheBytes? }`
 - the same semantics as the CLI flags ([cli.md](cli.md)). `keepTracks` (an
 array of track IDs) is the Virtual Edit Layer: `openHLS(file, { keepTracks: [1,
 2] })` serves a "VF only" version from one file, no copy. `synthesizeIndex`

@@ -19,10 +19,11 @@ func TestPlanConcatMatchesFullPass(t *testing.T) {
 	src2 := buildConcatSource(t, 3000, "eng", "part2 cue", 700)
 	sources := []string{src0, src1, src2}
 	dir := t.TempDir()
-	if err := RemuxConcatToHLS(context.Background(), sources, dir, Options{SegmentMs: 1000}); err != nil {
+	o := Options{SegmentMs: 1000, MeasureBandwidth: true}
+	if err := RemuxConcatToHLS(context.Background(), sources, dir, o); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanConcat(context.Background(), sources, Options{SegmentMs: 1000})
+	plan, err := PlanConcat(context.Background(), sources, o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,9 +33,6 @@ func TestPlanConcatMatchesFullPass(t *testing.T) {
 
 	checked := 0
 	for _, name := range plan.Resources() {
-		if name == "master.m3u8" {
-			continue // estimated BANDWIDTH on Matroska plans (the PlanHLS convention)
-		}
 		got, _, err := plan.Resource(context.Background(), name)
 		if err != nil {
 			t.Errorf("Resource(%q): %v", name, err)

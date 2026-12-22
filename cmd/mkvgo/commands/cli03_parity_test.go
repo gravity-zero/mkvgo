@@ -121,6 +121,8 @@ func oldParseHLSFlags(args []string) hlsFlags {
 			}
 		case "--synthesize-index":
 			f.synthIndex = true
+		case "--measure-bandwidth":
+			f.measureBW = true
 		case "--audio-shift":
 			if i+1 >= len(args) {
 				Fatal("--audio-shift needs a <track>=<ms> value")
@@ -233,7 +235,7 @@ func TestCLI03_HLSFlagsParity(t *testing.T) {
 		"--keep-tracks": {"1,2", "1, x"}, "--keep-lang": {"fre,ENG", " , "}, "--audio-lang": {"spa"}, "--sub-offset": {"-500", "x"},
 		"--damage-bytes": {"100", "0", "-1"}, "--source-access": {"auto", "local", "network", "nfs"}, "--audio-shift": {"2=500", "bad"},
 	}
-	bools := []string{"--single-file", "--chapter-markers", "--skip-unsupported", "-skip-unsupported", "--no-iframes", "--signed-offsets", "--synthesize-index", "--cenc-inline-key"}
+	bools := []string{"--single-file", "--chapter-markers", "--skip-unsupported", "-skip-unsupported", "--no-iframes", "--signed-offsets", "--synthesize-index", "--measure-bandwidth", "--cenc-inline-key"}
 	operands := []string{"in.mkv", "master.m3u8", "-", "--bogus", "-x"}
 	var flags []string
 	for k := range values {
