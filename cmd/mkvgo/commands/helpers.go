@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -373,6 +374,12 @@ func s3Hybrid() *mkv.FS {
 		Open: func(path string) (mkv.ReadSeekCloser, error) {
 			if s3fs.IsURL(path) {
 				return remote.DoOpen(path)
+			}
+			return os.Open(path)
+		},
+		OpenContext: func(ctx context.Context, path string) (mkv.ReadSeekCloser, error) {
+			if s3fs.IsURL(path) {
+				return remote.DoOpenContext(ctx, path)
 			}
 			return os.Open(path)
 		},
