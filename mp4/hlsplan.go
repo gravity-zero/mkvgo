@@ -537,6 +537,11 @@ func planHLS(ctx context.Context, srcPath string, opts ...Options) (*HLSPlan, er
 				p.stats.SpreadLacedTracks++
 			}
 		}
+		if pt.endsOnLateLace(lastFrames[i]) && pt.laceSecondMs < 0 {
+			if err := p.findSecondBlock(ctx, pt); err != nil {
+				return nil, err
+			}
+		}
 		pt.settleDuration(lastPts[i], prevPts[i], lastFrames[i])
 		if video == nil && ft.outTrack.spec.video {
 			video = pt

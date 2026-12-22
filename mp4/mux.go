@@ -44,8 +44,10 @@ type outTrack struct {
 	// frameSamples is the samples one frame covers at the track's rate, from
 	// its header (frameSamplesFromHeader) or its first payload (learnFrame); 0 unknown.
 	frameSamples int64
-	frameLearned bool
-	mp3Delay     bool // Options.MP3ContainerDelay: carry an MP3 delay as an edit list
+	// variableFrames is set when the first payload says each frame has its own size.
+	variableFrames bool
+	frameLearned   bool
+	mp3Delay       bool // Options.MP3ContainerDelay: carry an MP3 delay as an edit list
 	// conv, when non-nil (Options.FrameConverter claimed this track), re-encodes
 	// each frame just before it is written to a segment. The track's identity
 	// (Codec, CodecPrivate, spec) has already been rebound to the output codec.

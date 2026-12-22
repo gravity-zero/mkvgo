@@ -3,6 +3,7 @@ package mp4
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -74,6 +75,45 @@ func TestOpusAndFLACFramesStateTheirSize(t *testing.T) {
 			}
 			assertNoDriftBothModes(t, src, 2000)
 		})
+	}
+}
+
+// Frames that vary have no common length: an average the statistics give would be false for each of them, so the full
+// pass, PlanHLS and a growing plan all keep to the blocks' own times, byte for byte.
+func TestFramesThatVaryKeepToTheirBlocks(t *testing.T) {
+	ctx := context.Background()
+	opusHead := []byte{'O', 'p', 'u', 's', 'H', 'e', 'a', 'd', 1, 2, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 0}
+	for name, audio := range map[string]lacedAudio{
+		"flac variable": {codec: "flac", private: flacOpenConfig, perLace: 8, blockPts: lacedAudioBlockPts,
+			frame: func(b, i int) []byte { return flacFrame4096(8*b+i, true) }},
+		"opus packets of other lengths than the first": {codec: "opus", private: opusHead, perLace: 8, blockPts: lacedAudioBlockPts,
+			frame: func(b, i int) []byte { return []byte{0xFC, byte(b), byte(i)} }},
+	} {
+		for _, durMs := range []int64{60_000, 600_000} { // too short for a growing plan to use the statistics, then long enough
+			t.Run(fmt.Sprintf("%s, %d s", name, durMs/1000), func(t *testing.T) {
+				src, _ := buildLacedAudioFixture(t, audio, durMs, durMs-100)
+				if grid := assertGrowingMatchesPlanHLS(t, src); grid != gridSpread {
+					t.Errorf("gridTS = %d, want gridSpread", grid)
+				}
+				out := filepath.Join(t.TempDir(), "hls")
+				if err := RemuxToHLS(ctx, src, out, Options{SegmentMs: 2000}); err != nil {
+					t.Fatal(err)
+				}
+				plan, err := PlanHLS(ctx, src, Options{SegmentMs: 2000})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, file := range []string{"init_a1.mp4", "seg_a1_00001.m4s", fmt.Sprintf("seg_a1_%05d.m4s", plan.NumSegments())} {
+					want, err := os.ReadFile(filepath.Join(out, file))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got, _, err := plan.Resource(ctx, file); err != nil || !bytes.Equal(got, want) {
+						t.Errorf("%s differs between PlanHLS and the full pass (%v)", file, err)
+					}
+				}
+			})
+		}
 	}
 }
 

@@ -588,7 +588,7 @@ func (p *GrowingHLSPlan) resolveHeadLocked() {
 		// The tail is not there to measure the stride against: the statistics may state it, else it is spread.
 		measured := pt.gridTS
 		pt.gridTS = settleStride(measured, nil, pt.ft.outTrack, pt.ft.timescale, 0, 0, 0)
-		if pt.gridTS == gridSpread {
+		if pt.gridTS == gridSpread && !pt.ft.outTrack.framesVary() {
 			if stated := statedStrideTS(p.trackStats[pt.ft.outTrack.mkv.ID], pt.ft.timescale, pr.firstTC, pr.frames); stated > 0 && within(measured, stated, 1) {
 				pt.gridTS = stated
 			}

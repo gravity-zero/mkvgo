@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -15,7 +16,7 @@ import (
 // no frame size in the stream and no trusted frame count; a frame count lifts
 // the finding, and so do Opus packets whose length the blocks bear out.
 func TestDiagnoseFindsUnsizedLacedAudio(t *testing.T) {
-	build := func(withStats bool, blockMs int) string {
+	build := func(withStats bool, blockMs int, toc ...byte) string {
 		path := filepath.Join(t.TempDir(), "opus.mkv")
 		f, err := os.Create(path)
 		if err != nil {
@@ -48,7 +49,7 @@ func TestDiagnoseFindsUnsizedLacedAudio(t *testing.T) {
 				tc := int64(cl*1000 + k*blockMs)
 				blocks = append(blocks, mkv.Block{TrackNumber: 1, Timecode: int64(cl*1000 + k*125), Keyframe: k == 0, Data: []byte{0, 0, 1, 0x65, byte(k)}})
 				for fr := 0; fr < 8; fr++ { // eight frames on one timecode: written back as one lace
-					blocks = append(blocks, mkv.Block{TrackNumber: 2, Timecode: tc, Keyframe: true, Data: []byte{0xFC, byte(k), byte(fr)}})
+					blocks = append(blocks, mkv.Block{TrackNumber: 2, Timecode: tc, Keyframe: true, Data: append(append([]byte(nil), toc...), byte(k), byte(fr))})
 				}
 			}
 			if err := mw.WriteClusterWithCues(int64(cl*1000), 1000000, blocks); err != nil {
@@ -62,10 +63,15 @@ func TestDiagnoseFindsUnsizedLacedAudio(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		stats   bool
-		blockMs int // eight packets of 20 ms: 160 agrees with them, 171 does not
-		want    bool
-	}{{false, 171, true}, {true, 171, false}, {false, 160, false}} {
-		d, err := Diagnose(context.Background(), build(tc.stats, tc.blockMs))
+		blockMs int
+		toc     []byte
+		want    string // in the remedy, "" for no finding
+	}{
+		{false, 171, []byte{0xFF, 0}, "statistics"}, {true, 171, []byte{0xFF, 0}, ""}, // packets stating no length
+		{false, 160, []byte{0xFC}, ""},                                                            // eight packets of 20 ms
+		{false, 171, []byte{0xFC}, "without lacing"}, {true, 171, []byte{0xFC}, "without lacing"}, // not all of 20 ms
+	} {
+		d, err := Diagnose(context.Background(), build(tc.stats, tc.blockMs, tc.toc...))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,12 +79,15 @@ func TestDiagnoseFindsUnsizedLacedAudio(t *testing.T) {
 		for _, f := range d.Findings {
 			if f.Kind == mkv.FindingUnsizedLacedAudio {
 				found = true
+				if tc.want == "" || !strings.Contains(f.Remedy, tc.want) {
+					t.Errorf("remedy %q, want %q", f.Remedy, tc.want)
+				}
 				if f.Track != 2 {
 					t.Errorf("Track = %d, want 2", f.Track)
 				}
 			}
 		}
-		if found != tc.want {
+		if found != (tc.want != "") {
 			t.Errorf("stats=%v, blocks of %d ms: unsized-laced-audio reported=%v, want %v (%+v)", tc.stats, tc.blockMs, found, tc.want, d.Findings)
 		}
 	}

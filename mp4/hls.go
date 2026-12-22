@@ -376,6 +376,9 @@ func remuxToHLSInto(ctx context.Context, srcPath, outputDir string, op *Options)
 				lastFrames++
 			}
 			grid = settleStride(grid, ps.c, ft.outTrack, ft.timescale, ft.samples[0].blockPtsMs, last, lastFrames)
+			if grid == 0 && ps.mv == nil && lateLace(len(ft.samples), func(i int) int64 { return ft.samples[i].blockPtsMs }) {
+				grid = gridSpread
+			}
 		}
 		if grid == 0 && ps.mv != nil {
 			grid = mp4FrameGridTS(ps, ft.outTrack, ft.timescale)

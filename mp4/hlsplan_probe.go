@@ -85,6 +85,9 @@ func (p *HLSPlan) peekHead(ctx context.Context) error {
 	}
 	for pt, pr := range probes {
 		if !pr.haveSecond {
+			if pr.single {
+				pt.laceSecondMs, pt.laceFirstFrames = -1, 1
+			}
 			continue
 		}
 		pt.gridTS = laceGridTS(pt.ft.outTrack, int(pr.frames)+1, func(i int) int64 {
@@ -96,6 +99,22 @@ func (p *HLSPlan) peekHead(ctx context.Context) error {
 		pt.laceSecondMs, pt.laceFirstFrames = pr.secondTC, pr.frames
 	}
 	return nil
+}
+
+// endsOnLateLace reports a track opening on a block of one frame and ending on a lace (lateLace).
+func (pt *planTrack) endsOnLateLace(lastFrames int64) bool {
+	return pt.gridTS == 0 && pt.laceFirstFrames == 1 && lastFrames > 1
+}
+
+// findSecondBlock reads on from the head to pt's second block, which peekHead does not wait for: only a track ending on a late lace needs it.
+func (p *HLSPlan) findSecondBlock(ctx context.Context, pt *planTrack) error {
+	return p.walkBlocks(ctx, p.offsets[0], -1, true, func(b mkv.Block, of *planTrack) (bool, error) {
+		if of == pt && b.BlockTimecode > pt.firstPtsMs {
+			pt.laceSecondMs = b.BlockTimecode
+			return false, nil
+		}
+		return true, nil
+	})
 }
 
 // settleDuration derives a track's last sample duration and total durations from its tail, exactly as fillFragTimingTS does.
@@ -111,6 +130,8 @@ func (pt *planTrack) settleDuration(lastPts, prevPts, lastFrames int64) {
 		pt.lastDurTS = lastBlockSpan(scale(pt.laceSecondMs)-scale(pt.firstPtsMs), pt.laceFirstFrames, lastFrames) // spreadLaced's final lace
 	case ft.outTrack.frameDurMs > 0:
 		pt.lastDurTS = scale(ft.outTrack.frameDurMs)
+	case pt.endsOnLateLace(lastFrames):
+		pt.lastDurTS = lastBlockSpan(scale(pt.laceSecondMs)-scale(pt.firstPtsMs), pt.laceFirstFrames, lastFrames)
 	case prevPts >= 0 && lastPts > prevPts:
 		pt.lastDurTS = scale(lastPts) - scale(prevPts)
 	default:

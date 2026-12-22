@@ -129,17 +129,23 @@ func timeSegmentWindow(window []fragSample, pt *planTrack, nextPts int64, span g
 	if len(window) == 0 {
 		return pt.ft.durMediaTS, false
 	}
-	// gridTS from the DefaultDuration, else recovered from the window's own
-	// collapsed laces (the stride is uniform, so every window measures the same
-	// value the full pass derives from all samples - parity by construction).
 	gridTS := pt.gridTS
+	late := false // laces after a first block of one frame (lateLace): spread too, and the window without any is timed the same by either rule
 	if gridTS == 0 && pt.ft.outTrack.mkv.Type == mkv.AudioTrack {
-		gridTS = laceGridTS(pt.ft.outTrack, len(window), func(i int) int64 { return window[i].blockPtsMs }, pt.ft.timescale)
+		for i := 1; i < len(window) && !late; i++ {
+			late = window[i].blockPtsMs == window[i-1].blockPtsMs
+		}
+		if late {
+			gridTS = gridSpread
+		}
 	}
 	if gridTS == gridSpread { // the full pass's spreadLaced, window-local: the next window's first block closes the last lace
 		scale := tsScale(pt.ft.timescale)
 		anchor := scale(pt.firstPtsMs) - scale(window[0].blockPtsMs)
 		lastSpan := func(m int64) int64 {
+			if late {
+				return pt.lastDurTS
+			}
 			return lastBlockSpan(scale(pt.laceSecondMs)-scale(pt.firstPtsMs), pt.laceFirstFrames, m)
 		}
 		spreadLaced(len(window), func(i int) int64 { return window[i].blockPtsMs }, scale, nextPts, lastSpan, func(i int, dts, dur int64) {

@@ -385,7 +385,7 @@ type HLSPlanStats struct {
 	SubtitleHarvestedClusters int64
 	// SpreadLacedTracks counts the laced audio tracks whose frame size nothing
 	// confirmed (no DefaultDuration, no frame size in the stream or a codec
-	// table, no trusted frame count): their frames are spread over each
+	// table, no trusted frame count) or whose frames differ in length: they are spread over each
 	// block's span rather than timed on a measured stride that would drift.
 	// mkvgo diagnose reports such tracks as unsized-laced-audio.
 	SpreadLacedTracks int64

@@ -302,7 +302,7 @@ func TestOutputNeverDriftsFromTheSource(t *testing.T) {
 }
 
 // buildOpusLacedFixture writes laced 21.33 ms frames under a codec no table
-// knows (Opus here, whose real frames are whole milliseconds), without a
+// knows (Opus here, in packets that state no length), without a
 // DefaultDuration, with trusted statistics naming the frame count: the
 // whole-track stride must settle the timeline where two neighbouring blocks
 // cannot.
@@ -320,16 +320,17 @@ func buildOpusLacedFixtureOf(t testing.TB, durMs, statedMs int64) (string, int) 
 	t.Helper()
 	opusHead := []byte{'O', 'p', 'u', 's', 'H', 'e', 'a', 'd', 1, 2, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 0}
 	return buildLacedAudioFixture(t, lacedAudio{codec: "opus", private: opusHead, perLace: 8, blockPts: lacedAudioBlockPts,
-		frame: func(block, i int) []byte { return []byte{0xFC, byte(block), byte(i)} }}, durMs, statedMs)
+		frame: func(block, i int) []byte { return []byte{0xFF, 0, byte(block), byte(i)} }}, durMs, statedMs)
 }
 
 // lacedAudio is an audio track of same-size laced frames without a DefaultDuration.
 type lacedAudio struct {
-	codec    string
-	private  []byte
-	perLace  int
-	blockPts func(block int) int64
-	frame    func(block, i int) []byte
+	codec     string
+	private   []byte
+	perLace   int
+	loneFirst bool // the first block holds one frame
+	blockPts  func(block int) int64
+	frame     func(block, i int) []byte
 }
 
 // buildLacedAudioFixture writes a beside a video track, durMs long, its statistics stating statedMs (0: none).
@@ -381,6 +382,9 @@ func buildLacedAudioFixture(t testing.TB, a lacedAudio, durMs, statedMs int64) (
 				break
 			}
 			fr := make([][]byte, a.perLace)
+			if a.loneFirst && audioBlocks == 0 {
+				fr = fr[:1]
+			}
 			for i := range fr {
 				fr[i] = a.frame(audioBlocks, i)
 			}

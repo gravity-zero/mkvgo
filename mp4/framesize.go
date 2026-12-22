@@ -110,6 +110,8 @@ func frameSamplesFromPayload(t *mkv.Track, data []byte) int64 {
 func (t *outTrack) learnFrame(data []byte) {
 	if t.frameSamples == 0 && !t.frameLearned {
 		t.frameSamples = frameSamplesFromPayload(&t.mkv, data)
+		h, n := flac.ParseFrameHeader(data)
+		t.variableFrames = t.mkv.Codec == "flac" && n > 0 && h.Variable
 	}
 	t.frameLearned = true
 }
@@ -226,6 +228,12 @@ func strideConfirmed(stride int64, t *outTrack, mts uint32) bool {
 	return false
 }
 
+// framesVary reports a stream whose own frames say they do not share one length, once the measure is not confirmed:
+// FLAC of a variable block size, Opus packets whose blocks contradict the first.
+func (t *outTrack) framesVary() bool {
+	return t != nil && (t.variableFrames || t.mkv.Codec == "opus" && t.frameSamples > 0)
+}
+
 // settleStride turns a measured lace stride into the one the timing runs on:
 // confirmed by the stream or a codec table it stands; else the whole-track
 // measurement within a percent of it; else gridSpread, the bounded fallback.
@@ -233,6 +241,9 @@ func strideConfirmed(stride int64, t *outTrack, mts uint32) bool {
 func settleStride(measured int64, c *mkv.Container, t *outTrack, mts uint32, firstTC, lastTC, lastFrames int64) int64 {
 	if measured <= 0 || strideConfirmed(measured, t, mts) {
 		return measured
+	}
+	if t.framesVary() { // an average would be false for each frame
+		return gridSpread
 	}
 	if long := longStrideTS(c, t, mts, firstTC, lastTC, lastFrames); long > 0 && within(measured, long, 1) {
 		return long
@@ -296,6 +307,31 @@ func firstLace(n int, blockPts func(int) int64, scale func(int64) int64) (span, 
 		return 0, int64(m)
 	}
 	return scale(blockPts(m)) - scale(blockPts(0)), int64(m)
+}
+
+// lateLace reports a track whose first block holds one frame and a later one several: nothing gives a stride at the head,
+// and each lace is spread over its own block.
+func lateLace(n int, blockPts func(int) int64) bool {
+	if n < 3 || blockPts(1) == blockPts(0) {
+		return false
+	}
+	for i := 2; i < n; i++ {
+		if blockPts(i) == blockPts(i-1) {
+			return true
+		}
+	}
+	return false
+}
+
+// finalSpan is the span a track's last block takes in the full pass, as planTrack.settleDuration derives it from the ends of the track.
+func finalSpan(n int, blockPts func(int) int64, scale func(int64) int64) func(frames int64) int64 {
+	span, first := firstLace(n, blockPts, scale)
+	return func(frames int64) int64 {
+		if first == 1 && frames == 1 && n > 1 { // a lone frame lasts as the block before it did
+			return scale(blockPts(n-1)) - scale(blockPts(n-2))
+		}
+		return lastBlockSpan(span, first, frames)
+	}
 }
 
 // AudioFrameSamples is the samples one frame of an audio track covers at its

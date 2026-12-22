@@ -474,6 +474,9 @@ func buildTrak(t *outTrack, mdatBase int64, co64 bool) ([]byte, uint32) {
 		if grid == 0 && t.spec.fixedFrames && t.frameSamples > 0 && t.mkv.SampleRate != nil {
 			grid = int64(float64(t.frameSamples)*float64(mts)/(*t.mkv.SampleRate) + 0.5) // the frame its header states
 		}
+		if grid == 0 && lateLace(len(t.samples.samples), func(i int) int64 { return t.samples.samples[i].blockPts }) {
+			grid = gridSpread
+		}
 		if t.spec.fixedFrames && grid > 0 {
 			tim = fixedFrameTiming(t.samples.samples, mts, grid)
 		} else {
