@@ -70,25 +70,6 @@ func TestSpsRangeBothValues(t *testing.T) {
 	}
 }
 
-// TestGcd64Arithmetic kills mutations on the gcd64 loop and the a==0 guard.
-func TestGcd64Arithmetic(t *testing.T) {
-	cases := []struct{ a, b, want uint64 }{
-		{0, 0, 1},  // a reaches 0 at end → return 1 (not 0)
-		{4, 0, 4},  // b starts at 0, loop skipped
-		{0, 5, 5},  // a=0, b=5 → one swap then done
-		{12, 8, 4}, // standard GCD
-		{7, 3, 1},  // coprime
-		{100, 50, 50},
-		{2560, 720, 80}, // used in SAR display dim test below
-	}
-	for _, c := range cases {
-		got := gcd64(c.a, c.b)
-		if got != c.want {
-			t.Errorf("gcd64(%d,%d) = %d, want %d", c.a, c.b, got, c.want)
-		}
-	}
-}
-
 // ─── codec_colour.go: avcColour / parseAVCSPS ──────────────────────────────
 
 // TestAvcColourLengthBoundary kills len(cp) < 7 CONDITIONALS_BOUNDARY.
@@ -596,7 +577,7 @@ func TestBlockGroupDuration(t *testing.T) {
 	innerBlock := []byte{0x81, 0x00, 0x00, 0x00, 0xCA, 0xFE}
 	ebml.WriteElementHeader(&bg, mkv.IDBlock, int64(len(innerBlock)))
 	bg.Write(innerBlock)
-	// BlockDuration = 42 (in timecode units, then converted via safeTimecodeMs)
+	// BlockDuration = 42 (in timecode units, then converted via arith.TimecodeMs)
 	ebml.WriteElementHeader(&bg, mkv.IDBlockDuration, 1)
 	ebml.WriteUint(&bg, 42, 1)
 
@@ -612,7 +593,7 @@ func TestBlockGroupDuration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Next: %v", err)
 	}
-	// safeTimecodeMs(42, 1_000_000) = 42*1_000_000/1_000_000 = 42
+	// arith.TimecodeMs(42, 1_000_000) = 42*1_000_000/1_000_000 = 42
 	if b.Duration != 42 {
 		t.Errorf("Duration = %d, want 42", b.Duration)
 	}

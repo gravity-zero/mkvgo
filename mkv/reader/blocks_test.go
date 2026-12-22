@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"math"
 	"strings"
 	"testing"
 
@@ -100,44 +99,6 @@ func TestReadVINTFromBuf(t *testing.T) {
 				t.Errorf("readVINTFromBuf(%x) = (%x, %d), want (%x, %d)", tt.buf, val, width, tt.wantVal, tt.wantWidth)
 			}
 		})
-	}
-}
-
-func TestSafeTimecodeMsOverflow(t *testing.T) {
-	_, err := safeTimecodeMs(math.MaxInt64, 2)
-	if err == nil {
-		t.Fatal("expected overflow error")
-	}
-	if !strings.Contains(err.Error(), "overflow") {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestSafeTimecodeMsNormal(t *testing.T) {
-	// 1000 * 1000000 / 1000000 = 1000 ms
-	got, err := safeTimecodeMs(1000, 1000000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != 1000 {
-		t.Errorf("got %d, want 1000", got)
-	}
-}
-
-func TestSafeTimecodeMsZeroScale(t *testing.T) {
-	got, err := safeTimecodeMs(500, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != 0 {
-		t.Errorf("got %d, want 0", got)
-	}
-}
-
-func TestSafeTimecodeMsNegativeOverflow(t *testing.T) {
-	_, err := safeTimecodeMs(math.MinInt64, 2)
-	if err == nil {
-		t.Fatal("expected overflow error")
 	}
 }
 

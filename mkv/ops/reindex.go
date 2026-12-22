@@ -14,6 +14,7 @@ import (
 	"sort"
 
 	"github.com/gravity-zero/mkvgo/ebml"
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/internal/mpegts"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -228,7 +229,7 @@ func appendCueFromCluster(cues *[]mkv.CuePoint, body []byte, timecodeScale, outO
 			if err != nil {
 				return
 			}
-			tc, err := reindexSafeTimecodeMs(clusterTS+int64(relTC), timecodeScale)
+			tc, err := arith.TimecodeMs(clusterTS+int64(relTC), timecodeScale)
 			if err != nil {
 				return
 			}
@@ -252,7 +253,7 @@ func appendCueFromCluster(cues *[]mkv.CuePoint, body []byte, timecodeScale, outO
 			if err != nil {
 				return
 			}
-			tc, err := reindexSafeTimecodeMs(clusterTS+int64(relTC), timecodeScale)
+			tc, err := arith.TimecodeMs(clusterTS+int64(relTC), timecodeScale)
 			if err != nil {
 				return
 			}
@@ -378,15 +379,6 @@ func scanBlockGroup(r io.Reader, size int64) (track uint64, relTC int16, isKeyfr
 		return 0, 0, false, fmt.Errorf("BlockGroup without Block element")
 	}
 	return track, relTC, !hasRef, nil
-}
-
-// reindexSafeTimecodeMs converts raw timecode units to milliseconds,
-// mirroring the unexported reader.safeTimecodeMs to avoid an import cycle.
-func reindexSafeTimecodeMs(v, scale int64) (int64, error) {
-	if scale != 0 && (v > math.MaxInt64/scale || v < math.MinInt64/scale) {
-		return 0, fmt.Errorf("timecode overflow: %d * %d", v, scale)
-	}
-	return v * scale / 1_000_000, nil
 }
 
 // A cluster carries two hints that describe WHERE it sits, so a cluster copied

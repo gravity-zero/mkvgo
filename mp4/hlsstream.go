@@ -1046,6 +1046,14 @@ func prefetch(f *os.File, pieces []span, window [2]int64, extend bool) *ahead {
 	return a
 }
 
+// roundUpTo is v rounded up to a multiple of unit.
+func roundUpTo(v, unit int64) int64 {
+	if r := v % unit; r != 0 {
+		return v + unit - r
+	}
+	return v
+}
+
 // followsServed reports whether window n follows the window served last (n itself, its other rendition): a player
 // reading in order, whose read-ahead may run on to the next window. It then records n as served.
 func (p *HLSPlan) followsServed(n int) bool {

@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/internal/asstext"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
@@ -344,22 +345,11 @@ func paspBox(t *mkv.Track) []byte {
 	if num == 0 || den == 0 || num == den {
 		return nil // square pixels - no pasp needed
 	}
-	g := gcdU64(num, den)
+	g := arith.GCD(num, den)
 	return boxf("pasp", func(w *bw) {
 		w.u32(uint32(num / g)) // hSpacing
 		w.u32(uint32(den / g)) // vSpacing
 	})
-}
-
-// gcdU64 returns the greatest common divisor of a and b (gcd(x,0)=x, never 0).
-func gcdU64(a, b uint64) uint64 {
-	for b != 0 {
-		a, b = b, a%b
-	}
-	if a == 0 {
-		return 1
-	}
-	return a
 }
 
 // dvConfigBox builds the Dolby Vision configuration box (dvcC or dvvC, per

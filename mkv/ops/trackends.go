@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
@@ -112,7 +113,7 @@ func timelineStartMs(path string, fs *mkv.FS, scale int64) int64 {
 	if _, err := br.Next(); err != nil {
 		return 0
 	}
-	ms, err := reindexSafeTimecodeMs(br.Pos().ClusterTS, scale)
+	ms, err := arith.TimecodeMs(br.Pos().ClusterTS, scale)
 	if err != nil {
 		return 0
 	}

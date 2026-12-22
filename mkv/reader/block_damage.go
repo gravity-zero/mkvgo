@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/gravity-zero/mkvgo/ebml"
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -120,7 +121,7 @@ func (br *BlockReader) zeroTail(off int64) bool {
 func (br *BlockReader) skipDamageTo(from, to int64) {
 	br.skippedBytes += to - from
 	fromMs := int64(-1)
-	if ms, err := safeTimecodeMs(br.clusterTS, br.timecodeScale); err == nil && br.clusterCount > 0 {
+	if ms, err := arith.TimecodeMs(br.clusterTS, br.timecodeScale); err == nil && br.clusterCount > 0 {
 		fromMs = ms
 	}
 	br.skipped = append(br.skipped, DamageRange{From: from, To: to, FromMs: fromMs, ToMs: -1})

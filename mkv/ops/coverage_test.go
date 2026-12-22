@@ -63,27 +63,6 @@ func elemUnknownSize(id uint32) []byte {
 	return buf.Bytes()
 }
 
-// ── reindexSafeTimecodeMs ─────────────────────────────────────────────────────
-
-func TestCovReindexSafeTimecodeMs_Overflow(t *testing.T) {
-	// v > MaxInt64/scale triggers overflow
-	if _, err := reindexSafeTimecodeMs(math.MaxInt64, 2); err == nil {
-		t.Fatal("expected overflow error for v > MaxInt64/scale")
-	}
-	// v < MinInt64/scale triggers overflow
-	if _, err := reindexSafeTimecodeMs(math.MinInt64, 2); err == nil {
-		t.Fatal("expected overflow error for v < MinInt64/scale")
-	}
-	// scale == 0 bypasses the overflow guard entirely
-	v, err := reindexSafeTimecodeMs(1000, 0)
-	if err != nil {
-		t.Fatalf("unexpected error with scale=0: %v", err)
-	}
-	if v != 0 {
-		t.Fatalf("expected 0, got %d", v)
-	}
-}
-
 // ── readBlockHeader ───────────────────────────────────────────────────────────
 
 func TestCovReadBlockHeader_TruncatedReader(t *testing.T) {
@@ -1055,7 +1034,7 @@ func TestCovAppendCueFromCluster_SimpleBlockReadHeaderError(t *testing.T) {
 }
 
 func TestCovAppendCueFromCluster_SimpleBlockTimecodeOverflow(t *testing.T) {
-	// Valid non-KF SimpleBlock, but timecodeScale=MaxInt64 → reindexSafeTimecodeMs overflows.
+	// Valid non-KF SimpleBlock, but timecodeScale=MaxInt64 → arith.TimecodeMs overflows.
 	// With clusterTS=2 and scale=MaxInt64: 2 > MaxInt64/MaxInt64=1 → overflow → return.
 	var body bytes.Buffer
 	body.Write([]byte{0xE7, 0x82, 0x00, 0x02}) // IDTimestamp size=2 value=2

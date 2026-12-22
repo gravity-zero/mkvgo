@@ -14,6 +14,7 @@ package reader
 // stores, so they feed the same Track fields and ColorSpaceName()/… mappers.
 
 import (
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/internal/codec/av1"
 	"github.com/gravity-zero/mkvgo/internal/codec/bits"
 	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
@@ -88,17 +89,6 @@ func pixelFormat(chroma, bitDepth *uint16) string {
 var avcSAR = [17][2]uint16{
 	{}, {1, 1}, {12, 11}, {10, 11}, {16, 11}, {40, 33}, {24, 11}, {20, 11},
 	{32, 11}, {80, 33}, {18, 11}, {15, 11}, {64, 33}, {160, 99}, {4, 3}, {3, 2}, {2, 1},
-}
-
-// gcd64 returns the greatest common divisor of a and b (never 0).
-func gcd64(a, b uint64) uint64 {
-	for b != 0 {
-		a, b = b, a%b
-	}
-	if a == 0 {
-		return 1
-	}
-	return a
 }
 
 func u16p(v uint16) *uint16 { return &v }
@@ -209,7 +199,7 @@ func mergeBitstreamColour(t *mkv.Track, bc *bitstreamColour) {
 		t.Width != nil && t.Height != nil && *t.Width > 0 && *t.Height > 0 {
 		dw := uint64(*t.Width) * uint64(bc.sarWidth)
 		dh := uint64(*t.Height) * uint64(bc.sarHeight)
-		g := gcd64(dw, dh)
+		g := arith.GCD(dw, dh)
 		a, b := uint32(dw/g), uint32(dh/g)
 		t.DisplayWidth, t.DisplayHeight = &a, &b
 	}

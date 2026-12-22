@@ -252,7 +252,7 @@ func checkEditable(before, after *mkv.Container) error {
 	}
 	for i := range after.Tracks {
 		b, a := &before.Tracks[i], &after.Tracks[i]
-		if a.Language != b.Language && a.Language != "" && (len(a.Language) != 3 || !isLowerAlpha(a.Language)) {
+		if a.Language != b.Language && a.Language != "" && (len(a.Language) != 3 || !lang.IsLowerAlpha(a.Language)) {
 			return fmt.Errorf("track %d: language %q: MP4 stores a 3-letter ISO 639-2 code here (e.g. \"fre\"); a BCP-47 tag such as \"fr-CA\" goes in LanguageBCP47 (JSON \"language_bcp47\")", a.ID, a.Language)
 		}
 		if a.LanguageBCP47 != b.LanguageBCP47 && a.LanguageBCP47 != "" && !validBCP47(a.LanguageBCP47) {

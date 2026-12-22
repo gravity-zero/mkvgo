@@ -4,6 +4,7 @@ import (
 	"math"
 	"sort"
 
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/internal/assemble"
 )
 
@@ -24,7 +25,7 @@ func newCadence(c assemble.Cadence) *cadence {
 	if num == 0 || den == 0 { // a rate no fraction names: the milliseconds are all there is
 		return nil
 	}
-	g := gcdU64(num, den)
+	g := arith.GCD(num, den)
 	num, den = num/g, den/g
 	if (1000*den)%num == 0 { // whole milliseconds a frame
 		return nil

@@ -3,10 +3,10 @@ package reader
 import (
 	"encoding/binary"
 	"io"
-	"math"
 	"sort"
 
 	"github.com/gravity-zero/mkvgo/ebml"
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -251,19 +251,13 @@ func videoTrackID(c *mkv.Container) uint64 {
 	return 0
 }
 
-// scaleTimeMs converts a timecode (in TimecodeScale units) to ms, clamping a
+// scaleTimeMs converts a raw timecode to milliseconds, clamping a
 // rare negative result (a small negative block relative timecode at time 0) to 0.
-// scaleTimeMs converts a raw timecode to milliseconds, reporting false when the
-// multiplication would wrap. Without the guard a wrap lands in the negative
-// clamp below and comes back as a plausible-looking 0, putting a keyframe that
-// does not exist at the head of the index. Mirrors safeTimecodeMs.
+// It reports false when the multiplication would wrap.
 func scaleTimeMs(v, scale int64) (int64, bool) {
-	if scale != 0 && (v > math.MaxInt64/scale || v < math.MinInt64/scale) {
+	ms, err := arith.TimecodeMs(v, scale)
+	if err != nil {
 		return 0, false
 	}
-	ms := v * scale / 1_000_000
-	if ms < 0 {
-		return 0, true
-	}
-	return ms, true
+	return max(ms, 0), true
 }

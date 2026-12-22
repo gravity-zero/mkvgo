@@ -8,6 +8,7 @@ import (
 	"math"
 
 	"github.com/gravity-zero/mkvgo/ebml"
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -795,7 +796,7 @@ func (br *BlockReader) next() (mkv.Block, error) {
 	if br.awaitLimit {
 		// Held before a cluster beyond the limit: stay held unless the limit
 		// was raised past the cluster's timestamp.
-		if tsMs, err := safeTimecodeMs(br.clusterTS, br.timecodeScale); br.hasStop && err == nil && tsMs > br.stopMs {
+		if tsMs, err := arith.TimecodeMs(br.clusterTS, br.timecodeScale); br.hasStop && err == nil && tsMs > br.stopMs {
 			return mkv.Block{}, ErrClusterLimit
 		}
 		br.awaitLimit = false
@@ -868,7 +869,7 @@ func (br *BlockReader) next() (mkv.Block, error) {
 					return mkv.Block{}, fmt.Errorf("cluster timestamp %d past what a block's relative timecode can be added to", v)
 				}
 				br.clusterTS = int64(v)
-				tsMs, err := safeTimecodeMs(br.clusterTS, br.timecodeScale)
+				tsMs, err := arith.TimecodeMs(br.clusterTS, br.timecodeScale)
 				if br.timeSkip && err == nil {
 					br.skipped[len(br.skipped)-1].ToMs, br.timeSkip = tsMs, false
 				}
@@ -1036,7 +1037,7 @@ func (br *BlockReader) parseBlock(size int64, simple bool) (mkv.Block, error) {
 	}
 
 	if lacing == lacingNone {
-		tc, err := safeTimecodeMs(br.clusterTS+int64(relTC), br.timecodeScale)
+		tc, err := arith.TimecodeMs(br.clusterTS+int64(relTC), br.timecodeScale)
 		if err != nil {
 			return mkv.Block{}, err
 		}
@@ -1108,7 +1109,7 @@ func (br *BlockReader) parseBlock(size int64, simple bool) (mkv.Block, error) {
 	framesLen := dataSize - 1 - int64(headerBytes)
 	framesOff := laceOff + 1 + int64(headerBytes)
 
-	tc, err := safeTimecodeMs(br.clusterTS+int64(relTC), br.timecodeScale)
+	tc, err := arith.TimecodeMs(br.clusterTS+int64(relTC), br.timecodeScale)
 	if err != nil {
 		return mkv.Block{}, err
 	}
@@ -1192,7 +1193,7 @@ func (br *BlockReader) parseBlockGroup(size int64) (mkv.Block, error) {
 			if err != nil {
 				return mkv.Block{}, err
 			}
-			durationMs, err = safeTimecodeMs(int64(raw), br.timecodeScale)
+			durationMs, err = arith.TimecodeMs(int64(raw), br.timecodeScale)
 			if err != nil {
 				return mkv.Block{}, err
 			}
@@ -1314,13 +1315,6 @@ func (br *BlockReader) parseBlockAdditions(size int64) ([]mkv.BlockAddition, err
 		out = append(out, more)
 	}
 	return out, nil
-}
-
-func safeTimecodeMs(v, scale int64) (int64, error) {
-	if scale != 0 && (v > math.MaxInt64/scale || v < math.MinInt64/scale) {
-		return 0, fmt.Errorf("timecode overflow: %d * %d", v, scale)
-	}
-	return v * scale / 1_000_000, nil
 }
 
 // ResolveClusterBlock locates a block by its cluster and its offset inside the

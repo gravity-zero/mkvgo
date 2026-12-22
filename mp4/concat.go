@@ -41,7 +41,6 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
@@ -533,20 +532,5 @@ func RemuxConcatToHLS(ctx context.Context, sources []string, outputDir string, o
 	return writeConcatSubtitles(&o, fs, outputDir, results, cumulativeDurationsMs(results))
 }
 
-// parsePartPath splits "p{k}/<rest>" into k (0-based) and the remainder, like
-// abrplan.go's parseVariantPath but 0-based (p0, p1, ...) to match the
-// concat's part indexing.
-func parsePartPath(name string) (k int, rest string, ok bool) {
-	if len(name) < 2 || name[0] != 'p' {
-		return 0, "", false
-	}
-	slash := strings.IndexByte(name, '/')
-	if slash < 2 {
-		return 0, "", false
-	}
-	k, err := strconv.Atoi(name[1:slash])
-	if err != nil {
-		return 0, "", false
-	}
-	return k, name[slash+1:], true
-}
+// parsePartPath splits "p{k}/<rest>" into k (0-based) and the remainder.
+func parsePartPath(name string) (k int, rest string, ok bool) { return parseIndexedPath('p', name) }

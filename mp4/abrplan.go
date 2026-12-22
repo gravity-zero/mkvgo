@@ -135,8 +135,11 @@ func (a *ABRPlan) Resources() []string {
 }
 
 // parseVariantPath splits "v{k}/<rest>" into k (1-based) and the remainder.
-func parseVariantPath(name string) (k int, rest string, ok bool) {
-	if len(name) < 2 || name[0] != 'v' {
+func parseVariantPath(name string) (k int, rest string, ok bool) { return parseIndexedPath('v', name) }
+
+// parseIndexedPath splits "{prefix}{k}/<rest>" into k and the remainder.
+func parseIndexedPath(prefix byte, name string) (k int, rest string, ok bool) {
+	if len(name) < 2 || name[0] != prefix {
 		return 0, "", false
 	}
 	slash := strings.IndexByte(name, '/')

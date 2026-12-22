@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/internal/shown"
 	"github.com/gravity-zero/mkvgo/internal/splitplan"
@@ -192,7 +193,7 @@ func (m *cutModel) keyframesMs() []int64 {
 			out = append(out, roundMs(c.ptNs(i, m.movieTS)))
 		}
 	}
-	return sortDedupTimes(out)
+	return arith.SortedUnique(out)
 }
 
 func roundMs(ns int64) int64 {

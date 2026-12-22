@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -66,7 +67,7 @@ func readFragmentKeyframes(r io.ReadSeeker, size int64, mv *movie) {
 			}
 			ms = append(ms, v)
 		}
-		t.keyframesMs = sortDedupTimes(ms)
+		t.keyframesMs = arith.SortedUnique(ms)
 	}
 }
 
@@ -144,7 +145,7 @@ func readSidxKeyframes(r io.ReadSeeker, size int64, mv *movie) {
 				ms[i] = v
 			}
 		}
-		vt.keyframesMs = sortDedupTimes(ms)
+		vt.keyframesMs = arith.SortedUnique(ms)
 		return true
 	})
 }

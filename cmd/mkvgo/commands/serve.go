@@ -37,7 +37,7 @@ const directPlayVerdict = "direct-play"
 // --keep-lang, ...) when packaging. Ctrl-C shuts the server down gracefully.
 func CmdServe(args []string) {
 	cfg := parseServeFlags(args)
-	cfg.applyMemoryLimit()
+	applyMemoryLimit(cfg.memoryLimit)
 	addr, direct, auto, targetName := cfg.addr, cfg.direct, cfg.auto, cfg.target
 	rest := cfg.rest
 	if direct && auto {
@@ -188,9 +188,9 @@ const (
 
 // applyMemoryLimit sets the runtime's soft memory limit on --memory-limit: the collector then runs as the heap nears
 // it instead of at twice what is live, kept windows included.
-func (cfg serveFlags) applyMemoryLimit() {
-	if cfg.memoryLimit > 0 {
-		debug.SetMemoryLimit(cfg.memoryLimit)
+func applyMemoryLimit(limit int64) {
+	if limit > 0 {
+		debug.SetMemoryLimit(limit)
 	}
 }
 

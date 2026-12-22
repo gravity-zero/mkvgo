@@ -3,7 +3,8 @@ package mp4
 import (
 	"encoding/binary"
 	"math"
-	"sort"
+
+	"github.com/gravity-zero/mkvgo/internal/arith"
 )
 
 // sampletable.go - turns an stbl's child boxes into a flat list of samples with
@@ -67,23 +68,7 @@ func buildKeyframeTimes(stblBoxes []memBox, timescale uint32, editShiftMs int64,
 		endMs = cts // last sample's cts - the track's end, matching the full table
 		dts += int64(durations[i])
 	}
-	return sortDedupTimes(times), endMs, nil
-}
-
-// sortDedupTimes returns times ascending with consecutive duplicates removed, or
-// nil when empty. Shared by the keyframe-only and full-table keyframe paths.
-func sortDedupTimes(times []int64) []int64 {
-	if len(times) == 0 {
-		return nil
-	}
-	sort.Slice(times, func(a, b int) bool { return times[a] < times[b] })
-	out := times[:1]
-	for _, v := range times[1:] {
-		if v != out[len(out)-1] {
-			out = append(out, v)
-		}
-	}
-	return out
+	return arith.SortedUnique(times), endMs, nil
 }
 
 // buildSampleTable populates tr.samples from the sample table boxes.

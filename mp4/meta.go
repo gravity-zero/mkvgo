@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
@@ -164,7 +165,7 @@ func videoKeyframesMs(mv *movie) []int64 {
 				times = append(times, t.samples[j].ctsMs)
 			}
 		}
-		return sortDedupTimes(times)
+		return arith.SortedUnique(times)
 	}
 	return nil
 }

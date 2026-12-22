@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/gravity-zero/mkvgo/internal/arith"
 )
 
 // TrackType is a track's kind, named: "video", "audio", "subtitle", and the rarer Matroska kinds.
@@ -553,24 +555,13 @@ func (t *Track) SampleAspectRatio() string {
 // It is the constant mainstream probers use for display aspect ratios (1024*1024).
 const aspectReduceMax = 1024 * 1024
 
-// gcd returns the greatest common divisor of a and b (gcd(x,0)=x).
-func gcd(a, b uint64) uint64 {
-	for b != 0 {
-		a, b = b, a%b
-	}
-	if a == 0 {
-		return 1
-	}
-	return a
-}
-
 // avReduce reduces num/den to lowest terms, then - if either part still exceeds
 // max - to the best rational approximation whose numerator and denominator are
 // both ≤ max. It ports the bounded reduction mainstream probers use (non-negative
 // inputs), so the SAR/DAR strings match theirs, including how absurd near-square
 // ratios are tamed.
 func avReduce(num, den, max uint64) (uint64, uint64) {
-	if g := gcd(num, den); g != 0 {
+	if g := arith.GCD(num, den); g != 0 {
 		num, den = num/g, den/g
 	}
 	a0n, a0d := uint64(0), uint64(1)

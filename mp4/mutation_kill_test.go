@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gravity-zero/mkvgo/internal/lang"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -633,31 +634,6 @@ func TestPaspBoxSquarePixels(t *testing.T) {
 	}
 }
 
-// TestGCDU64Arithmetic kills ARITHMETIC_BASE mutants on the gcd loop (a%b,
-// etc.) and the a==0 safety guard.
-func TestGCDU64Arithmetic(t *testing.T) {
-	if got := gcdU64(12, 8); got != 4 {
-		t.Errorf("gcd(12,8) = %d, want 4", got)
-	}
-	if got := gcdU64(15, 5); got != 5 {
-		t.Errorf("gcd(15,5) = %d, want 5", got)
-	}
-	if got := gcdU64(7, 1); got != 1 {
-		t.Errorf("gcd(7,1) = %d, want 1", got)
-	}
-	// gcd(n, 0): b=0, loop skips, returns a.
-	if got := gcdU64(5, 0); got != 5 {
-		t.Errorf("gcd(5,0) = %d, want 5", got)
-	}
-	// gcd(0, 0): a=0 → safety guard returns 1.
-	if got := gcdU64(0, 0); got != 1 {
-		t.Errorf("gcd(0,0) = %d, want 1", got)
-	}
-	if got := gcdU64(17, 13); got != 1 {
-		t.Errorf("gcd(17,13) = %d, want 1 (coprime)", got)
-	}
-}
-
 // TestAudioSampleEntryDefaults exercises the channels>0 and sampleRate>0
 // guard paths in audioSampleEntry. When both are nil the defaults (2ch, 48000
 // Hz) are used; when provided they override.
@@ -681,30 +657,30 @@ func TestAudioSampleEntryDefaults(t *testing.T) {
 	}
 }
 
-// ── box.go: isLowerAlpha boundaries ────────────────────────────────────────
+// ── lang.go: IsLowerAlpha boundaries ────────────────────────────────────────
 
 // TestIsLowerAlphaBoundaries kills the s[i] < 'a' and s[i] > 'z'
 // CONDITIONALS_BOUNDARY mutants by testing characters at exactly ±1 of the
 // boundary.
 func TestIsLowerAlphaBoundaries(t *testing.T) {
 	// '`' is 'a'-1: must NOT be lower alpha.
-	if isLowerAlpha("`bc") {
+	if lang.IsLowerAlpha("`bc") {
 		t.Error("`bc: '`' ('a'-1) is not lower alpha")
 	}
 	// '{' is 'z'+1: must NOT be lower alpha.
-	if isLowerAlpha("az{") {
+	if lang.IsLowerAlpha("az{") {
 		t.Error("az{: '{' ('z'+1) is not lower alpha")
 	}
 	// Exactly 'a' and 'z' must be valid.
-	if !isLowerAlpha("az") {
+	if !lang.IsLowerAlpha("az") {
 		t.Error("az: both boundary letters must be valid")
 	}
 	// Upper-case letter must fail.
-	if isLowerAlpha("Abc") {
+	if lang.IsLowerAlpha("Abc") {
 		t.Error("Abc: upper case must not be lower alpha")
 	}
 	// Empty string: vacuously true (no character to reject).
-	if !isLowerAlpha("") {
+	if !lang.IsLowerAlpha("") {
 		t.Error("empty string must be lower alpha")
 	}
 }

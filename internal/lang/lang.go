@@ -15,7 +15,7 @@ const (
 // Fields splits a language as a user gives it into the 3-letter code of style (ISO 639-2 for a tag's 2-letter
 // language, a 3-letter code kept as given) and, for a BCP-47 tag, the tag; "und" when no code can be told.
 func Fields(tag string, style Style) (code, bcp47 string) {
-	if len(tag) == 3 && isLowerAlpha(tag) {
+	if len(tag) == 3 && IsLowerAlpha(tag) {
 		return tag, ""
 	}
 	primary, _, _ := strings.Cut(tag, "-")
@@ -26,7 +26,7 @@ func Fields(tag string, style Style) (code, bcp47 string) {
 			primary = b
 		}
 	}
-	if len(primary) != 3 || !isLowerAlpha(primary) {
+	if len(primary) != 3 || !IsLowerAlpha(primary) {
 		primary = "und"
 	}
 	return primary, tag
@@ -42,7 +42,7 @@ func Primary(tag string) string {
 	if b, ok := terminologyToBibliographic[p]; ok {
 		p = b
 	}
-	if len(p) != 3 || !isLowerAlpha(p) {
+	if len(p) != 3 || !IsLowerAlpha(p) {
 		return "und"
 	}
 	return p
@@ -65,8 +65,8 @@ func Edited(beforeLang, beforeTag, afterLang, afterTag string) string {
 	return afterTag
 }
 
-// isLowerAlpha reports whether s is only lowercase ASCII letters.
-func isLowerAlpha(s string) bool {
+// IsLowerAlpha reports whether s is only lowercase ASCII letters.
+func IsLowerAlpha(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] < 'a' || s[i] > 'z' {
 			return false

@@ -62,12 +62,12 @@ func TestServeAdmissionByDefault(t *testing.T) {
 func TestServeMemoryLimit(t *testing.T) {
 	was := debug.SetMemoryLimit(-1)
 	t.Cleanup(func() { debug.SetMemoryLimit(was) })
-	parseServeFlags([]string{"in.mkv"}).applyMemoryLimit()
+	applyMemoryLimit(parseServeFlags([]string{"in.mkv"}).memoryLimit)
 	if got := debug.SetMemoryLimit(-1); got != was {
 		t.Errorf("no --memory-limit: the limit moved from %d to %d", was, got)
 	}
 	cfg := parseServeFlags([]string{"in.mkv", "--memory-limit", "128"})
-	cfg.applyMemoryLimit()
+	applyMemoryLimit(cfg.memoryLimit)
 	if got := debug.SetMemoryLimit(-1); got != 128<<20 {
 		t.Errorf("--memory-limit 128: limit %d, want %d", got, 128<<20)
 	}

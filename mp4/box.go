@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+
+	"github.com/gravity-zero/mkvgo/internal/lang"
 )
 
 // box.go - low-level ISO base media file format (ISO/IEC 14496-12) box encoding.
@@ -138,20 +140,11 @@ func descriptor(tag uint8, payload []byte) []byte {
 // packLanguage encodes a 3-letter ISO-639-2 code as the 15-bit packed form used
 // by mdhd: three 5-bit values, each (char - 0x60). Non-conforming input yields
 // "und" (undetermined), the spec's fallback.
-func packLanguage(lang string) uint16 {
-	if len(lang) != 3 || !isLowerAlpha(lang) {
-		lang = "und"
+func packLanguage(code string) uint16 {
+	if len(code) != 3 || !lang.IsLowerAlpha(code) {
+		code = "und"
 	}
-	return uint16(lang[0]-0x60)<<10 | uint16(lang[1]-0x60)<<5 | uint16(lang[2]-0x60)
-}
-
-func isLowerAlpha(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] < 'a' || s[i] > 'z' {
-			return false
-		}
-	}
-	return true
+	return uint16(code[0]-0x60)<<10 | uint16(code[1]-0x60)<<5 | uint16(code[2]-0x60)
 }
 
 // errf is a small helper to keep error construction terse and consistent.

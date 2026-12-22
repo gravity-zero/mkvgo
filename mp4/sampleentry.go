@@ -6,6 +6,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 )
@@ -344,7 +345,7 @@ func parsePasp(tr *inTrack, payload []byte, headerLen int) {
 	}
 	dw := uint64(tr.width) * uint64(h)
 	dh := uint64(tr.height) * uint64(v)
-	g := gcdU64(dw, dh)
+	g := arith.GCD(dw, dh)
 	tr.displayWidth = uint32(dw / g)
 	tr.displayHeight = uint32(dh / g)
 }

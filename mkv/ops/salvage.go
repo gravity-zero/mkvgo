@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/gravity-zero/mkvgo/ebml"
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/internal/poison"
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -825,7 +826,7 @@ func (w *salvageWalker) surgical(elemStart, bodyStart int64) (recovered, ended b
 	w.report.RepairedRanges = append(w.report.RepairedRanges, RepairedRange{
 		StartOffset: elemStart, EndOffset: outcome.end, BytesKept: bytesKept,
 	})
-	w.lastGoodMs, _ = reindexSafeTimecodeMs(outcome.tsUnits, w.scale)
+	w.lastGoodMs, _ = arith.TimecodeMs(outcome.tsUnits, w.scale)
 
 	if outcome.atEOF || outcome.end >= w.fileSize {
 		w.consumed = outcome.end
@@ -906,16 +907,16 @@ func (w *salvageWalker) emitSurgicalRuns(outcome *surgicalOutcome) (bytesKept in
 // the last block before it, the first block after it, or (for the final gap)
 // the timestamp of the anchor cluster the walk resumes at.
 func (w *salvageWalker) surgicalGapTimes(outcome *surgicalOutcome, i int) (startMs, endMs int64) {
-	tsMs, _ := reindexSafeTimecodeMs(outcome.tsUnits, w.scale)
+	tsMs, _ := arith.TimecodeMs(outcome.tsUnits, w.scale)
 	startMs, endMs = tsMs, tsMs
 	if run := outcome.runs[i]; run.hasBlocks {
-		if ms, err := reindexSafeTimecodeMs(outcome.tsUnits+run.lastRelTC, w.scale); err == nil {
+		if ms, err := arith.TimecodeMs(outcome.tsUnits+run.lastRelTC, w.scale); err == nil {
 			startMs = ms
 		}
 	}
 	switch {
 	case i+1 < len(outcome.runs) && outcome.runs[i+1].hasBlocks:
-		if ms, err := reindexSafeTimecodeMs(outcome.tsUnits+outcome.runs[i+1].firstRelTC, w.scale); err == nil {
+		if ms, err := arith.TimecodeMs(outcome.tsUnits+outcome.runs[i+1].firstRelTC, w.scale); err == nil {
 			endMs = ms
 		}
 	case i+1 >= len(outcome.runs):
@@ -969,7 +970,7 @@ func clusterTimestampMs(body []byte, timecodeScale int64) (int64, bool) {
 			if err != nil {
 				return 0, false
 			}
-			ms, err := reindexSafeTimecodeMs(int64(v), timecodeScale)
+			ms, err := arith.TimecodeMs(int64(v), timecodeScale)
 			if err != nil {
 				return 0, false
 			}

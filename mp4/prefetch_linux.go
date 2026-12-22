@@ -37,14 +37,6 @@ func willNeedCut(off, end, chunk int64) int64 {
 	return min(end, off-off%chunk+chunk)
 }
 
-// roundUpTo is v rounded up to a multiple of unit.
-func roundUpTo(v, unit int64) int64 {
-	if r := v % unit; r != 0 {
-		return v + unit - r
-	}
-	return v
-}
-
 // fsByDev caches, per device, what the filesystem behind it is (fsInfo).
 var fsByDev sync.Map
 

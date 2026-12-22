@@ -8,6 +8,7 @@ import (
 	"io"
 
 	"github.com/gravity-zero/mkvgo/ebml"
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -741,7 +742,7 @@ func cleanCutFilterBody(body []byte, videoTracks map[uint64]bool, timecodeScale 
 			if berr == nil && videoTracks[track] {
 				if keyframe {
 					found = true
-					if ms, e := reindexSafeTimecodeMs(clusterTS+int64(relTC), timecodeScale); e == nil {
+					if ms, e := arith.TimecodeMs(clusterTS+int64(relTC), timecodeScale); e == nil {
 						kfMs = ms
 					}
 				} else if !found {
@@ -753,7 +754,7 @@ func cleanCutFilterBody(body []byte, videoTracks map[uint64]bool, timecodeScale 
 			if berr == nil && videoTracks[track] {
 				if isKey {
 					found = true
-					if ms, e := reindexSafeTimecodeMs(clusterTS+int64(relTC), timecodeScale); e == nil {
+					if ms, e := arith.TimecodeMs(clusterTS+int64(relTC), timecodeScale); e == nil {
 						kfMs = ms
 					}
 				} else if !found {

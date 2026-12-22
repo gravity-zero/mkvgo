@@ -5,9 +5,9 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"sort"
 
 	"github.com/gravity-zero/mkvgo/ebml"
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -121,7 +121,7 @@ walk:
 		// than read its blocks as this one's.
 		if pastEnd(h, p.pos(), clusterEnd) != nil {
 			if !p.resyncCluster(segEnd, &inCluster, &haveTS, &clusterTS, &clusterEnd) {
-				return finalizeIndex(times)
+				return arith.SortedUnique(times)
 			}
 			continue
 		}
@@ -130,7 +130,7 @@ walk:
 			v, err := ebml.ReadUint(p.r, h.Size)
 			if err != nil {
 				if !p.resyncCluster(segEnd, &inCluster, &haveTS, &clusterTS, &clusterEnd) {
-					return finalizeIndex(times)
+					return arith.SortedUnique(times)
 				}
 				continue
 			}
@@ -139,7 +139,7 @@ walk:
 			rel, track, key, ok := p.peekBlockHeader(h.Size, true)
 			if !ok {
 				if !p.resyncCluster(segEnd, &inCluster, &haveTS, &clusterTS, &clusterEnd) {
-					return finalizeIndex(times)
+					return arith.SortedUnique(times)
 				}
 				continue
 			}
@@ -152,7 +152,7 @@ walk:
 			rel, track, key, ok := p.blockGroupKeyframe(h.Size)
 			if !ok {
 				if !p.resyncCluster(segEnd, &inCluster, &haveTS, &clusterTS, &clusterEnd) {
-					return finalizeIndex(times)
+					return arith.SortedUnique(times)
 				}
 				continue
 			}
@@ -170,7 +170,7 @@ walk:
 			}
 		}
 	}
-	return finalizeIndex(times)
+	return arith.SortedUnique(times)
 }
 
 // backIntoPadding seats the walk in the tail of the padding that ended at off, where the Cluster it swallowed
@@ -304,19 +304,4 @@ func (s *seqSkipReader) Seek(offset int64, whence int) (int64, error) {
 		return t, nil
 	}
 	return s.off, fmt.Errorf("seqSkipReader: invalid whence %d", whence)
-}
-
-// finalizeIndex sorts and de-duplicates the collected keyframe times.
-func finalizeIndex(times []int64) []int64 {
-	if len(times) == 0 {
-		return nil
-	}
-	sort.Slice(times, func(a, b int) bool { return times[a] < times[b] })
-	out := times[:1]
-	for _, t := range times[1:] {
-		if t != out[len(out)-1] {
-			out = append(out, t)
-		}
-	}
-	return out
 }

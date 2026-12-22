@@ -741,7 +741,7 @@ func TestWriteAttachmentFieldBoundaries(t *testing.T) {
 //	relTC := int16(b.Timecode - clusterTS)                 (line 466)
 //
 // Arithmetic mutations corrupt the absolute block timecodes reported by the
-// reader (safeTimecodeMs adds rawTS and relTC before converting to ms).
+// reader (arith.TimecodeMs adds rawTS and relTC before converting to ms).
 func TestWriteClusterTimecodeArithmetic(t *testing.T) {
 	var buf seekBuffer
 	m := NewMKVWriter(&buf)

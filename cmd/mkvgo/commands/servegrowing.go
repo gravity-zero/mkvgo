@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"runtime/debug"
 	"time"
 
 	"github.com/gravity-zero/mkvgo/internal/shown"
@@ -44,7 +43,7 @@ func CmdServeGrowing(args []string) {
 		FatalErr(err)
 	}
 
-	cfg.applyMemoryLimit()
+	applyMemoryLimit(cfg.memoryLimit)
 	srv := newServer(addr, mkvhttp.Handler(plan, cfg.httpOptions()), segmentWriteTimeout)
 
 	fmt.Printf("serving %s (play while downloading)\n  %s\n", shown.Path(src), playableURL(addr))
@@ -126,11 +125,4 @@ func parseServeGrowingFlags(args []string) serveGrowingFlags {
 // httpOptions are the handler options serve-growing runs with: serve's admission caps, CORS only on --cors.
 func (cfg serveGrowingFlags) httpOptions() mkvhttp.Options {
 	return mkvhttp.Options{AllowCORS: cfg.cors, MaxInFlight: cfg.maxInFlight, MaxWaiting: cfg.maxWaiting}
-}
-
-// applyMemoryLimit sets the runtime's soft memory limit on --memory-limit.
-func (cfg serveGrowingFlags) applyMemoryLimit() {
-	if cfg.memoryLimit > 0 {
-		debug.SetMemoryLimit(cfg.memoryLimit)
-	}
 }
