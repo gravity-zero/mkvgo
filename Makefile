@@ -40,7 +40,7 @@ HEAVY_FUZZTIME ?= 180s
 heavy:
 	docker run --rm --cpus 4 --memory 6g -v "$(CURDIR)":/src -w /src \
 	  -v mkvgo-gocache:/root/.cache/go-build -v mkvgo-gomod:/go/pkg/mod -e GOFLAGS=-buildvcs=false \
-	  golang:1.27.2-trixie sh -c 'go test -race -count=1 ./... && FUZZTIME=$(HEAVY_FUZZTIME) scripts/fuzz-all.sh; rc=$$?; \
+	  golang:1.27.4-trixie sh -c 'go test -race -count=1 ./... && FUZZTIME=$(HEAVY_FUZZTIME) scripts/fuzz-all.sh; rc=$$?; \
 	  chown -R $(shell id -u):$(shell id -g) /src/mkv /src/mp4 /src/ebml /src/httpfs /src/internal; exit $$rc'
 
 # End-to-end verification against real ffmpeg/ffprobe (opt-in):
