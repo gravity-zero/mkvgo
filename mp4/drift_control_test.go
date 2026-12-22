@@ -308,13 +308,23 @@ func TestOutputNeverDriftsFromTheSource(t *testing.T) {
 // cannot.
 func buildOpusLacedFixture(t testing.TB, withStats bool) (string, int) {
 	t.Helper()
+	stated := int64(0)
+	if withStats {
+		stated = 59_900
+	}
+	return buildOpusLacedFixtureOf(t, 60_000, stated)
+}
+
+// buildOpusLacedFixtureOf is buildOpusLacedFixture lasting durMs, its statistics stating statedMs (0: none).
+func buildOpusLacedFixtureOf(t testing.TB, durMs, statedMs int64) (string, int) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "opus.mkv")
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	const scale, durMs = 1_000_000, 60_000
+	const scale = 1_000_000
 	sr := 48000.0
 	ch := uint8(2)
 	w, h := uint32(320), uint32(240)
@@ -329,9 +339,10 @@ func buildOpusLacedFixture(t testing.TB, withStats bool) (string, int) {
 	}
 	frames := blocks * 8
 	var tags []mkv.Tag
-	if withStats {
+	if statedMs > 0 {
+		stated := fmt.Sprintf("%02d:%02d:%02d.%03d000000", statedMs/3_600_000, statedMs/60_000%60, statedMs/1000%60, statedMs%1000)
 		tags = []mkv.Tag{{TargetID: 22, SimpleTags: []mkv.SimpleTag{
-			{Name: "_STATISTICS_WRITING_APP", Value: "mkvgo-test"}, {Name: "DURATION", Value: "00:00:59.900000000"}, {Name: "NUMBER_OF_FRAMES", Value: strconv.Itoa(frames)}}}}
+			{Name: "_STATISTICS_WRITING_APP", Value: "mkvgo-test"}, {Name: "DURATION", Value: stated}, {Name: "NUMBER_OF_FRAMES", Value: strconv.Itoa(frames)}}}}
 	}
 	m := writer.NewMKVWriter(f)
 	if err := m.WriteStart(); err != nil {
@@ -344,7 +355,7 @@ func buildOpusLacedFixture(t testing.TB, withStats bool) (string, int) {
 	audioBlocks := 0
 	for ts := int64(0); ts < durMs; ts += 1000 {
 		var cl bytes.Buffer
-		cl.Write(rawUintElem(mkv.IDTimestamp, uint64(ts), 2))
+		cl.Write(rawUintElem(mkv.IDTimestamp, uint64(ts), 4))
 		for i := 0; i < 25; i++ {
 			writeRawBlock(&cl, 1, int16(int64(i)*40), i == 0, append([]byte{0x00, 0x00, 0x00, 0x01, 0x65}, byte(ts/1000), byte(i)))
 		}

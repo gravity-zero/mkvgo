@@ -127,6 +127,7 @@ type GrowingHLSPlan struct {
 	leadDone     bool
 	headNeedGrid int
 	headProbes   map[*planTrack]*growingGridProbe
+	trackStats   map[uint64]mkv.TrackStatistics // what the head's tags state, by track number
 
 	// cursor: byte offset to resume the whole-cluster scan from. started
 	// distinguishes "not yet found the first cluster" from offset 0 (which
@@ -238,7 +239,8 @@ func PlanGrowingHLS(ctx context.Context, srcPath string, opts ...Options) (*Grow
 	p := &GrowingHLSPlan{
 		srcPath: srcPath, fs: fs, opts: o, segMs: segMs,
 		segStart: c.SegmentStart, segDeclaredEnd: -1,
-		meta: movieMeta{title: c.Info.Title, tags: globalTags(c)},
+		meta:       movieMeta{title: c.Info.Title, tags: globalTags(c)},
+		trackStats: mkv.TrustedTrackStatistics(c),
 	}
 	p.full = &HLSPlan{srcPath: srcPath, fs: fs, tcScale: c.Info.TimecodeScale, opts: o,
 		trackDurs: reader.TrackDefaultDurations(c.Tracks)}
@@ -583,8 +585,14 @@ func (p *GrowingHLSPlan) resolveHeadLocked() {
 			}
 			return pr.secondTC
 		}, pt.ft.timescale)
-		// No whole-track count to measure against while the file grows: a stride nothing confirms is spread.
-		pt.gridTS = settleStride(pt.gridTS, nil, pt.ft.outTrack, pt.ft.timescale, 0, 0, 0)
+		// The tail is not there to measure the stride against: the statistics may state it, else it is spread.
+		measured := pt.gridTS
+		pt.gridTS = settleStride(measured, nil, pt.ft.outTrack, pt.ft.timescale, 0, 0, 0)
+		if pt.gridTS == gridSpread {
+			if stated := statedStrideTS(p.trackStats[pt.ft.outTrack.mkv.ID], pt.ft.timescale, pr.firstTC, pr.frames); stated > 0 && within(measured, stated, 1) {
+				pt.gridTS = stated
+			}
+		}
 		pt.laceSecondMs, pt.laceFirstFrames = pr.secondTC, pr.frames
 	}
 	for _, pt := range p.full.tracks {

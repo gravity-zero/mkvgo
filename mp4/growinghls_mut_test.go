@@ -82,7 +82,7 @@ func TestGrowingHLSMutRefreshReturnsDelta(t *testing.T) {
 // collapse, and gridTS would come out 0. Nothing confirms that stride here, so
 // the track is left to spread its laces (gridSpread).
 func TestGrowingHLSMutResolveHeadGridBoundary(t *testing.T) {
-	pt := &planTrack{ft: &fragTrack{timescale: movieTimescale}}
+	pt := &planTrack{ft: &fragTrack{outTrack: &outTrack{}, timescale: movieTimescale}}
 	pr := &growingGridProbe{firstTC: 1000, frames: 8, secondTC: 9000, haveFirst: true, haveSecond: true}
 	p := &GrowingHLSPlan{
 		full:       &HLSPlan{tracks: []*planTrack{pt}},

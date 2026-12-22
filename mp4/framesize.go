@@ -164,6 +164,23 @@ func longStrideTS(c *mkv.Container, t *outTrack, mts uint32, firstTC, lastTC, la
 	return (span + slots/2) / slots
 }
 
+// statedStrideTS is the stride a trusted frame count and DURATION state when the tail is not there to measure: 0 unless
+// every reading of DURATION (to the last block's start or end, from the first block or from zero) lands on one tick.
+func statedStrideTS(st mkv.TrackStatistics, mts uint32, firstTC, laceFrames int64) int64 {
+	const roundingMs = 2 // two timecodes, each rounded or cut to the millisecond
+	slots := st.Frames - laceFrames
+	if st.Frames <= 0 || slots <= 0 || st.DurationMs <= 0 {
+		return 0
+	}
+	scale := tsScale(mts)
+	low := (scale(st.DurationMs-max(firstTC, 0)-roundingMs) + st.Frames/2) / st.Frames
+	high := (scale(st.DurationMs+roundingMs) + slots/2) / slots
+	if low != high {
+		return 0
+	}
+	return low
+}
+
 // gridSpread is the grid stride of a laced track whose frame size nothing
 // confirms: its frames are spread over each block's span instead of riding a
 // measured stride that drifts (see spreadLaced).
