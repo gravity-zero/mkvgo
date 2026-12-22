@@ -460,7 +460,6 @@ func remuxToHLSInto(ctx context.Context, srcPath, outputDir string, op *Options)
 	// carries no chapter markers in this version - see buildByteRangePlaylist).
 	chapters := chapterMarkers(&o, c.Chapters, fts[primaryIndex(fts)].presentMs)
 	for i := range fts {
-		i := i
 		var pl []byte
 		if o.SingleFile {
 			pl = buildByteRangePlaylist(&o, durs, &rends[i])

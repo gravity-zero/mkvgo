@@ -668,7 +668,6 @@ func planHLS(ctx context.Context, srcPath string, opts ...Options) (*HLSPlan, er
 			m = meta
 		}
 		p.inits = append(p.inits, buildInitSegment([]*fragTrack{ft}, m, o.CENC))
-		i := i
 		var chs []mkv.Chapter
 		if ft.outTrack.spec.video {
 			chs = chapters

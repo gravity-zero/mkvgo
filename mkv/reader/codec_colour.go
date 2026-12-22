@@ -50,7 +50,7 @@ type bitstreamColour struct {
 	// from one whose colour could not be read at all. See Track.ColourDetermined.
 }
 
-// pixelFormat composes the the conventional pix_fmt string from a chroma_format_idc and a
+// pixelFormat composes the conventional pix_fmt string from a chroma_format_idc and a
 // luma bit depth, or "" when the chroma is unknown. Covers the planar YUV formats
 // real video uses; an unexpected chroma yields "".
 func pixelFormat(chroma, bitDepth *uint16) string {

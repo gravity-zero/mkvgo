@@ -169,7 +169,6 @@ func planHLSFromMP4(ctx context.Context, ps *packagingSource, srcPath string, fs
 			m = meta
 		}
 		p.inits = append(p.inits, buildInitSegment([]*fragTrack{ft}, m, o.CENC))
-		i := i
 		var chs []mkv.Chapter
 		if i == primaryIndex(fts) && pickVideoFrag(fts) != nil {
 			chs = chapters

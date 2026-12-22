@@ -231,7 +231,7 @@ func (c *chainWalker) blockGroup(end int64, tracks map[uint64]bool) (track uint6
 				return 0, 0, false
 			}
 			found = true
-		case blockGroupChildIDs[uint32(h.ID)] && h.Size <= surgicalMaxSideChildSize:
+		case blockGroupChildIDs[h.ID] && h.Size <= surgicalMaxSideChildSize:
 			if !c.to(childEnd) {
 				return 0, 0, false
 			}
@@ -273,14 +273,14 @@ func chainWalkChildrenBuf(raw io.ReadSeeker, pos, fileSize int64, tracks map[uin
 			}
 			return run, surgicalStopBreak, nil
 		}
-		if surgicalTopLevelIDs[uint32(h.ID)] {
+		if surgicalTopLevelIDs[h.ID] {
 			if validTopLevelAt(raw, run.end, fileSize) {
 				return run, surgicalStopAnchor, nil
 			}
 			return run, surgicalStopBreak, nil
 		}
 		end := c.pos + h.Size
-		if !surgicalChildIDs[uint32(h.ID)] || h.Size < 0 || end > fileSize {
+		if !surgicalChildIDs[h.ID] || h.Size < 0 || end > fileSize {
 			return run, surgicalStopBreak, nil
 		}
 		isBlock := h.ID == mkv.IDSimpleBlock || h.ID == mkv.IDBlockGroup
@@ -322,7 +322,7 @@ func validTopLevelAt(raw io.ReadSeeker, off, fileSize int64) bool {
 	}
 	r := bufio.NewReaderSize(raw, 4096)
 	h, n, err := ebml.ReadElementHeader(r)
-	if err != nil || !surgicalTopLevelIDs[uint32(h.ID)] {
+	if err != nil || !surgicalTopLevelIDs[h.ID] {
 		return false
 	}
 	if h.Size >= 0 && off+int64(n)+h.Size > fileSize {
@@ -332,7 +332,7 @@ func validTopLevelAt(raw io.ReadSeeker, off, fileSize int64) bool {
 		return h.Size >= 0
 	}
 	ch, cn, err := ebml.ReadElementHeader(r)
-	if err != nil || !surgicalChildIDs[uint32(ch.ID)] {
+	if err != nil || !surgicalChildIDs[ch.ID] {
 		return false
 	}
 	return ch.Size >= 0 && off+int64(n)+int64(cn)+ch.Size <= fileSize
@@ -536,7 +536,7 @@ func blockStartPlausible(b []byte, room int64, tracks map[uint64]bool) (plausibl
 	case child.ID == mkv.IDBlock:
 		return declared()
 	}
-	return blockGroupChildIDs[uint32(child.ID)] && child.Size <= surgicalMaxSideChildSize, true
+	return blockGroupChildIDs[child.ID] && child.Size <= surgicalMaxSideChildSize, true
 }
 
 // surgicalScanCluster maps the region of one damaged cluster starting at
@@ -657,7 +657,7 @@ func readClusterTimestampAt(raw io.ReadSeeker, off, fileSize int64) (units int64
 			}
 			return int64(v), true
 		}
-		if h.ID != mkv.IDVoid && uint32(h.ID) != 0xBF { // only CRC-32/Void may precede
+		if h.ID != mkv.IDVoid && h.ID != 0xBF { // only CRC-32/Void may precede
 			return 0, false
 		}
 		if _, err := io.CopyN(io.Discard, r, h.Size); err != nil {
