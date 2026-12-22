@@ -8,6 +8,50 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
+## [Unreleased]
+
+### Breaking
+
+- Opus and FLAC tracks without a `DefaultDuration` get other sample durations in every MP4 and HLS output: each frame
+  lasts what it states, where the frames of a laced block shared its span evenly. Rebuild cached segments and plans together: old and new ones do not mix.
+- An Opus track is written at 48 kHz, as Opus in ISOBMFF requires, whatever rate the source declares; the DASH
+  `audioSamplingRate` follows.
+- `PlanHLS` and `PlanGrowingHLS` refuse a Matroska source without video with `mkv.ErrNoVideo` and name the file,
+  where the message was `HLS output requires a video track`.
+- WebM outputs declare `DocTypeVersion` 4, the version of elements they hold (`DocTypeReadVersion` stays 2);
+  `WebMDocTypeVersion` returns 4 for any track.
+- A Matroska rewrite writes more of what its source states (chapters, block flags, see Fixed), so its bytes change.
+  `split` and `join` drop the tags of an edition, chapter or attachment they leave out.
+- WASM: `probe` and `openHLS` refuse an `ArrayBuffer`: pass a `Uint8Array` or a `Blob`.
+
+### Added
+
+- `mp4.Options.MeasureBandwidth` (`--measure-bandwidth` on `hls-segment`, `serve`, `abr-segment` and
+  `concat-segment`; WASM `measureBandwidth`): an on-demand plan of a Matroska source declares the exact bit rates, its
+  manifests byte-identical to the ones the full pass writes. Off by default: it reads the whole file as the plan is
+  built. See [docs/library.md](docs/library.md).
+- `Block.Invisible` and `Block.Discardable`, `Container.ChaptersEdition`, `Chapter.Unmodeled`, `Edition.Unmodeled` and
+  `writer.WriteContainerChapters`: what a rewrite carries over.
+- `BlockReader.SetFrameHeads` and `Block.Head`: a header-only walk hands out the first bytes of each frame.
+
+### Fixed
+
+- A Matroska rewrite keeps each chapter's languages (a French title read back as English), its titles in other
+  languages, its hidden and enabled flags and its nanoseconds, and each edition's UID and ordered flag.
+- A Matroska rewrite keeps a frame marked invisible or discardable: an invisible one was displayed.
+- Matroska outputs follow RFC 9559 where they did not: a Dolby Vision track states no `BlockAddIDValue` (1 is out of
+  range), `DateUTC` takes 8 bytes and keeps its fraction of a second, an attachment has its name, type, UID and data
+  even when empty, a chapter without UID gets one, a WebVTT track whose cues have settings states `MaxBlockAdditionID`,
+  and a track's CRC-32 is not copied onto its rewritten entry.
+- `join` keeps the UIDs of the first file's attachments, which its tags may target.
+- The last frame of a FLAC stream, shorter than the others, lasts what it holds, not a whole block.
+- `PlanGrowingHLS` publishes a segment once the audio that closes it is there, and serves audio ending before the video
+  as `PlanHLS` does; a laced track it cannot time is spread as `PlanHLS` spreads it.
+- `PlanHLS` times the last sample of an audio track alone in its segment as the full pass does.
+- `Diagnose` no longer raises `unsized-laced-audio` for a track whose frames state their length.
+- CLI: a read of an `s3://` source stops with the command.
+- WASM: a refused input names the function that was called.
+
 ## [0.78.0] - 2026-12-18
 
 ### Breaking
