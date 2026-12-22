@@ -4,7 +4,7 @@ LDFLAGS = -s -w -X main.version=$(VERSION)
 GOLANGCI_LINT_VERSION := v2.14.0
 BIN = mkvgo
 
-.PHONY: build test vet fuzz gate heavy bench clean release wasm wasm-smoke preflight ci-status
+.PHONY: build test vet fuzz gate heavy bench clean release wasm wasm-smoke preflight ci-status e2e
 
 # CGO_ENABLED=0: mkvgo is pure Go; keep the binaries static (and buildable
 # without a C toolchain - net/http would otherwise link the cgo resolver).
@@ -41,7 +41,7 @@ heavy:
 	docker run --rm --cpus 4 --memory 6g -v "$(CURDIR)":/src -w /src \
 	  -v mkvgo-gocache:/root/.cache/go-build -v mkvgo-gomod:/go/pkg/mod -e GOFLAGS=-buildvcs=false \
 	  golang:1.27.4-trixie sh -c 'go test -race -count=1 ./... && FUZZTIME=$(HEAVY_FUZZTIME) scripts/fuzz-all.sh; rc=$$?; \
-	  chown -R $(shell id -u):$(shell id -g) /src/mkv /src/mp4 /src/ebml /src/httpfs /src/internal; exit $$rc'
+	  chown -R $(shell id -u):$(shell id -g) /src/mkv /src/mp4 /src/ebml /src/httpfs /src/mkvhttp /src/internal; exit $$rc'
 
 # End-to-end verification against real ffmpeg/ffprobe (opt-in):
 #   make e2e                            # local ffmpeg on PATH
@@ -71,7 +71,7 @@ preflight:
 	@echo "== version check test =="; scripts/version-check_test.sh
 	@RELEASE=$(RELEASE) scripts/release-check.sh
 	@echo "== gofmt =="; \
-	  bad="$$(gofmt -l . | grep -v '^\.' || true)"; \
+	  bad="$$(gofmt -l . | grep -v '^bench/' || true)"; \
 	  [ -z "$$bad" ] || { echo "$$bad"; echo "gofmt: files need formatting"; exit 1; }
 	@for os in linux windows darwin; do \
 	  echo "== GOOS=$$os build+vet =="; \
