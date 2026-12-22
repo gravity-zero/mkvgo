@@ -258,7 +258,9 @@ cue times matching no actual video keyframe (stale index), subtitle blocks
 without BlockDuration (cue end times lost), video without DefaultDuration,
 AAC without its AudioSpecificConfig, undecodable bytes the reader had to
 skip between elements (`undecodable-bytes`: junk ahead of the metadata, a
-padded region). Every finding names the fix (usually `mkvgo reindex`; on a
+padded region), a `TrackTimestampScale` mkvgo does not apply
+(`track-timestamp-scale`), a file asking for a reader past Matroska version 4
+(`doctype-read-version`). Every finding names the fix (usually `mkvgo reindex`; on a
 file with undecodable bytes the strict reindex is refused, so the findings
 name `mkvgo reindex --resync` instead).
 

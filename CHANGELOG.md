@@ -22,6 +22,9 @@ there are any; an older version moves to its series' file in
   `WebMDocTypeVersion` returns 4 for any track.
 - A Matroska rewrite writes more of what its source states (chapters, block flags, see Fixed), so its bytes change.
   `split` and `join` drop the tags of an edition, chapter or attachment they leave out.
+- `EditInPlace` refuses, with `ErrNoRoomInPlace`, a damaged file it could not edit safely (see Fixed): use the full
+  rewrite.
+- A track whose blocks are compressed twice over reads as `CompressionUnknown` and is refused; it was decoded wrong.
 - WASM: `probe` and `openHLS` refuse an `ArrayBuffer`: pass a `Uint8Array` or a `Blob`.
 
 ### Added
@@ -30,12 +33,25 @@ there are any; an older version moves to its series' file in
   `concat-segment`; WASM `measureBandwidth`): an on-demand plan of a Matroska source declares the exact bit rates, its
   manifests byte-identical to the ones the full pass writes. Off by default: it reads the whole file as the plan is
   built. See [docs/library.md](docs/library.md).
-- `Block.Invisible` and `Block.Discardable`, `Container.ChaptersEdition`, `Chapter.Unmodeled`, `Edition.Unmodeled` and
+- `validate` reports a `TrackTimestampScale`, which mkvgo does not apply (`track-timestamp-scale`), and a file asking
+  for a reader past Matroska version 4 (`doctype-read-version`).
+- `Block.Unmodeled`, `Block.Invisible` and `Block.Discardable`, `Container.ChaptersEdition`, `Chapter.Unmodeled`, `Edition.Unmodeled` and
   `writer.WriteContainerChapters`: what a rewrite carries over.
 - `BlockReader.SetFrameHeads` and `Block.Head`: a header-only walk hands out the first bytes of each frame.
 
 ### Fixed
 
+- `edit-inplace` could erase the media of a damaged file: a `Tags` declaring a size reaching over the clusters was
+  voided with every frame under it. The edit is now checked before a byte is written, and refused when it covers a
+  cluster or would not be read back.
+- `edit-inplace` puts no element behind a file's damaged end, which made reading fail there, and drops the SeekHead
+  entries leading nowhere, which hid the new title.
+- A damaged `Tracks` no longer costs the first cluster its blocks, nor fails the block walk.
+- A track stating one compression for its CodecPrivate and another for its blocks is read with both, in
+  `ContentEncodingOrder`; the last one stated was applied alone.
+- A Matroska rewrite keeps a block's `CodecState` and `ReferencePriority`, and `merge` the first file's other editions.
+- A `BlockGroup` of a track with a `DefaultDuration` always states its `BlockDuration`, and `StreamWriter` writes a
+  block's duration and discard padding, which it dropped.
 - A Matroska rewrite keeps each chapter's languages (a French title read back as English), its titles in other
   languages, its hidden and enabled flags and its nanoseconds, and each edition's UID and ordered flag.
 - A Matroska rewrite keeps a frame marked invisible or discardable: an invisible one was displayed.

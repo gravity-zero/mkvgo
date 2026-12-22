@@ -1846,7 +1846,8 @@ notes](../CHANGELOG.md).
 `BlockAddID`, 1 when absent): a VP8/VP9 alpha plane (1), ITU-T T.35 metadata such as HDR10+ (4), a WebVTT cue's
 settings, identifier and comments (1, settings on the first line). The writer writes a block with additions as a
 `BlockGroup` (never laced), so every rewrite - reindex, edit, track removal, merge, split, join - keeps them, with the
-track's `BlockAdditionMappings`. Converting WebVTT carries the cue settings onto the WebVTT timing line (`to-hls`, the
+track's `BlockAdditionMappings`. `Block.Unmodeled` does the same for the group's `CodecState` and non-zero
+`ReferencePriority`, as read. Converting WebVTT carries the cue settings onto the WebVTT timing line (`to-hls`, the
 `.vtt` extraction) and into the native `wvtt` sample's `sttg` and `iden` boxes. MP4 has no standard place for a VP9
 alpha plane or VP9 HDR10+ metadata: to-mp4 and the CMAF packaging do not carry them.
 
@@ -2916,7 +2917,9 @@ then the Chapters, the Info and the Tracks are voided there and written again
 at the end of the Segment, which grows by them (RFC 9559 6.1 and 6.8); that
 takes a head SeekHead and nothing after the Segment. When the edit fits
 nowhere, `EditInPlace` returns an error matching `matroska.ErrNoRoomInPlace`
-(`errors.Is`) before writing a byte, and `EditMetadata` is the way through. A Segment of unknown size (a live
+(`errors.Is`) before writing a byte, and `EditMetadata` is the way through. The same error refuses a damaged file the
+edit would harm: every write is first laid over the file in memory, which must still open with the edited metadata, and
+none may cover a Cluster. A Segment of unknown size (a live
 recording) is edited like any other.
 
 Modifies the file directly without rewriting cluster data; the file grows only by the elements moved to the end of the
