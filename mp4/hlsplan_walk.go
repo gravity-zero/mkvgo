@@ -211,7 +211,7 @@ func (p *HLSPlan) walkWindow(ctx context.Context, n int, segStart, segEnd int64,
 			rec.end()
 			for ti := range p.tracks {
 				if !crossed[ti] {
-					p.learnTrackEnd(ti, maxInt64(seen[ti], segStart))
+					p.learnTrackEnd(ti, max(seen[ti], segStart))
 				}
 			}
 			break

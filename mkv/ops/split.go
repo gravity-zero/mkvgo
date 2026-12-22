@@ -416,9 +416,9 @@ func rebaseChapters(chapters []mkv.Chapter, deltaMs int64) []mkv.Chapter {
 	}
 	out := make([]mkv.Chapter, len(chapters))
 	for i, ch := range chapters {
-		ch.StartMs = max0(ch.StartMs - deltaMs)
+		ch.StartMs = max(ch.StartMs-deltaMs, 0)
 		if ch.EndMs > 0 {
-			ch.EndMs = max0(ch.EndMs - deltaMs)
+			ch.EndMs = max(ch.EndMs-deltaMs, 0)
 		}
 		ch.SubChapters = rebaseChapters(ch.SubChapters, deltaMs)
 		out[i] = ch
@@ -433,13 +433,6 @@ func clampWindow(endMs, windowEndMs int64) int64 {
 		return windowEndMs
 	}
 	return endMs
-}
-
-func max0(v int64) int64 {
-	if v < 0 {
-		return 0
-	}
-	return v
 }
 
 // rangesEvery builds keyframe-aligned split ranges of roughly everyMs each.

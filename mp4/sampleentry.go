@@ -33,7 +33,6 @@ func parseSampleEntry(tr *inTrack, stsdPayload []byte) (described bool, fourcc s
 
 // parseEntry is parseSampleEntry on one entry; a protected entry recurses on its original format.
 func parseEntry(tr *inTrack, typ string, payload []byte) (bool, string, error) {
-	const visualHdr = 78
 	audioHdr := audioExtOffset(payload)
 	tr.codec = typ
 	var err error
@@ -53,21 +52,21 @@ func parseEntry(tr *inTrack, typ string, payload []byte) (bool, string, error) {
 	case "avc1", "avc3", "dvav", "dva1":
 		// dvav/dva1 are Dolby Vision over AVC: an avcC plus a dvcC/dvvC box.
 		tr.codec = "h264"
-		err = extractVisual(tr, payload, visualHdr, "avcC")
+		err = extractVisual(tr, payload, "avcC")
 	case "hvc1", "hev1", "dvhe", "dvh1":
 		// dvhe/dvh1 are Dolby Vision over HEVC: an hvcC plus a dvcC/dvvC box.
 		tr.codec = "hevc"
-		err = extractVisual(tr, payload, visualHdr, "hvcC")
+		err = extractVisual(tr, payload, "hvcC")
 	case "av01", "dav1":
 		// dav1 is Dolby Vision over AV1: an av1C plus a dvvC box.
 		tr.codec = "av1"
-		err = extractVisual(tr, payload, visualHdr, "av1C")
+		err = extractVisual(tr, payload, "av1C")
 	case "vp09":
 		// The vpcC (FullBox form) becomes the Matroska CodecPrivate, so the
 		// colour/bit-depth it carries survives into MKV (the reader parses both
 		// forms).
 		tr.codec = "vp9"
-		err = extractVisual(tr, payload, visualHdr, "vpcC")
+		err = extractVisual(tr, payload, "vpcC")
 	case "mp4a":
 		var ok bool
 		ok, err = parseMP4A(tr, payload, audioHdr)
@@ -276,22 +275,25 @@ func childConfig(entryPayload []byte, headerLen int, configType string) ([]byte,
 	return cfg.payload, nil
 }
 
-func extractVisual(tr *inTrack, payload []byte, headerLen int, configType string) error {
+// visualHdr is the length of a VisualSampleEntry's fixed fields, before its child boxes.
+const visualHdr = 78
+
+func extractVisual(tr *inTrack, payload []byte, configType string) error {
 	if len(payload) >= 32 {
 		tr.width = uint32(binary.BigEndian.Uint16(payload[24:26]))
 		tr.height = uint32(binary.BigEndian.Uint16(payload[26:28]))
 	}
-	cfg, err := childConfig(payload, headerLen, configType)
+	cfg, err := childConfig(payload, visualHdr, configType)
 	if err != nil {
 		return err
 	}
 	tr.codecPrivate = append([]byte(nil), cfg...)
-	parseColr(tr, payload, headerLen)
-	parseHDRStatic(tr, payload, headerLen)
-	parseSpatial(tr, payload, headerLen)
-	parseDolbyVision(tr, payload, headerLen)
-	parsePasp(tr, payload, headerLen)
-	parseBitrate(tr, payload, headerLen)
+	parseColr(tr, payload, visualHdr)
+	parseHDRStatic(tr, payload, visualHdr)
+	parseSpatial(tr, payload, visualHdr)
+	parseDolbyVision(tr, payload, visualHdr)
+	parsePasp(tr, payload, visualHdr)
+	parseBitrate(tr, payload, visualHdr)
 	return nil
 }
 

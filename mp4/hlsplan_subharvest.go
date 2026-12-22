@@ -271,7 +271,7 @@ func (h *subHarvest) harvested(start int64, sub int) (ms int64, known, whole boo
 // under the window budget, which a cursor ahead of the video can outrun: those are copied again when asked for, and
 // still the source gave half what it did walked for each subtitle (a 1080p episode over a network mount, 30 segments
 // with 3 subtitles: 1.30 GB asked of it, 666 MB now; 333 MB without the subtitles).
-func (p *HLSPlan) prebuildsTables(context.Context) bool {
+func (p *HLSPlan) prebuildsTables() bool {
 	return !p.mp4src && p.streams()
 }
 
@@ -310,7 +310,7 @@ func (p *HLSPlan) extendCursorHarvested(ctx context.Context, i int, cur *subCurs
 	// them built). A local one builds them too: the window is a structure, and a viewer coming back to the start
 	// plays the very windows the probe built (a seek mid-film then back to the start: 208 % read walking them, 280 %).
 	behind := !p.networkSrc(ctx)
-	build := p.prebuildsTables(ctx) && (uptoMs > 0 || behind)
+	build := p.prebuildsTables() && (uptoMs > 0 || behind)
 	first := 0
 	if !behind {
 		first = sort.Search(len(p.bounds), func(k int) bool { return p.bounds[k] >= uptoMs }) - 1

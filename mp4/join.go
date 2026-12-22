@@ -108,13 +108,13 @@ func Join(ctx context.Context, sources []string, dstPath string, opts ...Options
 	var chs []mkv.Chapter
 	for i, m := range models {
 		for j, ch := range flattenChapters(m.meta.Chapters) {
-			ch.StartMs += roundMs(offsets[i])
+			ch.StartMs += roundNsToMs(offsets[i])
 			if ch.EndMs > 0 {
-				ch.EndMs += roundMs(offsets[i])
+				ch.EndMs += roundNsToMs(offsets[i])
 			}
 			// A chapter a split cut in two comes back whole: the next part of that split, same title, running into the seam (or to the previous file's end as read, which truncates where the seam rounds).
-			if n := len(chs); n > 0 && j == 0 && m.link.continues(models[i-1].link) && ch.StartMs == roundMs(offsets[i]) && chs[n-1].Title == ch.Title &&
-				(chs[n-1].EndMs == 0 || chs[n-1].EndMs == ch.StartMs || chs[n-1].EndMs == roundMs(offsets[i-1])+models[i-1].meta.DurationMs) {
+			if n := len(chs); n > 0 && j == 0 && m.link.continues(models[i-1].link) && ch.StartMs == roundNsToMs(offsets[i]) && chs[n-1].Title == ch.Title &&
+				(chs[n-1].EndMs == 0 || chs[n-1].EndMs == ch.StartMs || chs[n-1].EndMs == roundNsToMs(offsets[i-1])+models[i-1].meta.DurationMs) {
 				chs[n-1].EndMs = ch.EndMs
 				continue
 			}

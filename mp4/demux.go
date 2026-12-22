@@ -360,7 +360,7 @@ func (c *blockCursor) next() (mkv.Block, int64, error) {
 		c.at++
 		tk := &c.mv.tracks[ref.track]
 		s := &tk.samples[ref.idx]
-		data, err := c.sr.read(ref.track, tk.samples, ref.idx)
+		data, err := c.sr.read(tk.samples, ref.idx)
 		if err != nil {
 			return mkv.Block{}, 0, errf("read sample: %w", err)
 		}
@@ -411,9 +411,9 @@ func newTrackWindows(src io.ReadSeeker, size int64, tracks int) *trackWindows {
 	return sr
 }
 
-// read returns a copy of track ti's sample idx: from the windows holding its
+// read returns a copy of a track's sample idx: from the windows holding its
 // bytes, the oldest window refilled from the first byte none holds.
-func (sr *trackWindows) read(ti int, samples []inSample, idx int) ([]byte, error) {
+func (sr *trackWindows) read(samples []inSample, idx int) ([]byte, error) {
 	off, end := samples[idx].offset, samples[idx].offset+int64(samples[idx].size)
 	if off < 0 || end < off || end > sr.size {
 		return nil, io.ErrUnexpectedEOF // a size the table declares past the source is not allocated
@@ -526,7 +526,7 @@ func minTimecode(blocks []mkv.Block) int64 {
 
 // editedDurationMs is the longest track presentation when an edit list sets one, each other track ending with its media; 0 when no track has an edit list.
 func editedDurationMs(mv *movie) int64 {
-	var max int64
+	var last int64
 	edited := false
 	for i := range mv.tracks {
 		t := &mv.tracks[i]
@@ -542,12 +542,12 @@ func editedDurationMs(mv *movie) int64 {
 		} else {
 			end = t.durationMs
 		}
-		max = maxInt64(max, end)
+		last = max(last, end)
 	}
 	if !edited {
 		return 0
 	}
-	return max
+	return last
 }
 
 func movieDurationMs(mv *movie) int64 {
@@ -607,11 +607,4 @@ func readSample(r io.ReadSeeker, off int64, size uint32) ([]byte, error) {
 		return nil, err
 	}
 	return buf, nil
-}
-
-func maxInt64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }

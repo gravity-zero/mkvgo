@@ -104,7 +104,7 @@ func (m *MKVWriter) WriteStartWebM(version uint64) error {
 }
 
 func (m *MKVWriter) writeStartWebMUnplaced(version uint64) error {
-	if err := writeEBMLHeaderDocType(m.W, "webm", version, 2); err != nil {
+	if err := writeEBMLHeaderDocType(m.W, "webm", version); err != nil {
 		return err
 	}
 	return m.startSegment()

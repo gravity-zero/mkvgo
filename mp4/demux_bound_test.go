@@ -16,7 +16,7 @@ func TestTrackWindowsRefuseASamplePastTheSource(t *testing.T) {
 	var m0, m1 runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&m0)
-	_, err := sr.read(0, []inSample{{offset: 100, size: 0xFFFFFFF0}}, 0)
+	_, err := sr.read([]inSample{{offset: 100, size: 0xFFFFFFF0}}, 0)
 	runtime.ReadMemStats(&m1)
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("a sample past the source: %v", err)
@@ -33,7 +33,7 @@ func TestTrackWindowsRefuseASamplePastTheCap(t *testing.T) {
 	var m0, m1 runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&m0)
-	_, err := sr.read(0, []inSample{{offset: 0, size: 1 << 29}}, 0)
+	_, err := sr.read([]inSample{{offset: 0, size: 1 << 29}}, 0)
 	runtime.ReadMemStats(&m1)
 	if err == nil || errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("a 512 MiB sample: %v, want a refusal naming the cap", err)

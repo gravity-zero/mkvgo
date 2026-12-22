@@ -2,8 +2,8 @@ package reader
 
 import (
 	"math"
-	"sort"
 
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -45,13 +45,7 @@ func keyframeTimesMs(c *mkv.Container) []int64 {
 	if len(c.Cues) == 0 {
 		return nil
 	}
-	var videoTrack uint64
-	for i := range c.Tracks {
-		if c.Tracks[i].Type == mkv.VideoTrack {
-			videoTrack = c.Tracks[i].ID
-			break
-		}
-	}
+	videoTrack := videoTrackID(c)
 	times := make([]int64, 0, len(c.Cues))
 	for _, cue := range c.Cues {
 		if videoTrack != 0 && cue.Track != 0 && cue.Track != videoTrack {
@@ -66,12 +60,5 @@ func keyframeTimesMs(c *mkv.Container) []int64 {
 			times = append(times, cue.TimeMs)
 		}
 	}
-	sort.Slice(times, func(a, b int) bool { return times[a] < times[b] })
-	out := times[:1]
-	for _, t := range times[1:] {
-		if t != out[len(out)-1] {
-			out = append(out, t)
-		}
-	}
-	return out
+	return arith.SortedUnique(times)
 }

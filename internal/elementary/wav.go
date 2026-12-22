@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/gravity-zero/mkvgo/internal/arith"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -133,20 +134,13 @@ func newWAVStream(src *source, f []byte, size int64) (Stream, error) {
 // pcmBlockSamples is how many sample frames a block holds at rate: the fewest of at least 20 ms that are an exact
 // number of nanoseconds, if 40 ms or less, else 25 ms rounded; fewer when the block would pass maxPCMBlock.
 func pcmBlockSamples(rate int64, align int) int64 {
-	step := rate / gcd(rate, 1_000_000_000)
+	step := rate / int64(arith.GCD(uint64(rate), 1_000_000_000))
 	lo := (rate*pcmBlockMinMs + 999) / 1000
 	n := (lo + step - 1) / step * step
 	if n*1000 > rate*pcmBlockMaxMs {
 		n = max((rate*pcmBlockLoneMs+500)/1000, 1)
 	}
 	return max(min(n, int64(maxPCMBlock/align)), 1)
-}
-
-func gcd(a, b int64) int64 {
-	for b != 0 {
-		a, b = b, a%b
-	}
-	return a
 }
 
 func (s *wavStream) Track() mkv.Track { return s.track }

@@ -33,7 +33,7 @@ func TestSplitLinksCarryTheirCut(t *testing.T) {
 		t.Fatalf("cuts %v, want two positive then none", cuts)
 	}
 	m := mustCutModel(t, parts[0])
-	if got := m.tracks[m.ref].ptNs(0, m.movieTS) + cuts[0]; roundMs(got) < 1900 || roundMs(got) > 2100 {
-		t.Errorf("part 1 is cut %d ms in, want about 2000", roundMs(cuts[0]))
+	if got := m.tracks[m.ref].ptNs(0, m.movieTS) + cuts[0]; roundNsToMs(got) < 1900 || roundNsToMs(got) > 2100 {
+		t.Errorf("part 1 is cut %d ms in, want about 2000", roundNsToMs(cuts[0]))
 	}
 }

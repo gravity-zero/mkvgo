@@ -184,7 +184,8 @@ type segInfo struct {
 //
 //	master.m3u8            multivariant playlist (BANDWIDTH/RESOLUTION/CODECS,
 //	                       subtitle renditions)
-//	playlist.m3u8          the muxed audio+video media playlist
+//	playlist.m3u8          the primary rendition's media playlist (video, else the first audio)
+//	audioN.m3u8            one media playlist per other audio track
 //	init.mp4               CMAF initialisation segment
 //	seg00001.m4s …         media segments (styp + moof + mdat)
 //	subN.m3u8, subN_*.vtt  one segmented WebVTT playlist per text subtitle track
@@ -410,7 +411,7 @@ func remuxToHLSInto(ctx context.Context, srcPath, outputDir string, op *Options)
 	if o.SingleFile {
 		// One progressive file per rendition (init + sidx + fragments); the
 		// playlists reference it by byte ranges.
-		segs, rends, err = writeSingleFileRenditions(ctx, &o, fs, outputDir, fts, bounds, meta, src)
+		segs, rends, err = writeSingleFileRenditions(ctx, fs, outputDir, fts, bounds, meta, src)
 		if err != nil {
 			return nil, err
 		}
@@ -436,7 +437,7 @@ func remuxToHLSInto(ctx context.Context, srcPath, outputDir string, op *Options)
 		// extra media). Skipped when encrypting (a ciphertext subrange is
 		// not independently decryptable).
 		if v := pickVideoFrag(fts); v != nil && o.Encrypt == nil && o.CENC == nil && len(iframesAll) > 0 {
-			pl := buildIFramePlaylist(&o, fts, dursOf(segs), iframesAll)
+			pl := buildIFramePlaylist(&o, dursOf(segs), iframesAll)
 			if err := fs.DoWriteFile(filepath.Join(outputDir, "iframe.m3u8"), pl, 0o644); err != nil {
 				return nil, err
 			}
@@ -476,7 +477,7 @@ func remuxToHLSInto(ctx context.Context, srcPath, outputDir string, op *Options)
 		}
 	}
 	for i := range subs {
-		if err := writeSubtitleRendition(&o, fs, outputDir, i, &subs[i], bounds, durs, fts); err != nil {
+		if err := writeSubtitleRendition(&o, fs, outputDir, i, &subs[i], bounds, durs); err != nil {
 			return nil, err
 		}
 	}
@@ -778,8 +779,6 @@ func segmentBoundaries(video []fragSample, targetMs int64) []int64 {
 	return bounds
 }
 
-// primaryIndex returns the index of the presentation's primary track: the
-// video track, or - audio-only presentation - the first track.
 // applyAudioPresentationShift re-bases each shifted audio track's edit-list
 // presentation offset (Options.AudioPresentationShift, ns; positive = the
 // track's content starts late and is presented earlier). It runs AFTER the
@@ -817,6 +816,8 @@ func roundNsToMs(ns int64) int64 {
 	return -((-ns + 500_000) / 1_000_000)
 }
 
+// primaryIndex returns the index of the presentation's primary track: the
+// video track, or - audio-only presentation - the first track.
 func primaryIndex(fts []*fragTrack) int {
 	for i := range fts {
 		if fts[i].outTrack.spec.video {
@@ -1056,8 +1057,6 @@ func writeSegments(ctx context.Context, o *Options, fs *mkv.FS, dir string, fts 
 	return infos, iframes, nil
 }
 
-// buildSegmentFile returns one rendition segment's styp + moof + mdat header;
-// the caller appends the seg.dataLen sample bytes after it.
 // segmentFileLen is len(buildSegmentFile(seq, seg)) for a segment with no CENC
 // data, computed from the box layout instead of building it: a plan needs the
 // length of every segment head of every rendition (BANDWIDTH, the I-frame byte
@@ -1078,6 +1077,8 @@ func segmentFileLen(seg trackSegment) int64 {
 	return styp + smallBoxHeaderLen + mfhd + traf + int64(len(seg.samples))*perSample + segmentMdatHeaderLen(seg.dataLen)
 }
 
+// buildSegmentFile returns one rendition segment's styp + moof + mdat header;
+// the caller appends the seg.dataLen sample bytes after it.
 func buildSegmentFile(seq uint32, seg trackSegment) []byte {
 	moof := buildMoof(seq, []trackSegment{seg})
 	out := make([]byte, 0, len(moof)+32)
@@ -1220,7 +1221,7 @@ func urlRewriter(o *Options) func(string) string {
 // timestamps) plus its media playlist. Options.SubtitleOffsetMs shifts every
 // cue (see subtitle.ShiftCues) before windowing, so a re-synced track lands
 // in the right segment and, for a zero offset, is byte-identical to before.
-func writeSubtitleRendition(o *Options, fs *mkv.FS, dir string, idx int, st *hlsSubTrack, bounds []int64, durs []float64, fts []*fragTrack) error {
+func writeSubtitleRendition(o *Options, fs *mkv.FS, dir string, idx int, st *hlsSubTrack, bounds []int64, durs []float64) error {
 	subtitle.SettleCueEnds(st.cues, 0)
 	cues := subtitle.ShiftCues(st.cues, o.SubtitleOffsetMs)
 	for k := range durs {
@@ -1359,7 +1360,7 @@ func dursOf(segs []segInfo) []float64 {
 // buildIFramePlaylist renders the trick-play playlist (EXT-X-I-FRAMES-ONLY):
 // one entry per segment-leading keyframe, its fragment of its own (a byte
 // range of the segment would hand a player a trun listing samples it lacks).
-func buildIFramePlaylist(o *Options, fts []*fragTrack, durs []float64, iframes []iframeRef) []byte {
+func buildIFramePlaylist(o *Options, durs []float64, iframes []iframeRef) []byte {
 	rw := urlRewriter(o)
 	var max float64
 	for _, d := range durs {

@@ -1,6 +1,8 @@
 package reader
 
 import (
+	"encoding/binary"
+
 	"github.com/gravity-zero/mkvgo/internal/codec/av1"
 	"github.com/gravity-zero/mkvgo/internal/codec/h26x"
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -96,8 +98,8 @@ func hdrFromHEVCFrame(frame []byte, nalLen int, out *mkv.HDRStaticMetadata) {
 				}
 			case 144:
 				if len(payload) >= 4 {
-					out.MaxCLL = uint32(be16(payload))
-					out.MaxFALL = uint32(be16(payload[2:]))
+					out.MaxCLL = uint32(binary.BigEndian.Uint16(payload))
+					out.MaxFALL = uint32(binary.BigEndian.Uint16(payload[2:]))
 				}
 			}
 		})
@@ -112,14 +114,14 @@ func masteringFromSEI(p []byte) *mkv.MasteringDisplay {
 	if len(p) < 24 {
 		return nil
 	}
-	chroma := func(off int) float64 { return float64(be16(p[off:])) / 50000 }
+	chroma := func(off int) float64 { return float64(binary.BigEndian.Uint16(p[off:])) / 50000 }
 	return &mkv.MasteringDisplay{
 		GreenX: chroma(0), GreenY: chroma(2),
 		BlueX: chroma(4), BlueY: chroma(6),
 		RedX: chroma(8), RedY: chroma(10),
 		WhiteX: chroma(12), WhiteY: chroma(14),
-		LuminanceMax: float64(be32(p[16:])) / 10000,
-		LuminanceMin: float64(be32(p[20:])) / 10000,
+		LuminanceMax: float64(binary.BigEndian.Uint32(p[16:])) / 10000,
+		LuminanceMin: float64(binary.BigEndian.Uint32(p[20:])) / 10000,
 	}
 }
 
@@ -141,11 +143,6 @@ func forEachSEIMessage(rbsp []byte, fn func(pt int, payload []byte)) {
 	}
 }
 
-func be16(b []byte) uint16 { return uint16(b[0])<<8 | uint16(b[1]) }
-func be32(b []byte) uint32 {
-	return uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
-}
-
 // --- AV1 -----------------------------------------------------------------------
 
 // hdrFromAV1TU scans the OBUs of a temporal unit for the HDR_CLL and HDR_MDCV
@@ -163,8 +160,8 @@ func hdrFromAV1TU(tu []byte, out *mkv.HDRStaticMetadata) {
 		switch mt {
 		case 1: // METADATA_TYPE_HDR_CLL
 			if len(p) >= 4 {
-				out.MaxCLL = uint32(be16(p))
-				out.MaxFALL = uint32(be16(p[2:]))
+				out.MaxCLL = uint32(binary.BigEndian.Uint16(p))
+				out.MaxFALL = uint32(binary.BigEndian.Uint16(p[2:]))
 			}
 		case 2: // METADATA_TYPE_HDR_MDCV
 			if md := masteringFromAV1(p); md != nil {
@@ -182,14 +179,14 @@ func masteringFromAV1(p []byte) *mkv.MasteringDisplay {
 	if len(p) < 24 {
 		return nil
 	}
-	chroma := func(off int) float64 { return float64(be16(p[off:])) / 65536 }
+	chroma := func(off int) float64 { return float64(binary.BigEndian.Uint16(p[off:])) / 65536 }
 	return &mkv.MasteringDisplay{
 		RedX: chroma(0), RedY: chroma(2),
 		GreenX: chroma(4), GreenY: chroma(6),
 		BlueX: chroma(8), BlueY: chroma(10),
 		WhiteX: chroma(12), WhiteY: chroma(14),
-		LuminanceMax: float64(be32(p[16:])) / 256,
-		LuminanceMin: float64(be32(p[20:])) / 16384,
+		LuminanceMax: float64(binary.BigEndian.Uint32(p[16:])) / 256,
+		LuminanceMin: float64(binary.BigEndian.Uint32(p[20:])) / 16384,
 	}
 }
 

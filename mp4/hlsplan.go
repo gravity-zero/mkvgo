@@ -146,12 +146,12 @@ type HLSPlan struct {
 	// lie far apart (scatteredWindow), the window is read as one short walk
 	// per track from its own block instead. The bytes are the same either way;
 	// only the first window after a seek pays the traversal.
-	trackPos [][]reader.BlockPos
+	trackPos   [][]reader.BlockPos
+	medianSpan int64 // what a window usually spans (medianSpanOf)
+	spanCap    int64 // the most windowSpan reports
 	// trackCues: each track's own cue points by time (absolute cluster offsets); trackCueGapMs its widest cue spacing;
 	// trackEndMs (segMu): where a walk that met the end of the source last saw it. A walk does not wait for a track
 	// past its end, nor for one whose next block lies far past the window's bytes (a block-ordered tail).
-	medianSpan    int64 // what a window usually spans (medianSpanOf); spanCap, the most windowSpan reports
-	spanCap       int64
 	trackCues     [][]mkv.CuePoint
 	trackCueGapMs []int64
 	trackEndMs    []int64
@@ -545,12 +545,7 @@ func planHLS(ctx context.Context, srcPath string, opts ...Options) (*HLSPlan, er
 
 	// Playlists. Segment durations come from the boundaries; the last segment
 	// ends at the video's final PTS + duration (segEndOrLast's rule).
-	vi := 0
-	for i, pt := range p.tracks {
-		if pt == video {
-			vi = i
-		}
-	}
+	vi := p.videoIndex()
 	endMs := lastPts[vi] + video.lastDurTS*int64(movieTimescale)/int64(video.ft.timescale)
 	p.durs = make([]float64, p.segCount)
 	for k := 0; k < p.segCount; k++ {
@@ -589,10 +584,7 @@ func planHLS(ctx context.Context, srcPath string, opts ...Options) (*HLSPlan, er
 			p.winPeak = s.bytes
 		}
 	}
-	fts := make([]*fragTrack, len(p.tracks))
-	for i, pt := range p.tracks {
-		fts[i] = pt.ft
-	}
+	fts := p.fts()
 	// Options.AudioPresentationShift: re-base the shifted audio tracks'
 	// edit-list offsets before the init segments are built. The fragment
 	// decode times were derived above from the UNSHIFTED first PTS, exactly

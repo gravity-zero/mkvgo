@@ -65,9 +65,7 @@ func readLaceHeader(r io.ByteReader, lacing byte, frameCount int, dataLen int64)
 			return nil, 0, fmt.Errorf("unknown lacing type %d", lacing)
 		}
 	}
-	// decodeLacingSizes sizes the last frame from the payload's length: hand it the header in front of a stand-in for the frames' length.
-	sizes, headerLen, err = decodeLacingSizesLen(lacing, hdr, frameCount, dataLen)
-	return sizes, headerLen, err
+	return decodeLacingSizesLen(lacing, hdr, frameCount, dataLen)
 }
 
 // decodeLacingSizes reads the per-frame sizes from a laced block's lacing

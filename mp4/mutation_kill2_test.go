@@ -39,7 +39,7 @@ func TestFindSyncMaxScanCapLenMinus2(t *testing.T) {
 	// Original: 2 > 2 is false → keeps maxScan=2 → finds syncword.
 	// Mutated:  2 >= 2 is true → maxScan=1 → misses syncword.
 	frame := []byte{0x00, 0x00, 0x0B, 0x77}
-	if got := findSync(frame, 0x0B77, 2); got != 2 {
+	if got := findSync(frame, 2); got != 2 {
 		t.Errorf("syncword at index 2 with maxScan==len-2: got %d, want 2", got)
 	}
 }
@@ -53,7 +53,7 @@ func TestFindSyncArithmeticMinus2(t *testing.T) {
 	// Original: 4 > 3 → cap to 3, loop 0..3, finds syncword.
 	// Mutated (2→1): cap to len-1=4, loop 0..4, frame[5] OOB panic.
 	frame := []byte{0x00, 0x00, 0x0B, 0x77, 0xFF}
-	if got := findSync(frame, 0x0B77, 4); got != 2 {
+	if got := findSync(frame, 4); got != 2 {
 		t.Errorf("syncword at index 2: got %d, want 2", got)
 	}
 }

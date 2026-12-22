@@ -166,7 +166,7 @@ func scanFirstBlockTimes(ctx context.Context, path string, fs *mkv.FS, want, vid
 		n, err := buf.ReadFrom(io.LimitReader(r, h.Size))
 		// A cut-off cluster still carries blocks up to the cut: scan the
 		// prefix that was read, then stop.
-		scanClusterFirstTimes(buf.Bytes(), want, video, firstTC, &videoKF)
+		scanClusterFirstTimes(buf.Bytes(), video, firstTC, &videoKF)
 		if err != nil || n < h.Size {
 			break
 		}
@@ -176,7 +176,7 @@ func scanFirstBlockTimes(ctx context.Context, path string, fs *mkv.FS, want, vid
 }
 
 // scanClusterFirstTimes updates firstTC/videoKF from one cluster body.
-func scanClusterFirstTimes(body []byte, want, video map[uint64]bool, firstTC map[uint64]int64, videoKF **int64) {
+func scanClusterFirstTimes(body []byte, video map[uint64]bool, firstTC map[uint64]int64, videoKF **int64) {
 	br := bytes.NewReader(body)
 	var clusterTS int64
 	record := func(track uint64, relTC int16, keyframe bool) {

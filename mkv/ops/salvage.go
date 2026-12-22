@@ -605,7 +605,7 @@ func (w *salvageWalker) copyCluster(h ebml.ElementHeader, elemStart int64, hdrBy
 	}
 	clusterEnd := elemStart + int64(hdrBytes) + h.Size
 
-	if verr := validateClusterBody(body); verr != nil {
+	if verr := clusterBodyParses(body, 0); verr != nil {
 		// Framing (ID + size) is intact but the body does not parse to its
 		// declared end: either the size lies (intact payload behind it) or
 		// bytes inside are damaged. The surgical scan re-derives the child
@@ -927,32 +927,6 @@ func (w *salvageWalker) surgicalGapTimes(outcome *surgicalOutcome, i int) (start
 		}
 	}
 	return startMs, endMs
-}
-
-// validateClusterBody walks every child element of a cluster body
-// structurally - element header decode, declared size fits within the
-// remaining bytes - without interpreting Block payloads. Unlike
-// appendCueFromCluster (which stops at the first keyframe, all it needs), this
-// proves the WHOLE body is well-formed, so garbage injected anywhere inside
-// it - even after a perfectly fine opening element - is caught.
-func validateClusterBody(body []byte) error {
-	br := bytes.NewReader(body)
-	for br.Len() > 0 {
-		h, _, err := ebml.ReadElementHeader(br)
-		if err != nil {
-			return err
-		}
-		if h.Size < 0 {
-			return fmt.Errorf("salvage: cluster child 0x%X has unknown size", h.ID)
-		}
-		if h.Size > int64(br.Len()) {
-			return fmt.Errorf("salvage: cluster child 0x%X size %d exceeds remaining body %d", h.ID, h.Size, br.Len())
-		}
-		if _, err := br.Seek(h.Size, io.SeekCurrent); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // clusterTimestampMs scans a cluster body for its Timestamp child and returns

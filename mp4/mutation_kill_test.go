@@ -368,11 +368,11 @@ func TestParseStssCountAndTruncation(t *testing.T) {
 // return 0; flipping < to <= would return -1 instead.
 func TestFindSyncExact2BytesBoundary(t *testing.T) {
 	frame2 := []byte{0x0B, 0x77} // exactly the syncword
-	if got := findSync(frame2, 0x0B77, 16); got != 0 {
+	if got := findSync(frame2, 16); got != 0 {
 		t.Errorf("2-byte syncword: got %d, want 0", got)
 	}
 	// 1-byte frame must return -1.
-	if got := findSync([]byte{0x0B}, 0x0B77, 16); got != -1 {
+	if got := findSync([]byte{0x0B}, 16); got != -1 {
 		t.Errorf("1-byte frame: got %d, want -1", got)
 	}
 }
@@ -383,11 +383,11 @@ func TestFindSyncMaxScanBoundary(t *testing.T) {
 	// syncword at index 3; frame has 6 bytes total.
 	frame := []byte{0xAA, 0xBB, 0xCC, 0x0B, 0x77, 0xFF}
 	// maxScan=3: checks i=0,1,2,3 → finds syncword.
-	if got := findSync(frame, 0x0B77, 3); got != 3 {
+	if got := findSync(frame, 3); got != 3 {
 		t.Errorf("syncword at maxScan: got %d, want 3", got)
 	}
 	// maxScan=2: syncword at i=3 is beyond maxScan → -1.
-	if got := findSync(frame, 0x0B77, 2); got != -1 {
+	if got := findSync(frame, 2); got != -1 {
 		t.Errorf("syncword past maxScan: got %d, want -1", got)
 	}
 }

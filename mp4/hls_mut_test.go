@@ -200,7 +200,7 @@ func TestHLSMutMasterResolutionFrameRate(t *testing.T) {
 func TestHLSMutBuildIFramePlaylistTargetDuration(t *testing.T) {
 	durs := []float64{2.0, 5.5, 3.0}
 	iframes := []iframeRef{{seg: 1, length: 10}}
-	b := buildIFramePlaylist(nil, nil, durs, iframes)
+	b := buildIFramePlaylist(nil, durs, iframes)
 	mustContain(t, string(b), "#EXT-X-TARGETDURATION:6\n")
 }
 

@@ -86,14 +86,8 @@ func ExtractSubtitle(ctx context.Context, srcPath string, trackID uint64, outPat
 		return err
 	}
 
-	var track *mkv.Track
-	for i := range c.Tracks {
-		if c.Tracks[i].ID == trackID && c.Tracks[i].Type == mkv.SubtitleTrack {
-			track = &c.Tracks[i]
-			break
-		}
-	}
-	if track == nil {
+	track := subtitleTrackByID(c, trackID)
+	if track == nil || track.Type != mkv.SubtitleTrack {
 		return fmt.Errorf("subtitle track %d not found", trackID)
 	}
 	if !isTextSubtitle(track.Codec) {

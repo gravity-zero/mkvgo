@@ -145,7 +145,7 @@ func planHLSFromMP4(ctx context.Context, ps *packagingSource, srcPath string, fs
 		segs = append(segs, segInfo{durSec: p.durs[k], bytes: segBytes, audioBytes: audioBytes, perTrack: perTrack})
 	}
 	if video != nil && o.Encrypt == nil && o.CENC == nil && len(iframes) > 0 {
-		p.iframe = buildIFramePlaylist(o, fts, p.durs, iframes)
+		p.iframe = buildIFramePlaylist(o, p.durs, iframes)
 		p.iframes = iframes
 	}
 

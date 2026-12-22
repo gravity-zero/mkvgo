@@ -67,7 +67,7 @@ func NewWebMStreamWriter(w io.Writer, info mkv.SegmentInfo, tracks []mkv.Track) 
 	}
 	version := mkv.WebMDocTypeVersion(probe)
 	header := func(w io.Writer) error {
-		return writeEBMLHeaderDocType(w, "webm", version, 2)
+		return writeEBMLHeaderDocType(w, "webm", version)
 	}
 	return newStreamWriter(w, info, tracks, header)
 }

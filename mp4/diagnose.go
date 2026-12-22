@@ -251,23 +251,23 @@ type trackLead struct {
 	ns      int64
 }
 
-// trackLeadsFromMoov reads each track's leading empty edit. fragmented is true, with no track, for a fragmented moov:
-// its timelines live in the fragments.
-func trackLeadsFromMoov(moovPayload []byte) (tracks []trackLead, fragmented bool, err error) {
+// trackLeadsFromMoov reads each track's leading empty edit; none for a fragmented moov: its timelines live in
+// the fragments.
+func trackLeadsFromMoov(moovPayload []byte) (tracks []trackLead, err error) {
 	boxes, err := iterBoxes(moovPayload)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if _, fragmented := findMemBox(boxes, "mvex"); fragmented {
-		return nil, true, nil
+		return nil, nil
 	}
 	mvhd, ok := findMemBox(boxes, "mvhd")
 	if !ok {
-		return nil, false, fmt.Errorf("moov without mvhd")
+		return nil, fmt.Errorf("moov without mvhd")
 	}
 	movieTS, _ := parseMovieHeader(mvhd.payload)
 	if movieTS == 0 {
-		return nil, false, fmt.Errorf("mvhd declares no timescale")
+		return nil, fmt.Errorf("mvhd declares no timescale")
 	}
 	// Tracks are named as the probe and retime number them: a chapter or timecode trak is no track of theirs.
 	probeNum := map[int]uint64{}
@@ -302,7 +302,7 @@ func trackLeadsFromMoov(moovPayload []byte) (tracks []trackLead, fragmented bool
 		}
 		tracks = append(tracks, trackLead{num: num, handler: trakHandler(tb), ns: ticksToNs(empty, movieTS)})
 	}
-	return tracks, false, nil
+	return tracks, nil
 }
 
 // audioDelaysFromMoov derives, from each track's edit list, how late every audio track is presented against the
@@ -310,7 +310,7 @@ func trackLeadsFromMoov(moovPayload []byte) (tracks []trackLead, fragmented bool
 // timelines live in the fragments.
 func audioDelaysFromMoov(moovPayload []byte) (map[uint64]int64, error) {
 	delays := map[uint64]int64{}
-	tracks, _, err := trackLeadsFromMoov(moovPayload)
+	tracks, err := trackLeadsFromMoov(moovPayload)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +366,7 @@ func StartTimeMs(ctx context.Context, path string, opts ...Options) (startMs int
 	if err != nil {
 		return 0, false, err
 	}
-	tracks, _, err := trackLeadsFromMoov(moov)
+	tracks, err := trackLeadsFromMoov(moov)
 	if err != nil {
 		return 0, false, errf("start time: %s: %w", shown.Path(path), err)
 	}

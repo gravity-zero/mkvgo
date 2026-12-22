@@ -497,11 +497,7 @@ func sourceMdats(r io.ReadSeeker, size int64) [][2]int64 {
 
 // inMdats reports whether [off, off+n) lies inside one of the ascending ranges (nil: no ranges to hold to).
 func inMdats(ranges [][2]int64, off, n int64) bool {
-	if ranges == nil {
-		return true
-	}
-	i := sort.Search(len(ranges), func(i int) bool { return ranges[i][1] > off })
-	return i < len(ranges) && inMdat(ranges[i:i+1], off, n)
+	return ranges == nil || inMdat(ranges, off, n)
 }
 
 // checkInMdat refuses a trak whose chunks below real (the source's own bytes) lie outside every mdat, such as in the ftyp.

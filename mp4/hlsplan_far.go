@@ -68,7 +68,7 @@ const farTailGapMs = 2000
 func lastWalkedOff(window []segSample) int64 {
 	last := int64(-1)
 	for _, s := range window {
-		last = maxInt64(last, s.off)
+		last = max(last, s.off)
 	}
 	return last
 }
@@ -77,7 +77,7 @@ func lastWalkedOff(window []segSample) int64 {
 func lastWalkedMs(window []segSample) int64 {
 	last := int64(-1)
 	for _, s := range window {
-		last = maxInt64(last, s.blockPtsMs)
+		last = max(last, s.blockPtsMs)
 	}
 	return last
 }
@@ -126,7 +126,7 @@ func (p *HLSPlan) findUncuedRegions(src io.ReadSeeker) []tailRegion {
 	sort.Slice(gaps, func(a, b int) bool { return gaps[a] < gaps[b] })
 	var wide int64 = 1 << 20 // a cued cluster further from the next than twice the usual: something uncued between?
 	if len(gaps) > 0 {
-		wide = maxInt64(wide, 2*gaps[len(gaps)/2])
+		wide = max(wide, 2*gaps[len(gaps)/2])
 	}
 	clusterEnd := func(off int64) int64 { // where the cued cluster at off ends (-1: unknown)
 		br, err := p.blockReaderAt(src, off)
@@ -198,7 +198,7 @@ func (p *HLSPlan) regionFirstMs(src io.ReadSeeker, i int) int64 {
 // tailSeat is where a walk of an uncued region opens for segStart: the last of its clusters known to open at or before
 // it; a wide region is bisected first (seek, resync to the next cluster, read its timestamp) so a window deep inside
 // it is reached in a few probes rather than by walking the region from its start.
-func (p *HLSPlan) tailSeat(src io.ReadSeeker, rg tailRegion, n int, segStart int64) int64 {
+func (p *HLSPlan) tailSeat(src io.ReadSeeker, rg tailRegion, segStart int64) int64 {
 	p.segMu.Lock()
 	seat, bound := rg.start, rg.start
 	for _, m := range p.tailMarks {
@@ -360,7 +360,7 @@ func (p *HLSPlan) farTrackWindow(ctx context.Context, n, ti int, segStart, segEn
 		if ms := lastWalkedMs(got); ms >= 0 {
 			lastMs = ms
 		}
-		lastOff = maxInt64(lastOff, lastWalkedOff(got))
+		lastOff = max(lastOff, lastWalkedOff(got))
 		if len(out) == 0 || rg.end < 0 {
 			continue
 		}
@@ -392,7 +392,7 @@ func (p *HLSPlan) noteFarHit() {
 // farTrackIn is farTrackWindow's walk of one uncued region (the i-th, which learns how far in time it runs when walked
 // to its end); i -1 walks the cued clusters past a region, and gives up unless the first of them holds the track.
 func (p *HLSPlan) farTrackIn(ctx context.Context, src io.ReadSeeker, i int, rg tailRegion, n, ti int, segStart, segEnd int64, skip bool, lastMs, lastOff int64) ([]segSample, int64, farState, error) {
-	seat := p.tailSeat(src, rg, n, segStart)
+	seat := p.tailSeat(src, rg, segStart)
 	var br *reader.BlockReader
 	defer p.countWalk(&br)()
 	rs := src
@@ -422,7 +422,7 @@ func (p *HLSPlan) farTrackIn(ctx context.Context, src io.ReadSeeker, i int, rg t
 		p.segMu.Lock()
 		if i >= 0 && i < len(p.uncuedRegions) {
 			p.uncuedRegions[i].complete = true
-			p.uncuedRegions[i].maxMs = maxInt64(p.uncuedRegions[i].maxMs, maxMs)
+			p.uncuedRegions[i].maxMs = max(p.uncuedRegions[i].maxMs, maxMs)
 		}
 		p.segMu.Unlock()
 		return out, -1, farEnded, nil
@@ -454,7 +454,7 @@ func (p *HLSPlan) farTrackIn(ctx context.Context, src io.ReadSeeker, i int, rg t
 				return nil, -1, farElsewhere, nil
 			}
 		}
-		maxMs = maxInt64(maxMs, b.BlockTimecode)
+		maxMs = max(maxMs, b.BlockTimecode)
 		if ms, ok := p.clusterMs(pos.ClusterTS); ok {
 			p.markTail(pos.ClusterStart, ms)
 		}

@@ -180,7 +180,7 @@ func RetimeTracksReplace(ctx context.Context, path string, shift map[uint64]int6
 	if err != nil {
 		return fmt.Errorf("retime: read metadata: %w", err)
 	}
-	shiftTC, _, err := retimeShiftTC(path, meta, shift)
+	shiftTC, err := retimeShiftTC(path, meta, shift)
 	if err != nil {
 		return err
 	}
@@ -212,9 +212,7 @@ func RetimeTracksReplace(ctx context.Context, path string, shift map[uint64]int6
 			return nil, merr
 		}
 		sort.Slice(ps, func(i, j int) bool { return ps[i].off < ps[j].off })
-		for _, p := range ps {
-			copy(body[p.off:p.off+int64(len(p.repl))], p.repl)
-		}
+		applyPatches(body, ps)
 		return ps, nil
 	}
 
@@ -277,6 +275,11 @@ func retimeVerifyShifts(ctx context.Context, path string, fs *mkv.FS, shiftTC, b
 	if err != nil {
 		return fmt.Errorf("re-walk: %w", err)
 	}
+	return shiftsLanded(before, after, shiftTC)
+}
+
+// shiftsLanded checks every shifted track's first block moved by exactly its shift.
+func shiftsLanded(before, after, shiftTC map[uint64]int64) error {
 	for _, track := range sortedTracks(shiftTC) {
 		want := before[track] + shiftTC[track]
 		if got, ok := after[track]; !ok || got != want {
@@ -295,7 +298,7 @@ func sortedTracks[V any](m map[uint64]V) []uint64 {
 
 // retimeShiftTC validates the shift map against the file's tracks and
 // timecode scale and converts it to ticks.
-func retimeShiftTC(path string, meta *mkv.Container, shift map[uint64]int64) (map[uint64]int64, int64, error) {
+func retimeShiftTC(path string, meta *mkv.Container, shift map[uint64]int64) (map[uint64]int64, error) {
 	scale := meta.Info.TimecodeScale
 	if scale <= 0 {
 		scale = 1_000_000
@@ -308,7 +311,7 @@ func retimeShiftTC(path string, meta *mkv.Container, shift map[uint64]int64) (ma
 	for _, track := range sortedTracks(shift) {
 		deltaNs := shift[track]
 		if !known[track] {
-			return nil, 0, fmt.Errorf("retime: track %d does not exist in %s: %w", track, shown.Path(path), ErrUnknownTrack)
+			return nil, fmt.Errorf("retime: track %d does not exist in %s: %w", track, shown.Path(path), ErrUnknownTrack)
 		}
 		// The shift lands on the nearest whole timecode unit. A file cannot
 		// express finer than one unit, so a request that is not an exact
@@ -324,11 +327,11 @@ func retimeShiftTC(path string, meta *mkv.Container, shift map[uint64]int64) (ma
 		// thing as applying it, and silently doing nothing would be worse.
 		tc := roundDiv(deltaNs, scale)
 		if tc == 0 {
-			return nil, 0, fmt.Errorf("retime: shift %dns for track %d is below the file's timecode resolution (%dns per tick; the smallest shift it can express is %dns): %w", deltaNs, track, scale, scale, ErrShiftNotRepresentable)
+			return nil, fmt.Errorf("retime: shift %dns for track %d is below the file's timecode resolution (%dns per tick; the smallest shift it can express is %dns): %w", deltaNs, track, scale, scale, ErrShiftNotRepresentable)
 		}
 		shiftTC[track] = tc
 	}
-	return shiftTC, scale, nil
+	return shiftTC, nil
 }
 
 func retimeInPlace(ctx context.Context, path string, shift map[uint64]int64, opts []mkv.Options, bailWhenScattered bool) error {
@@ -349,7 +352,7 @@ func retimeInPlace(ctx context.Context, path string, shift map[uint64]int64, opt
 	if err != nil {
 		return fmt.Errorf("retime: read metadata: %w", err)
 	}
-	shiftTC, _, err := retimeShiftTC(path, meta, shift)
+	shiftTC, err := retimeShiftTC(path, meta, shift)
 	if err != nil {
 		return err
 	}
@@ -448,11 +451,8 @@ func retimeInPlace(ctx context.Context, path string, shift map[uint64]int64, opt
 		if err != nil {
 			return rollback(fmt.Errorf("deep verify re-walk: %w", err))
 		}
-		for _, track := range sortedTracks(shiftTC) {
-			want := firstTC[track] + shiftTC[track]
-			if got, ok := after[track]; !ok || got != want {
-				return rollback(fmt.Errorf("deep verify: track %d first block at %d ticks, want %d", track, got, want))
-			}
+		if err := shiftsLanded(firstTC, after, shiftTC); err != nil {
+			return rollback(fmt.Errorf("deep verify: %w", err))
 		}
 	}
 
@@ -628,7 +628,7 @@ func retimeCluster(body []byte, bodyOff int64, shiftTC map[uint64]int64, firstTC
 		}
 		payloadStart := chStart + int64(n)
 		switch ch.ID {
-		case 0xBF: // CRC-32: only trustworthy as the first child, per spec
+		case idCRC32: // CRC-32: only trustworthy as the first child, per spec
 			if first && ch.Size == 4 {
 				crcValOff = payloadStart
 				crcElemEnd = payloadStart + 4
@@ -657,7 +657,7 @@ func retimeCluster(body []byte, bodyOff int64, shiftTC map[uint64]int64, firstTC
 					return nil, fmt.Errorf("retime: BlockGroup child at %d does not parse: %w", bodyOff+payloadStart+gStart, ErrCorruptSource)
 				}
 				switch {
-				case gh.ID == 0xBF && gFirst && gh.Size == 4: // the group's own CRC-32
+				case gh.ID == idCRC32 && gFirst && gh.Size == 4: // the group's own CRC-32
 					gCRCValOff = payloadStart + gStart + int64(gn)
 					gCRCElemEnd = gCRCValOff + 4
 				case gh.ID == mkv.IDBlock:
@@ -726,7 +726,7 @@ func retimeCues(body []byte, bodyOff int64, shiftTC map[uint64]int64) ([]retimeP
 		if cp.ID != mkv.IDCuePoint {
 			// CRC-32: only trustworthy as the first child, per spec. The
 			// CueTimes below are patched underneath it, so it must be recomputed.
-			if cp.ID == 0xBF && first && cp.Size == 4 {
+			if cp.ID == idCRC32 && first && cp.Size == 4 {
 				crcValOff = cpStart + int64(n)
 				crcElemEnd = crcValOff + 4
 			}

@@ -141,8 +141,8 @@ func readHeader(r *bitReader) (*rpuHeader, error) {
 
 // mapping is where the parts of an RPU's reshaping data sit, as bit positions.
 type mapping struct {
-	start, pivots, nlqPivots, partitions, curves, nlq, end int
-	el                                                     EL
+	start, pivots, nlqPivots, curves, nlq, end int
+	el                                         EL
 }
 
 func readMapping(r *bitReader, h *rpuHeader) (*mapping, error) {
@@ -168,7 +168,6 @@ func readMapping(r *bitReader, h *rpuHeader) (*mapping, error) {
 		}
 		r.bits(2 * int(h.blDepth+8))
 	}
-	m.partitions = r.Pos
 	r.ue()
 	r.ue()
 	m.curves = r.Pos

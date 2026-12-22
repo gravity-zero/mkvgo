@@ -59,7 +59,7 @@ func buildSidx(trackID, timescale uint32, earliestPTS int64, sizes []int64, durT
 
 // writeSingleFileRenditions writes one progressive file per rendition and
 // returns the aggregate per-boundary segInfo plus each rendition's byte map.
-func writeSingleFileRenditions(ctx context.Context, o *Options, fs *mkv.FS, dir string,
+func writeSingleFileRenditions(ctx context.Context, fs *mkv.FS, dir string,
 	fts []*fragTrack, bounds []int64, meta movieMeta, src mkv.ReadSeekCloser) ([]segInfo, []sfRendition, error) {
 	media, err := openTrackMedia(fs, fts, src, make([]byte, fullPassBuf), false)
 	if err != nil {

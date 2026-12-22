@@ -82,7 +82,7 @@ func TestJoin_SeamOfLinkedPartsFollowsThePicture(t *testing.T) {
 		// The second part opens on the sound of 5900, below the keyframe at
 		// 6000 that starts it: its zero stands for an earlier instant than its
 		// first frame.
-		{"sound stored behind the picture", func(tc int64) int64 { return max0(tc - 100) }},
+		{"sound stored behind the picture", func(tc int64) int64 { return max(tc-100, 0) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

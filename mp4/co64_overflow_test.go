@@ -45,7 +45,7 @@ func TestTrackWindowsSampleNearTheTop(t *testing.T) {
 				t.Fatalf("read panicked: %v", r)
 			}
 		}()
-		if _, err := sr.read(0, samples, 0); !errors.Is(err, io.ErrUnexpectedEOF) {
+		if _, err := sr.read(samples, 0); !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Errorf("read = %v; want io.ErrUnexpectedEOF", err)
 		}
 	}()

@@ -3,7 +3,6 @@ package reader
 import (
 	"encoding/binary"
 	"io"
-	"sort"
 
 	"github.com/gravity-zero/mkvgo/ebml"
 	"github.com/gravity-zero/mkvgo/internal/arith"
@@ -55,7 +54,6 @@ func (p *parser) sampleClusterKeyframes(n int, timecodeScale int64, videoTrack u
 		return nil
 	}
 	span := segEnd - segStart
-	seen := make(map[int64]struct{}, n)
 	var times []int64
 	for i := 0; i < n; i++ {
 		target := segStart + int64(i)*span/int64(n)
@@ -66,17 +64,9 @@ func (p *parser) sampleClusterKeyframes(n int, timecodeScale int64, videoTrack u
 		if !ok {
 			continue // no keyframe before the segment end from here
 		}
-		if _, dup := seen[ms]; dup {
-			continue // a neighbouring probe resolved to the same keyframe
-		}
-		seen[ms] = struct{}{}
 		times = append(times, ms)
 	}
-	if len(times) == 0 {
-		return nil
-	}
-	sort.Slice(times, func(a, b int) bool { return times[a] < times[b] })
-	return times
+	return arith.SortedUnique(times) // neighbouring probes may resolve to the same keyframe
 }
 
 // nextKeyframeFrom resyncs to the next Cluster at or after the current position

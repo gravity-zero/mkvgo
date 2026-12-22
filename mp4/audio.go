@@ -44,9 +44,9 @@ func (w *bitWriter) bytes() []byte {
 	return w.b
 }
 
-// findSync returns the index of the first occurrence of the 16-bit syncword in
+// findSync returns the index of the first occurrence of the AC-3 syncword in
 // the first maxScan bytes of frame, or -1.
-func findSync(frame []byte, sync uint16, maxScan int) int {
+func findSync(frame []byte, maxScan int) int {
 	if len(frame) < 2 {
 		return -1
 	}
@@ -54,7 +54,7 @@ func findSync(frame []byte, sync uint16, maxScan int) int {
 		maxScan = len(frame) - 2
 	}
 	for i := 0; i <= maxScan; i++ {
-		if uint16(frame[i])<<8|uint16(frame[i+1]) == sync {
+		if frame[i] == 0x0B && frame[i+1] == 0x77 {
 			return i
 		}
 	}
@@ -146,7 +146,7 @@ func ac3Entry(t *mkv.Track, firstFrame []byte) ([]byte, error) {
 // parseAC3 builds a dac3 (AC3SpecificBox) from an AC-3 syncframe (ETSI TS 102
 // 366 §4.3 / the MP4 mapping in §F.3).
 func parseAC3(frame []byte) ([]byte, error) {
-	off := findSync(frame, 0x0B77, 16)
+	off := findSync(frame, 16)
 	if off < 0 {
 		return nil, errf("no AC-3 syncword")
 	}
@@ -204,12 +204,13 @@ type eac3Substream struct {
 	size                             int    // the frame's bytes, 0 when unknown
 }
 
-// eac3Header reads an E-AC-3 syncframe's header at f: strmtyp, substreamid, the substream fields, and, for a
+// eac3Header reads an E-AC-3 syncframe's header at f: strmtyp, the substream fields, and, for a
 // dependent substream, its chanmap (chanmape false when it has none).
-func eac3Header(f []byte) (strmtyp, substream uint32, s eac3Substream, chanmap uint32, chanmape bool, ok bool) {
+func eac3Header(f []byte) (strmtyp uint32, s eac3Substream, chanmap uint32, chanmape bool, ok bool) {
 	r := &bits.Reader{Data: f}
 	r.Advance(16) // syncword
-	strmtyp, substream = r.U(2), r.U(3)
+	strmtyp = r.U(2)
+	r.Advance(3) // substreamid
 	frmsiz := r.U(11)
 	s.fscod = r.U(2)
 	numblkscod := uint32(3)
@@ -238,7 +239,7 @@ func eac3Header(f []byte) (strmtyp, substream uint32, s eac3Substream, chanmap u
 			chanmap = r.U(16)
 		}
 	}
-	return strmtyp, substream, s, chanmap, chanmape, !r.Err && s.bsid > 10 && s.bsid <= 16
+	return strmtyp, s, chanmap, chanmape, !r.Err && s.bsid > 10 && s.bsid <= 16
 }
 
 // eac3JOC reads the Dolby Atmos signalling of an independent E-AC-3 syncframe at f: the complexity index of its
@@ -431,7 +432,7 @@ func acmodHasCs(acmod uint32) bool { return acmod == 4 || acmod == 5 }
 // channel locations chan_loc gathers, so a 7.1 (a 5.1 and the rear pair) says 8 channels as it decodes; and the
 // Atmos (JOC) complexity index its addbsi signals.
 func parseEAC3(frame []byte) ([]byte, error) {
-	off := findSync(frame, 0x0B77, 16)
+	off := findSync(frame, 16)
 	if off < 0 || off+6 > len(frame) {
 		return nil, errf("no E-AC-3 syncword")
 	}
@@ -445,7 +446,7 @@ func parseEAC3(frame []byte) ([]byte, error) {
 		}
 		ind = core
 	} else {
-		strmtyp, _, s, _, _, ok := eac3Header(f)
+		strmtyp, s, _, _, ok := eac3Header(f)
 		if !ok || strmtyp == 1 {
 			return nil, errf("malformed E-AC-3 syncframe")
 		}
@@ -454,7 +455,7 @@ func parseEAC3(frame []byte) ([]byte, error) {
 	}
 	dataRate, numDep, chanLoc := ind.kbps, uint32(0), uint32(0)
 	for p := ind.size; p > 0 && p+6 <= len(f) && f[p] == 0x0B && f[p+1] == 0x77 && numDep < 15; {
-		strmtyp, _, dep, chanmap, chanmape, ok := eac3Header(f[p:])
+		strmtyp, dep, chanmap, chanmape, ok := eac3Header(f[p:])
 		if !ok || strmtyp != 1 {
 			break // the next access unit, or another programme
 		}

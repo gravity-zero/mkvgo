@@ -190,17 +190,10 @@ func (m *cutModel) keyframesMs() []int64 {
 	var out []int64
 	for i, s := range c.tt.samples {
 		if s.sync && c.ptNs(i, m.movieTS) < end {
-			out = append(out, roundMs(c.ptNs(i, m.movieTS)))
+			out = append(out, roundNsToMs(c.ptNs(i, m.movieTS)))
 		}
 	}
 	return arith.SortedUnique(out)
-}
-
-func roundMs(ns int64) int64 {
-	if ns < 0 {
-		return -((-ns + 500_000) / 1_000_000)
-	}
-	return (ns + 500_000) / 1_000_000
 }
 
 // partEdit builds a cut track's edts (samples tt from source decode index a, window tsNs..teNs) and its tkhd duration.
@@ -463,21 +456,21 @@ func (m *cutModel) planPart(r mkv.TimeRange, cur []int) (partPlan, error) {
 	p := partPlan{a: make([]int, len(m.tracks)), b: make([]int, len(m.tracks))}
 	a := 0
 	if r.StartMs > 0 {
-		a = ref.firstSyncFrom(cur[m.ref], m.movieTS, func(pt int64) bool { return roundMs(pt) >= r.StartMs })
+		a = ref.firstSyncFrom(cur[m.ref], m.movieTS, func(pt int64) bool { return roundNsToMs(pt) >= r.StartMs })
 		if a < n && ref.ptNs(a, m.movieTS) >= ref.presentEndNs(m.movieTS) {
 			a = n // a keyframe the edit list hides opens nothing
 		}
 		if a == n {
 			return p, fmt.Errorf("no keyframe at or after %d ms (the last one is at %d ms): start the range earlier", r.StartMs, lastKeyMs(ref, m.movieTS))
 		}
-		if r.EndMs > 0 && roundMs(ref.ptNs(a, m.movieTS)) >= r.EndMs {
-			return p, &noKeyframeInRange{startMs: r.StartMs, endMs: r.EndMs, nextMs: roundMs(ref.ptNs(a, m.movieTS))}
+		if r.EndMs > 0 && roundNsToMs(ref.ptNs(a, m.movieTS)) >= r.EndMs {
+			return p, &noKeyframeInRange{startMs: r.StartMs, endMs: r.EndMs, nextMs: roundNsToMs(ref.ptNs(a, m.movieTS))}
 		}
 		p.tsNs = ref.ptNs(a, m.movieTS)
 	}
 	b := n
 	if r.EndMs > 0 {
-		b = ref.firstSyncFrom(a+1, m.movieTS, func(pt int64) bool { return roundMs(pt) >= r.EndMs })
+		b = ref.firstSyncFrom(a+1, m.movieTS, func(pt int64) bool { return roundNsToMs(pt) >= r.EndMs })
 	}
 	if b < n {
 		p.teNs = ref.ptNs(b, m.movieTS)
@@ -537,10 +530,10 @@ func (m *cutModel) writePart(ctx context.Context, src io.ReadSeeker, size int64,
 	}
 	teMs := int64(0)
 	if p.teNs > 0 {
-		teMs = roundMs(p.teNs)
+		teMs = roundNsToMs(p.teNs)
 	}
 	vs := vsource{{size: size, r: src}}
-	payload, vs, err = withChapters(src, payload, vs, splitplan.ClipChapters(m.meta.Chapters, roundMs(p.tsNs), teMs))
+	payload, vs, err = withChapters(src, payload, vs, splitplan.ClipChapters(m.meta.Chapters, roundNsToMs(p.tsNs), teMs))
 	if err != nil {
 		return err
 	}
@@ -555,7 +548,7 @@ func lastKeyMs(c *cutTrack, movieTS uint32) int64 {
 	end := c.presentEndNs(movieTS)
 	for i := len(c.tt.samples) - 1; i >= 0; i-- {
 		if c.tt.samples[i].sync && c.ptNs(i, movieTS) < end {
-			return roundMs(c.ptNs(i, movieTS))
+			return roundNsToMs(c.ptNs(i, movieTS))
 		}
 	}
 	return 0

@@ -89,7 +89,7 @@ func WriteWebM(w io.Writer, c *mkv.Container) error {
 	if err := mkv.ValidateWebM(c); err != nil {
 		return err
 	}
-	if err := writeEBMLHeaderDocType(w, "webm", mkv.WebMDocTypeVersion(c), 2); err != nil {
+	if err := writeEBMLHeaderDocType(w, "webm", mkv.WebMDocTypeVersion(c)); err != nil {
 		return err
 	}
 	// WebM permits only a restricted element set, so write just Info + Tracks
@@ -184,15 +184,15 @@ func WriteMasterElement(w io.Writer, id uint32, children []byte) error {
 
 // WriteEBMLHeader writes the EBML header of a Matroska file (DocType "matroska", version 4, read version 2).
 func WriteEBMLHeader(w io.Writer) error {
-	return writeEBMLHeaderDocType(w, "matroska", 4, 2)
+	return writeEBMLHeaderDocType(w, "matroska", 4)
 }
 
 // WriteEBMLHeaderWebM writes an EBML header declaring the "webm" DocType.
 func WriteEBMLHeaderWebM(w io.Writer) error {
-	return writeEBMLHeaderDocType(w, "webm", 2, 2)
+	return writeEBMLHeaderDocType(w, "webm", 2)
 }
 
-func writeEBMLHeaderDocType(w io.Writer, docType string, version, readVersion uint64) error {
+func writeEBMLHeaderDocType(w io.Writer, docType string, version uint64) error {
 	var e ew
 	e.uint(ebml.IDEBMLVersion, 1)
 	e.uint(ebml.IDEBMLReadVersion, 1)
@@ -200,7 +200,7 @@ func writeEBMLHeaderDocType(w io.Writer, docType string, version, readVersion ui
 	e.uint(ebml.IDEBMLMaxSizeLength, 8)
 	e.str(ebml.IDDocType, docType)
 	e.uint(ebml.IDDocTypeVersion, version)
-	e.uint(ebml.IDDocTypeReadVersion, readVersion)
+	e.uint(ebml.IDDocTypeReadVersion, 2)
 	return e.flush(w, ebml.IDEBMLHeader)
 }
 

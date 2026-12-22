@@ -130,18 +130,8 @@ func reindexFastCopy(mw *writer.MKVWriter, srcPath string, timecodeScale int64, 
 			// Capture output offset BEFORE writing - this is the ClusterPos.
 			outOff := mw.RelPos()
 
-			// Scan cluster body to produce a cue entry.
-			appendCueFromCluster(&mw.Cues, body, timecodeScale, outOff, videoTracks)
-
-			// Write cluster header + verbatim body.
-			if _, err := ebml.WriteElementID(mw.W, mkv.IDCluster); err != nil {
-				return fmt.Errorf("reindex: write cluster ID: %w", err)
-			}
-			if _, err := ebml.WriteDataSize(mw.W, h.Size); err != nil {
-				return fmt.Errorf("reindex: write cluster size: %w", err)
-			}
-			if _, err := mw.W.Write(body); err != nil {
-				return fmt.Errorf("reindex: write cluster body: %w", err)
+			if err := writeClusterVerbatim(mw, body, h.Size, timecodeScale, outOff, videoTracks); err != nil {
+				return err
 			}
 
 			if progress != nil && totalBytes > 0 {
@@ -406,7 +396,7 @@ func clusterCRCSpan(body []byte) (valOff, elemEnd int64) {
 // bytes, little-endian, and returns the patch that lands it - nil when the body
 // has no CRC-32 or the value did not move. origCRC must be the CRC bytes as
 // they were in the SOURCE, so the rollback delta can undo the patch.
-func resealClusterCRC(body []byte, valOff, elemEnd int64, origCRC []byte) *retimePatch {
+func resealClusterCRC(body []byte, valOff int64, origCRC []byte) *retimePatch {
 	if valOff < 0 {
 		return nil
 	}
@@ -520,8 +510,8 @@ func applyPatches(body []byte, patches []retimePatch) {
 	}
 }
 
-// writeClusterVerbatim writes one cluster (header + body) to mw, appends a cue
-// point, and reports progress. body must be the complete cluster body already
+// writeClusterVerbatim writes one cluster (header + body) to mw and appends a cue
+// point. body must be the complete cluster body already
 // read from the source. outOff is mw.RelPos() captured before this call.
 func writeClusterVerbatim(mw *writer.MKVWriter, body []byte, bodySize int64, timecodeScale, outOff int64, videoTracks map[uint64]bool) error {
 	appendCueFromCluster(&mw.Cues, body, timecodeScale, outOff, videoTracks)
@@ -936,7 +926,7 @@ func reindexCopyOut(ctx context.Context, srcPath, dstPath string, fs *mkv.FS, sy
 			// The cluster lands at a different Segment position than it had (the
 			// head region is rebuilt), so its Position/PrevSize hints must be
 			// restated before anything else reads or checksums the body.
-			crcOff, crcEnd := clusterCRCSpan(body)
+			crcOff, _ := clusterCRCSpan(body)
 			var origCRC []byte
 			if crcOff >= 0 {
 				origCRC = append([]byte(nil), body[crcOff:crcOff+4]...)
@@ -962,7 +952,7 @@ func reindexCopyOut(ctx context.Context, srcPath, dstPath string, fs *mkv.FS, sy
 					}
 				}
 				patches = kept
-				if p := resealClusterCRC(body, crcOff, crcEnd, origCRC); p != nil {
+				if p := resealClusterCRC(body, crcOff, origCRC); p != nil {
 					patches = append(patches, *p)
 				}
 			}

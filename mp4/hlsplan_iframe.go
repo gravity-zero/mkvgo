@@ -132,8 +132,7 @@ func (p *HLSPlan) buildMatroskaIframePlaylist(ctx context.Context) ([]byte, []if
 	if len(iframes) == 0 {
 		return nil, nil, errf("no I-frame available for this presentation")
 	}
-	fts := p.fts()
-	return buildIFramePlaylist(&p.opts, fts, p.durs, iframes), iframes, nil
+	return buildIFramePlaylist(&p.opts, p.durs, iframes), iframes, nil
 }
 
 // iframeFragment builds the I-frame fragment name serves: the leading keyframe of its segment alone, behind a moof
