@@ -463,68 +463,34 @@ func TrackDefaultDurations(tracks []mkv.Track) map[uint64]int64 {
 // scanTracksDurations opportunistically reads TrackNumber + DefaultDuration
 // pairs from a Tracks element the sequential walk is passing over, so laced
 // frames get timed even when the caller never supplied the track metadata.
-// Best-effort: structural anomalies skip the rest of the element (as the plain
-// discard did); only I/O errors propagate.
+// Best-effort: a structural anomaly ends the scan, the walk going on at the
+// element's end whatever its children declare; only a failed read propagates.
 func (br *BlockReader) scanTracksDurations(size int64) error {
-	end := br.r.tell() + size
-	skipRest := func() error { return br.r.discard(end - br.r.tell()) }
+	body, err := ebml.ReadBytes(br.r, size)
+	if err != nil {
+		return err
+	}
 	learnDurs := br.trackDurNs == nil // durations a caller supplied are left alone
 	declared := map[uint64]bool{}
-	for br.r.tell() < end {
-		h, _, err := ebml.ReadElementHeader(br.r)
-		if err != nil {
-			return err
-		}
-		if h.ID != mkv.IDTrackEntry {
-			if h.Size < 0 || br.r.tell()+h.Size > end {
-				return skipRest()
-			}
-			if err := br.r.discard(h.Size); err != nil {
-				return err
-			}
-			continue
-		}
-		teEnd := br.r.tell() + h.Size
-		if h.Size < 0 || teEnd > end {
-			return skipRest()
+	whole := eachChild(body, func(id uint32, entry []byte) bool {
+		if id != mkv.IDTrackEntry {
+			return true
 		}
 		var num uint64
 		var durNs int64
-		for br.r.tell() < teEnd {
-			eh, _, err := ebml.ReadElementHeader(br.r)
-			if err != nil {
-				return err
+		if !eachChild(entry, func(id uint32, data []byte) bool {
+			if id != mkv.IDTrackNumber && id != mkv.IDDefaultDuration {
+				return true
 			}
-			if eh.Size < 0 || br.r.tell()+eh.Size > teEnd {
-				return skipRest()
-			}
-			switch eh.ID {
-			case mkv.IDTrackNumber:
-				if eh.Size > 8 {
-					// Wider than a uint can be: structural, so skip the rest
-					// rather than killing the caller's whole block walk over an
-					// opportunistic read.
-					return skipRest()
-				}
-				v, err := ebml.ReadUint(br.r, eh.Size)
-				if err != nil {
-					return err
-				}
+			v, err := ebml.ReadUint(bytes.NewReader(data), int64(len(data)))
+			if id == mkv.IDTrackNumber {
 				num = v
-			case mkv.IDDefaultDuration:
-				if eh.Size > 8 {
-					return skipRest()
-				}
-				v, err := ebml.ReadUint(br.r, eh.Size)
-				if err != nil {
-					return err
-				}
+			} else {
 				durNs = int64(v)
-			default:
-				if err := br.r.discard(eh.Size); err != nil {
-					return err
-				}
 			}
+			return err == nil
+		}) {
+			return false
 		}
 		if num > 0 {
 			declared[num] = true
@@ -535,13 +501,32 @@ func (br *BlockReader) scanTracksDurations(size int64) error {
 			}
 			br.trackDurNs[num] = durNs
 		}
-	}
+		return true
+	})
 	// Only a Tracks element read to its end says which tracks exist: a partial
 	// list would drop the blocks of real tracks.
-	if br.known == nil && len(declared) > 0 {
+	if whole && br.known == nil && len(declared) > 0 {
 		br.known = declared
 	}
 	return nil
+}
+
+// eachChild calls fn with each element of a master's body until fn returns false, and reports whether it went through
+// them all, each sized and within the body.
+func eachChild(body []byte, fn func(id uint32, data []byte) bool) bool {
+	r := bytes.NewReader(body)
+	for r.Len() > 0 {
+		h, _, err := ebml.ReadElementHeader(r)
+		if err != nil || h.Size < 0 || h.Size > int64(r.Len()) {
+			return false
+		}
+		at := int64(len(body) - r.Len())
+		if !fn(h.ID, body[at:at+h.Size]) {
+			return false
+		}
+		_, _ = r.Seek(h.Size, io.SeekCurrent)
+	}
+	return true
 }
 
 // SetKnownTracks tells the walk which tracks the file declares, for a reader
