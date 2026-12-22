@@ -123,7 +123,7 @@ func buildSampleTable(tr *inTrack, stblBoxes []memBox, fileSize int64) error {
 	// Resolve each sample's file offset from the chunk layout. The stsc entries are
 	// keyed by ascending first-chunk and the chunks are walked in order, so a single
 	// monotonic cursor (ei) selects the entry for each chunk in O(chunks + entries)
-	// - calling samplesForChunk per chunk would be O(chunks × entries), a quadratic
+	// - scanning the entries per chunk would be O(chunks × entries), a quadratic
 	// blow-up a forged stco+stsc pair could weaponise into a multi-second stall.
 	si := 0
 	ei := 0
@@ -347,21 +347,6 @@ func parseStsc(payload []byte) ([]stscEntry, error) {
 	return out, nil
 }
 
-// samplesForChunk returns the samples-per-chunk for 1-based chunk number c, per
-// the run-length stsc encoding (the count of the last entry whose first_chunk
-// is <= c).
-func samplesForChunk(c uint32, entries []stscEntry) uint32 {
-	var spc uint32
-	for _, e := range entries {
-		if c >= e.firstChunk {
-			spc = e.perChunk
-		} else {
-			break
-		}
-	}
-	return spc
-}
-
 // parseStts expands the time-to-sample box into n per-sample durations. Missing
 // entries default to 0; the expansion is capped at n so a forged run cannot blow
 // up memory.
@@ -434,9 +419,6 @@ func parseCtts(stblBoxes []memBox, n int) []int32 {
 	}
 	return offsets
 }
-
-// parseStss is parseStssN for a track of up to maxSamples samples.
-func parseStss(stblBoxes []memBox) map[int]bool { return parseStssN(stblBoxes, maxSamples) }
 
 // parseStssN returns the set of 1-based sync sample numbers of a track of n samples, or nil when the box is absent
 // (meaning every sample is a sync sample). Only numbers 1 to n count, and a table cut short holds the entries it

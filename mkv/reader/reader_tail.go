@@ -12,10 +12,6 @@ import (
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
-// cuesMagic is the 4-byte Cues element ID (0x1C53BB6B), scanned for from the end
-// of a SeekHead-less file to locate the Cues index without walking the clusters.
-var cuesMagic = []byte{0x1C, 0x53, 0xBB, 0x6B}
-
 // tailScanWindow is the most read back from the real file end when hunting
 // for a trailing Cues index; tailScanFirst is the first read. The read doubles
 // from tailScanFirst while the window ends inside metadata that starts before
@@ -234,51 +230,12 @@ func childrenAre(body []byte, budget *int, must uint32, ids ...uint32) bool {
 	return seen
 }
 
-// tailAnchor scans buf (covering [bufStart, end)) for the earliest Cues element
-// ID whose elements tile exactly to end, returning its index within buf. A
-// cuesMagic byte sequence occurring inside cluster data fails the tiling check,
-// so it is not mistaken for the real index.
-func tailAnchor(buf []byte, bufStart, end int64) (int, bool) {
-	marks := tileMarks(buf, end-bufStart, isTailElement)
-	for i := 0; marks != nil; {
-		j := bytes.Index(buf[i:], cuesMagic)
-		if j < 0 {
-			break
-		}
-		at := i + j
-		if at < len(marks) && marks[at]&markTiles != 0 {
-			return at, true
-		}
-		i = at + 1
-	}
-	return 0, false
-}
-
-// tilesToEnd reports whether the elements starting at buf[0] (file offset abs)
-// are all segment-level (or Void padding) with definite sizes and tile exactly
-// to end, leaving no gap and never overshooting.
-func tilesToEnd(buf []byte, abs, end int64) bool {
-	for off := 0; abs < end; {
-		id, size, hlen, ok := elemAt(buf[off:])
-		if !ok || size < 0 || !isTailElement(id) {
-			return false
-		}
-		step := int64(hlen) + size
-		if abs+step > end {
-			return false
-		}
-		abs += step
-		off += int(step)
-	}
-	return abs == end
-}
-
 func isTailElement(id uint32) bool {
 	return id == mkv.IDVoid || isSegmentLevelID(id)
 }
 
 // parseTailBuffer parses the post-cluster metadata from an in-memory tail slice
-// (already validated by tilesToEnd), reusing the normal element parsers via a
+// (already validated by tailRun), reusing the normal element parsers via a
 // bytes.Reader so no further I/O is needed.
 func (p *parser) parseTailBuffer(c *mkv.Container, tail []byte, base int64) error {
 	saved := p.r

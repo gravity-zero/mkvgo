@@ -70,7 +70,7 @@ func vp9SyntheticFrame(tileLen int, fill byte) []byte {
 // the sample.
 func TestSplitVP9SubsamplesRoundTrip(t *testing.T) {
 	sample := vp9SyntheticFrame(40, 0x80)
-	subs, err := splitVP9Subsamples(sample)
+	subs, err := (&vp9Splitter{}).split(sample)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestSplitVP9SubsamplesSuperframe(t *testing.T) {
 	index := []byte{0xC1, byte(len(frame1)), byte(len(frame2)), 0xC1}
 	sample := append(append(append([]byte{}, frame1...), frame2...), index...)
 
-	subs, err := splitVP9Subsamples(sample)
+	subs, err := (&vp9Splitter{}).split(sample)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestSplitVP9SubsamplesSuperframe(t *testing.T) {
 func TestSplitVP9SubsamplesRefusesAnIndexShortOfTheSample(t *testing.T) {
 	frame := vp9SyntheticFrame(20, 0x10)
 	sample := append(append(append([]byte{}, frame...), make([]byte, 17)...), 0xC0, byte(len(frame)), 0xC0)
-	if _, err := splitVP9Subsamples(sample); err == nil {
+	if _, err := (&vp9Splitter{}).split(sample); err == nil {
 		t.Errorf("a superframe index covering %d of %d bytes was accepted", len(frame), len(sample)-3)
 	}
 }

@@ -55,37 +55,6 @@ func (s *vp9Splitter) split(sample []byte) ([]cencSubsample, error) {
 	return subs, nil
 }
 
-// splitVP9Subsamples returns the clear/protected subsample layout for one
-// standalone VP9 coded sample (no cross-sample state): one cencSubsample per
-// frame (clear = the frame's uncompressed header, protected = the rest), plus -
-// for a superframe - a final clear-only subsample covering the trailing index.
-// Segment encryption uses vp9Splitter instead, which threads the width.
-func splitVP9Subsamples(sample []byte) ([]cencSubsample, error) {
-	if len(sample) == 0 {
-		return nil, errf("VP9 CENC: empty sample")
-	}
-	frames, indexLen, err := vp9SplitSuperframe(sample)
-	if err != nil {
-		return nil, err
-	}
-	subs := make([]cencSubsample, 0, len(frames)+1)
-	knownWidth := 0
-	for _, fr := range frames {
-		sub, w, err := vp9FrameSubsample(sample[fr[0]:fr[1]], knownWidth)
-		if err != nil {
-			return nil, err
-		}
-		if w > 0 {
-			knownWidth = w
-		}
-		subs = append(subs, sub)
-	}
-	if indexLen > 0 {
-		subs = append(subs, vp9ClampSubsample(indexLen, indexLen))
-	}
-	return subs, nil
-}
-
 // vp9SplitSuperframe detects and parses a trailing VP9 superframe index
 // (Annex B), returning each frame's [start,end) byte range within sample (in
 // bitstream order) and the index's own byte length (0 when sample is a

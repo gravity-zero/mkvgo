@@ -243,10 +243,10 @@ type planTrack struct {
 	laceFirstFrames int64
 	ft              *fragTrack
 	firstPtsMs      int64 // the track's first sample PTS - the global DTS origin
-	lastDurTS       int64 // the track's final sample duration (fillFragTiming's rule)
+	lastDurTS       int64 // the track's final sample duration (fillFragTimingTS's rule)
 	// gridTS is the sample-exact frame stride of a constant-rate audio track
 	// (audioGridTS); windows are then timed on the grid, exactly like
-	// fillFragTiming's grid branch, instead of on the ms-rounded timecodes.
+	// fillFragTimingTS's grid branch, instead of on the ms-rounded timecodes.
 	gridTS int64
 }
 
@@ -522,7 +522,7 @@ func planHLS(ctx context.Context, srcPath string, opts ...Options) (*HLSPlan, er
 		return nil, tailErr
 	}
 
-	// Per-track durations, exactly as fillFragTiming derives them.
+	// Per-track durations, exactly as fillFragTimingTS derives them.
 	var video *planTrack
 	for i, pt := range p.tracks {
 		ft := pt.ft
@@ -541,7 +541,7 @@ func planHLS(ctx context.Context, srcPath string, opts ...Options) (*HLSPlan, er
 		switch {
 		case pt.gridTS > 0:
 			// Grid-timed audio: the final frame's index recovers its exact
-			// slot from the ms timecode (fillFragTiming's grid rule).
+			// slot from the ms timecode (fillFragTimingTS's grid rule).
 			pt.lastDurTS = pt.gridTS
 		case pt.gridTS == gridSpread:
 			pt.lastDurTS = lastBlockSpan(scale(pt.laceSecondMs)-scale(pt.firstPtsMs), pt.laceFirstFrames, lastFrames[i]) // spreadLaced's final lace
@@ -704,7 +704,7 @@ func (p *HLSPlan) videoIndex() int {
 	return 0
 }
 
-// tsScale returns the ms→timescale converter fillFragTiming uses.
+// tsScale returns the ms→timescale converter fillFragTimingTS uses.
 func tsScale(mts uint32) func(int64) int64 {
 	return func(ms int64) int64 {
 		if mts == movieTimescale {

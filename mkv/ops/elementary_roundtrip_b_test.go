@@ -151,7 +151,7 @@ func TestElementaryRoundTripVorbisUnreadableModes(t *testing.T) {
 		data, starts = append(data, []byte{0, byte(i)}), append(starts, int64(i)*4410)
 	}
 	roundTripElementary(t, rtVorbisTrack([]byte("\x05vorbis-setup-header")), rtBlocks(44100, data, starts), "1.ogg",
-		func(f *os.File) (elementary.Stream, error) { return elementary.OpenOggVorbis(f) })
+		func(f *os.File) (elementary.Stream, error) { return elementary.OpenOgg(f) })
 }
 
 // rtFLACFrame is a FLAC frame of bs samples (header with its CRC-8, body, CRC-16 footer), numbered num.

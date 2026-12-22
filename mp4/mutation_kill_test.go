@@ -289,35 +289,6 @@ func TestParseStszVariableSizesIndexArithmetic(t *testing.T) {
 	}
 }
 
-// ── sampletable.go: samplesForChunk ────────────────────────────────────────
-
-// TestSamplesForChunkExactBoundary kills the c >= e.firstChunk
-// CONDITIONALS_BOUNDARY mutant (>= vs >).  c==firstChunk must use that entry's
-// perChunk; with the mutation (c>firstChunk), c==firstChunk would not match,
-// returning 0 instead.
-func TestSamplesForChunkExactBoundary(t *testing.T) {
-	entries := []stscEntry{
-		{firstChunk: 1, perChunk: 8},
-		{firstChunk: 4, perChunk: 3},
-	}
-	// c==firstChunk of first entry.
-	if got := samplesForChunk(1, entries); got != 8 {
-		t.Errorf("c==1 (first entry): %d, want 8", got)
-	}
-	// c==firstChunk of second entry.
-	if got := samplesForChunk(4, entries); got != 3 {
-		t.Errorf("c==4 (second entry): %d, want 3", got)
-	}
-	// c between entries uses first entry's count.
-	if got := samplesForChunk(3, entries); got != 8 {
-		t.Errorf("c=3 (between): %d, want 8", got)
-	}
-	// c before any entry returns 0.
-	if got := samplesForChunk(0, entries); got != 0 {
-		t.Errorf("c=0 (before any): %d, want 0", got)
-	}
-}
-
 // ── sampletable.go: parseStts ──────────────────────────────────────────────
 
 // TestParseSttsRunCapAtN kills the idx < n CONDITIONALS_BOUNDARY mutant.  A

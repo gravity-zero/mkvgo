@@ -110,7 +110,7 @@ func TestAV1CodecStringTooShort(t *testing.T) {
 	}
 }
 
-// ─── codecstring.go: rfc6381Codec vp9 case + hlsCodecsAttr wiring ───────────
+// ─── codecstring.go: rfc6381Codec per codec ───────────
 
 // TestRFC6381CodecVP9 covers rfc6381Codec's "vp9" case, which is otherwise
 // unreached (existing fixtures are h264/aac).
@@ -126,29 +126,21 @@ func TestRFC6381CodecVP9(t *testing.T) {
 	}
 }
 
-// TestHLSCodecsAttrHEVCAndH264 exercises hlsCodecsAttr end-to-end with a
-// track whose codec string comes from hevcCodecString, proving the wiring
-// from fragTrack through outTrack into rfc6381Codec.
-func TestHLSCodecsAttrHEVCAndH264(t *testing.T) {
-	h264 := &outTrack{mkv: mkv.Track{Codec: "h264", CodecPrivate: fakeAVCC}}
+// TestRFC6381CodecH264HEVCUnknown covers the H.264 and HEVC strings, and "" for a codec with none.
+func TestRFC6381CodecH264HEVCUnknown(t *testing.T) {
 	hvcC := codecstrHVCC(0, 0, 1, 0x60000000, [6]byte{0xB0, 0, 0, 0, 0, 0}, 93)
-	hevc := &outTrack{mkv: mkv.Track{Codec: "hevc", CodecPrivate: hvcC}}
-
-	got := hlsCodecsAttr([]*fragTrack{{outTrack: h264}, {outTrack: hevc}})
-	want := "avc1.64001F,hvc1.1.6.L93.B0"
-	if got != want {
-		t.Errorf("hlsCodecsAttr = %q, want %q", got, want)
-	}
-}
-
-// TestHLSCodecsAttrUnknownCodecEmpty covers hlsCodecsAttr's "any unknown
-// codec voids the whole attribute" rule.
-func TestHLSCodecsAttrUnknownCodecEmpty(t *testing.T) {
-	h264 := &outTrack{mkv: mkv.Track{Codec: "h264", CodecPrivate: fakeAVCC}}
-	unknown := &outTrack{mkv: mkv.Track{Codec: "not-a-real-codec"}}
-	got := hlsCodecsAttr([]*fragTrack{{outTrack: h264}, {outTrack: unknown}})
-	if got != "" {
-		t.Errorf("hlsCodecsAttr with unknown codec = %q, want empty", got)
+	for _, c := range []struct {
+		codec   string
+		private []byte
+		want    string
+	}{
+		{"h264", fakeAVCC, "avc1.64001F"},
+		{"hevc", hvcC, "hvc1.1.6.L93.B0"},
+		{"not-a-real-codec", nil, ""},
+	} {
+		if got := rfc6381Codec(&outTrack{mkv: mkv.Track{Codec: c.codec, CodecPrivate: c.private}}); got != c.want {
+			t.Errorf("rfc6381Codec(%s) = %q, want %q", c.codec, got, c.want)
+		}
 	}
 }
 

@@ -24,19 +24,7 @@ type oggVorbisStream struct {
 	started  bool
 }
 
-// OpenOggVorbis reads an Ogg Vorbis file: its three headers become the CodecPrivate, Xiph-laced as Matroska keeps them.
-func OpenOggVorbis(r io.Reader) (Stream, error) {
-	o := newOggReader(r)
-	first, err := o.headerPacket("identification header")
-	if err != nil {
-		return nil, err
-	}
-	if c := oggCodec(first); c != "vorbis" {
-		return nil, notOggCodec(c, "Vorbis")
-	}
-	return openOggVorbis(o, first)
-}
-
+// openOggVorbis reads an Ogg Vorbis stream: its three headers become the CodecPrivate, Xiph-laced as Matroska keeps them.
 func openOggVorbis(o *oggReader, ident []byte) (Stream, error) {
 	if len(ident) < 30 || binary.LittleEndian.Uint32(ident[7:11]) != 0 || ident[11] == 0 || ident[29]&1 == 0 {
 		return nil, errors.New("the Vorbis identification header is malformed: the file is damaged; re-create it")

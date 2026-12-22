@@ -454,13 +454,6 @@ func (p *HLSPlan) learnOtherRateLocked(n int, other int64) {
 	}
 }
 
-// heldBytes is the media the plan's windows hold right now.
-func (p *HLSPlan) heldBytes() int64 {
-	p.winMu.Lock()
-	defer p.winMu.Unlock()
-	return p.winBytes
-}
-
 // noteBuild counts one walk that built window n. Caller holds winMu, and b
 // still holds everything the walk framed.
 func (p *HLSPlan) noteBuild(n int, b *windowBundle) {

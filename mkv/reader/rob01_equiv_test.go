@@ -99,36 +99,6 @@ func old_childrenAre(body []byte, must uint32, ids ...uint32) bool {
 	return seen
 }
 
-func old_tailAnchor(buf []byte, bufStart, end int64) (int, bool) {
-	for i := 0; ; {
-		j := bytes.Index(buf[i:], cuesMagic)
-		if j < 0 {
-			return 0, false
-		}
-		at := i + j
-		if old_tilesToEnd(buf[at:], bufStart+int64(at), end) {
-			return at, true
-		}
-		i = at + 1
-	}
-}
-
-func old_tilesToEnd(buf []byte, abs, end int64) bool {
-	for off := 0; abs < end; {
-		eh, hlen, err := ebml.ReadElementHeader(bytes.NewReader(buf[off:]))
-		if err != nil || eh.Size < 0 || !isTailElement(eh.ID) {
-			return false
-		}
-		step := int64(hlen) + eh.Size
-		if abs+step > end {
-			return false
-		}
-		abs += step
-		off += int(step)
-	}
-	return abs == end
-}
-
 func checkTailEquivalence(t *testing.T, name string, buf []byte, base int64) {
 	t.Helper()
 	end := base + int64(len(buf))
@@ -144,11 +114,6 @@ func checkTailEquivalence(t *testing.T, name string, buf []byte, base int64) {
 		if got, want := metaEndsAt(buf, x), old_metaEndsAt(buf, x); got != want {
 			t.Fatalf("%s: metaEndsAt(%d) = %v, was %v", name, x, got, want)
 		}
-	}
-	a, aok := tailAnchor(buf, base, end)
-	oa, oaok := old_tailAnchor(buf, base, end)
-	if a != oa || aok != oaok {
-		t.Fatalf("%s: tailAnchor = (%d,%v), was (%d,%v)", name, a, aok, oa, oaok)
 	}
 }
 

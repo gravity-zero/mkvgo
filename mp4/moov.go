@@ -180,8 +180,9 @@ type coverArt struct {
 // attachment past this size is not one - it is skipped rather than held.
 const maxCoverArtBytes = 32 << 20
 
-// loadCoverArt is pickCoverArt over attachments read with
-// reader.WithoutAttachmentData: the selection needs no payload (MIME type,
+// loadCoverArt is the source attachment to carry as MP4 cover art
+// (pickCoverAttachment), nil when there is none. Over attachments read with
+// reader.WithoutAttachmentData, the selection needs no payload (MIME type,
 // name and size are in the list), and only the chosen picture is then read
 // from the source - a font set never enters memory. An attachment whose
 // payload was already loaded is used as is.
@@ -235,17 +236,6 @@ func pickCoverAttachment(atts []mkv.Attachment) *mkv.Attachment {
 		}
 	}
 	return found
-}
-
-// pickCoverArt selects the source attachment to carry as MP4 cover art: the
-// first JPEG/PNG image attachment, preferring one whose name starts with
-// "cover" (the Matroska cover-art convention). Nil when there is none.
-func pickCoverArt(atts []mkv.Attachment) *coverArt {
-	a := pickCoverAttachment(atts)
-	if a == nil || len(a.Data) == 0 {
-		return nil
-	}
-	return &coverArt{data: a.Data, png: a.MIMEType == "image/png"}
 }
 
 // coverAtom is the covr ilst atom holding cover's picture, its data box typed 13 (JPEG) or 14 (PNG).

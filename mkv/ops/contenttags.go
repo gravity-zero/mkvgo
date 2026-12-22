@@ -38,9 +38,6 @@ type contentTagPlan struct {
 	wantStats  bool      // the source carried the statistics family
 }
 
-// recompute reports whether anything has to be measured while streaming.
-func (p contentTagPlan) recompute() bool { return p.wantHashes || p.wantStats }
-
 // withStatistics turns the statistics family on whether or not the source
 // carried it. The counters come free with a walk the op is doing anyway - bytes
 // and frames it already touches - so there is no reason for a part or a joined

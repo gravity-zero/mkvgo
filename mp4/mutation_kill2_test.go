@@ -592,7 +592,7 @@ func TestDescReaderNextBoundary(t *testing.T) {
 // ── sampletable.go:52 - buildSampleTable ci+1 arithmetic ────────────────────
 
 // TestBuildSampleTableCiPlusOne kills the ARITHMETIC_BASE mutant on `ci+1` in
-// `samplesForChunk(uint32(ci+1), stscEntries)`.  With ci starting at 0, the
+// `chunk := uint32(ci + 1)`.  With ci starting at 0, the
 // 1-based chunk number must be ci+1; mutation ci+0=ci would give 0 for the
 // first chunk, returning 0 samples and skipping all data.
 func TestBuildSampleTableCiPlusOne(t *testing.T) {

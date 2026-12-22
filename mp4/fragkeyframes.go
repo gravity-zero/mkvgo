@@ -153,14 +153,6 @@ func readSidxKeyframes(r io.ReadSeeker, size int64, mv *movie) {
 // version-1 header and 65535 references (reference_count is 16 bits) of 12 bytes.
 const maxSidxBytes = 32 + 65535*12
 
-// scanSidxBoxes returns the payloads of the sidx boxes that precede the first
-// fragment (moof) - a bounded head scan of the top-level boxes.
-func scanSidxBoxes(r io.ReadSeeker, size int64) [][]byte {
-	var out [][]byte
-	walkSidxBoxes(r, size, func(p []byte) bool { out = append(out, p); return false })
-	return out
-}
-
 // walkSidxBoxes hands visit the payload of each sidx box before the first fragment, one at a time, until visit
 // returns true: only the sidx in hand is held, however many a file stacks ahead of its fragments.
 func walkSidxBoxes(r io.ReadSeeker, size int64, visit func([]byte) bool) {

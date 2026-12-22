@@ -30,7 +30,7 @@ func TestStszComplexityGuard(t *testing.T) {
 }
 
 // TestBuildSampleTableLinear covers the chunk/stsc complexity DoS: a forged file
-// with N chunks AND N stsc entries used to be O(N²) (samplesForChunk scanned all
+// with N chunks AND N stsc entries used to be O(N²) (a lookup scanned all
 // entries per chunk), a multi-second stall on a small file. The monotonic cursor
 // makes it linear, so even N=100k completes near-instantly.
 func TestBuildSampleTableLinear(t *testing.T) {

@@ -97,7 +97,7 @@ func TestOpenOggVorbisByGranule(t *testing.T) {
 	ident, setup := vorbisIdent(44100, 8, 11), []byte("\x05vorbis-setup-header")
 	packets := [][]byte{{0, 0}, {0, 1}, {0, 2}}
 	pages := onePerPage(append([][]byte{ident, vorbisComment, setup}, packets...), []int64{0, 0, 0, 4410, 8820, 13230})
-	s, err := OpenOggVorbis(bytes.NewReader(oggFile(pages...)))
+	s, err := OpenOgg(bytes.NewReader(oggFile(pages...)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestOpenOggVorbisRefusesMissingHeaders(t *testing.T) {
 		"no comment": onePerPage([][]byte{ident, {0, 1}, {0, 2}}, []int64{0, 0, 0}),
 		"zero rate":  onePerPage([][]byte{vorbisIdent(0, 8, 11), vorbisComment, vorbisSetup(false)}, []int64{0, 0, 0}),
 	} {
-		if _, err := OpenOggVorbis(bytes.NewReader(oggFile(pages...))); err == nil {
+		if _, err := OpenOgg(bytes.NewReader(oggFile(pages...))); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

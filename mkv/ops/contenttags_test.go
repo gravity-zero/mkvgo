@@ -130,7 +130,7 @@ func TestPlanContentTags(t *testing.T) {
 
 	// A source with no content-derived tag must not start hashing anything.
 	none := planContentTags([]mkv.Tag{{TargetID: 1, SimpleTags: []mkv.SimpleTag{{Name: "TITLE", Value: "x"}}}})
-	if none.recompute() || none.digestsFor() != nil || none.statsFor() != nil {
+	if none.wantHashes || none.wantStats || none.digestsFor() != nil || none.statsFor() != nil {
 		t.Error("a source without content tags must not trigger a recompute")
 	}
 }

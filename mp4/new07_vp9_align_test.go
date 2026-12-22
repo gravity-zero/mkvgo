@@ -8,7 +8,7 @@ func TestNEW07_VP9ProtectedBlockAligned(t *testing.T) {
 	index := []byte{0xC1, byte(len(frame1)), byte(len(frame2)), 0xC1}
 	samples := [][]byte{vp9SyntheticFrame(40, 0x80), vp9SyntheticFrame(5, 0x80), append(append(append([]byte{}, frame1...), frame2...), index...)}
 	for i, sample := range samples {
-		subs, err := splitVP9Subsamples(sample)
+		subs, err := (&vp9Splitter{}).split(sample)
 		if err != nil {
 			t.Fatal(err)
 		}

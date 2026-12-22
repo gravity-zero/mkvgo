@@ -477,17 +477,13 @@ func trexDefaultDurations(moovBoxes []memBox) map[uint32]uint32 {
 	return out
 }
 
-// parseTrak parses one trak box. On success it returns the track and a nil
+// parseTrakRoom parses one trak box. On success it returns the track and a nil
 // *DroppedTrack. When the track has a recognised structure but cannot be carried
 // - a non-media handler (hint/timecode/metadata) or an unsupported sample entry
 // (e.g. cover art / attached picture) - it returns a zero track and a non-nil
 // *DroppedTrack describing it, so the caller can surface it instead of dropping it
 // silently. An error is returned only for malformed structure.
-func parseTrak(payload []byte, fileSize int64, movieTS uint32, mode sampleMode) (inTrack, *DroppedTrack, error) {
-	return parseTrakRoom(payload, fileSize, movieTS, mode, maxSamples)
-}
-
-// parseTrakRoom is parseTrak expanding the sample table only when it declares at most room samples.
+// The sample table is expanded only when it declares at most room samples.
 func parseTrakRoom(payload []byte, fileSize int64, movieTS uint32, mode sampleMode, room int64) (inTrack, *DroppedTrack, error) {
 	var tr inTrack
 	trakBoxes, err := iterBoxes(payload)

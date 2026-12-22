@@ -220,14 +220,10 @@ func shiftsByTrak(payload []byte, size int64, shift map[uint64]int64) (map[uint6
 	return out, names, nil
 }
 
-// rewriteMoovEditShifts rebuilds the moov payload with each shifted track's
+// rewriteMoovEditShiftsNamed rebuilds the moov payload with each shifted track's
 // empty edit adjusted (and the tkhd/mvhd durations following), returning the
 // complete new moov box bytes.
-func rewriteMoovEditShifts(payload []byte, shift map[uint64]int64) ([]byte, error) {
-	return rewriteMoovEditShiftsNamed(payload, shift, nil)
-}
-
-// rewriteMoovEditShiftsNamed is rewriteMoovEditShifts naming each trak by names[position] in its refusals.
+// Its refusals name each trak by names[position].
 func rewriteMoovEditShiftsNamed(payload []byte, shift map[uint64]int64, names map[uint64]uint64) ([]byte, error) {
 	boxes, err := iterBoxes(payload)
 	if err != nil {

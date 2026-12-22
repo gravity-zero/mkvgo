@@ -209,7 +209,7 @@ func readMoovAt(r io.ReadSeeker, dataOff, payloadLen int64) ([]byte, error) {
 	return payload, nil
 }
 
-// lazyContainers are the boxes readMoovLazy descends into to reach the sample
+// lazyContainers are the boxes readMoovLazyAt descends into to reach the sample
 // tables; lazySkipBody are the large sample-table boxes whose bodies it skips
 // (reading only the header + first entry). Everything else is read whole.
 var lazyContainers = map[string]bool{
@@ -230,31 +230,23 @@ const lazyKeepHead = 20
 // large contiguous reads rather than one read per box.
 const lazyChunk = 64 << 10
 
-// readMoovLazy returns a moov payload buffer of the real moov size, reading from
-// disk only the small boxes plus the header and first entry of the large
-// sample-table boxes (stsz/stco/co64/stsc/stz2); their bodies are left zeroed and
-// never fetched. The buffer is structurally identical to a full moov read (same
-// box headers at the same offsets), so iterBoxes/parseTrak treat it the same  -
-// the metadata/keyframe path never reads the skipped bodies. Reads are coalesced
-// into lazyChunk-sized runs and only the large bodies are seeked over, so it is
-// both I/O-light and round-trip-light on a network mount, where those sample
-// tables are most of the moov's bytes. Any read error or out-of-range box returns
-// an error, so the caller falls back to the full read.
-func readMoovLazy(r io.ReadSeeker, size int64) ([]byte, error) {
-	dataOff, payloadLen, err := findMoov(r, size)
-	if err != nil {
-		return nil, err
-	}
-	return readMoovLazyAt(r, dataOff, payloadLen)
-}
-
 // maxLazyMoovBytes is the largest moov readMoovLazyAt allocates up front; a
 // larger declared moov goes to readMoovAt, whose buffer grows with the bytes
 // that arrive, so a size a remote server or a sparse file declares is never
 // allocated before it is read.
 const maxLazyMoovBytes = 256 << 20
 
-// readMoovLazyAt is readMoovLazy on the moov payload findMoov located.
+// readMoovLazyAt returns a moov payload buffer of the real moov size, reading from
+// disk only the small boxes plus the header and first entry of the large
+// sample-table boxes (stsz/stco/co64/stsc/stz2); their bodies are left zeroed and
+// never fetched. The buffer is structurally identical to a full moov read (same
+// box headers at the same offsets), so iterBoxes/parseTrakRoom treat it the same  -
+// the metadata/keyframe path never reads the skipped bodies. Reads are coalesced
+// into lazyChunk-sized runs and only the large bodies are seeked over, so it is
+// both I/O-light and round-trip-light on a network mount, where those sample
+// tables are most of the moov's bytes. Any read error or out-of-range box returns
+// an error, so the caller falls back to the full read.
+// The payload is the one findMoov located.
 func readMoovLazyAt(r io.ReadSeeker, dataOff, payloadLen int64) ([]byte, error) {
 	// The buffer is filled sparsely (large sample tables are seeked over), so
 	// it is allocated at the declared size and capped for that reason.

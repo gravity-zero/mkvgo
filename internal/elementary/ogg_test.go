@@ -75,26 +75,24 @@ var (
 func TestOpenOggOpus(t *testing.T) {
 	p0, p1, p2 := []byte{0xFC, 1, 2}, []byte{0xFC, 3}, []byte{0xFF, 0x03, 9, 9} // CELT 20 ms; the last 3 frames of it
 	file := oggFile(onePerPage([][]byte{opusHead, opusTags, p0, p1, p2}, []int64{0, 0, 960, 1920, 4800 - 100})...)
-	for name, open := range map[string]func(io.Reader) (Stream, error){"OpenOggOpus": OpenOggOpus, "OpenOgg": OpenOgg} {
-		s, err := open(bytes.NewReader(file))
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		tr := s.Track()
-		if tr.Codec != "opus" || !bytes.Equal(tr.CodecPrivate, opusHead) || *tr.Channels != 2 || *tr.SampleRate != 48000 || tr.CodecDelay != 6_500_000 {
-			t.Fatalf("%s: track %+v", name, tr)
-		}
-		got, err := framesOf(t, s)
-		if err != io.EOF || len(got) != 3 {
-			t.Fatalf("%s: %d frames, %v", name, len(got), err)
-		}
-		for i, w := range []struct {
-			data          []byte
-			tc, dur, trim int64
-		}{{p0, 0, 20, 0}, {p1, 20, 20, 0}, {p2, 40, 60, 2_083_334}} {
-			if b := got[i]; !bytes.Equal(b.Data, w.data) || b.Timecode != w.tc || b.Duration != w.dur || b.DiscardPaddingNs != w.trim || !b.Keyframe {
-				t.Errorf("%s: frame %d: tc %d dur %d trim %d", name, i, b.Timecode, b.Duration, b.DiscardPaddingNs)
-			}
+	s, err := OpenOgg(bytes.NewReader(file))
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	tr := s.Track()
+	if tr.Codec != "opus" || !bytes.Equal(tr.CodecPrivate, opusHead) || *tr.Channels != 2 || *tr.SampleRate != 48000 || tr.CodecDelay != 6_500_000 {
+		t.Fatalf("track %+v", tr)
+	}
+	got, err := framesOf(t, s)
+	if err != io.EOF || len(got) != 3 {
+		t.Fatalf("%d frames, %v", len(got), err)
+	}
+	for i, w := range []struct {
+		data          []byte
+		tc, dur, trim int64
+	}{{p0, 0, 20, 0}, {p1, 20, 20, 0}, {p2, 40, 60, 2_083_334}} {
+		if b := got[i]; !bytes.Equal(b.Data, w.data) || b.Timecode != w.tc || b.Duration != w.dur || b.DiscardPaddingNs != w.trim || !b.Keyframe {
+			t.Errorf("frame %d: tc %d dur %d trim %d", i, b.Timecode, b.Duration, b.DiscardPaddingNs)
 		}
 	}
 }
@@ -186,9 +184,6 @@ func TestOpenOggRefusesOtherCodecs(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%q: %v", first, err)
 		}
-	}
-	if _, err := OpenOggVorbis(bytes.NewReader(oggFile(onePerPage([][]byte{opusHead, opusTags}, []int64{0, 0})...))); err == nil || !strings.Contains(err.Error(), "holds Opus, not Vorbis") {
-		t.Errorf("Opus opened as Vorbis: %v", err)
 	}
 	if _, err := OpenOgg(bytes.NewReader([]byte("RIFF....WAVEfmt "))); err == nil {
 		t.Error("a WAV opened as Ogg")

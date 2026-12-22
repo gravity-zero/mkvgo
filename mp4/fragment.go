@@ -45,7 +45,7 @@ type fragSample struct {
 	// never split across two windows. Equal to ptsMs for unlaced sources.
 	blockPtsMs int64
 	sync       bool
-	// filled by fillFragTiming, in the track's media timescale (DTS rebased so
+	// filled by fillFragTimingTS, in the track's media timescale (DTS rebased so
 	// the track's first sample is 0):
 	dtsTS int64
 	durTS int64
@@ -443,7 +443,7 @@ func measuredShiftTS(ptsTS []int64) int64 {
 	return shift
 }
 
-// fillFragTiming assigns each sample its decode time, duration and composition
+// fillFragTimingTS assigns each sample its decode time, duration and composition
 // offset (in the track's media timescale), from the presentation timestamps  -
 // the same reconstruction the progressive path uses (sample.go reconstructTiming):
 // DTS is the sorted PTS in decode order, durations are the diffs, ctts = PTS - DTS
@@ -452,12 +452,8 @@ func measuredShiftTS(ptsTS []int64) int64 {
 // presentation still starts where the source does).
 // DTS is rebased so the track's first sample is 0; the presentation offset (the
 // smallest PTS) is returned so the caller can emit it as an edit list.
-func fillFragTiming(samples []fragSample, lastDurMs int64, mts uint32, gridTS int64) (offsetMs int64, hasCTS bool, totalTS int64, ctsShiftTS int64) {
-	return fillFragTimingTS(samples, nil, lastDurMs, mts, gridTS, nil, 0, false, false)
-}
-
-// fillFragTimingTS is fillFragTiming with, when ptsTS is not nil, each
-// sample's presentation time given in the mts timescale itself instead of
+//
+// When ptsTS is not nil, each sample's presentation time is given in the mts timescale itself instead of
 // derived from its millisecond time: an MP4 source's video is timed in its
 // own ticks, so a 24000/1001 stream keeps 1001-tick frames rather than a run
 // of 41 and 42 ms ones. The final sample then takes the duration of the one

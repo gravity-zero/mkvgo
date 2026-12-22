@@ -79,20 +79,20 @@ func TestCoverArtRoundTrip(t *testing.T) {
 	}
 }
 
-// pickCoverArt prefers a "cover.*"-named image over other image attachments and
+// loadCoverArt prefers a "cover.*"-named image over other image attachments and
 // ignores non-image ones (fonts).
-func TestPickCoverArt(t *testing.T) {
+func TestLoadCoverArtPick(t *testing.T) {
 	font := mkv.Attachment{Name: "font.ttf", MIMEType: "font/ttf", Data: []byte("f")}
 	other := mkv.Attachment{Name: "poster.png", MIMEType: "image/png", Data: []byte("p")}
 	cover := mkv.Attachment{Name: "Cover.jpg", MIMEType: "image/jpeg", Data: []byte("c")}
 
-	if got := pickCoverArt([]mkv.Attachment{font}); got != nil {
+	if got, err := loadCoverArt(nil, []mkv.Attachment{font}); err != nil || got != nil {
 		t.Errorf("font-only: got %+v, want nil", got)
 	}
-	if got := pickCoverArt([]mkv.Attachment{font, other, cover}); got == nil || got.png || !bytes.Equal(got.data, []byte("c")) {
+	if got, err := loadCoverArt(nil, []mkv.Attachment{font, other, cover}); err != nil || got == nil || got.png || !bytes.Equal(got.data, []byte("c")) {
 		t.Errorf("cover.* must win over other images, got %+v", got)
 	}
-	if got := pickCoverArt([]mkv.Attachment{font, other}); got == nil || !got.png {
+	if got, err := loadCoverArt(nil, []mkv.Attachment{font, other}); err != nil || got == nil || !got.png {
 		t.Errorf("fallback to the first image attachment failed, got %+v", got)
 	}
 }

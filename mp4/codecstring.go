@@ -145,20 +145,3 @@ func av1CodecString(av1C []byte) string {
 	}
 	return fmt.Sprintf("av01.%d.%02d%s.%02d", profile, level, tier, depth)
 }
-
-// hlsCodecsAttr returns the CODECS attribute value for a set of tracks, or ""
-// when any track's string is unknown.
-func hlsCodecsAttr(tracks []*fragTrack) string {
-	var out string
-	for _, ft := range tracks {
-		cs := rfc6381Codec(ft.outTrack)
-		if cs == "" {
-			return ""
-		}
-		if out != "" {
-			out += ","
-		}
-		out += cs
-	}
-	return out
-}

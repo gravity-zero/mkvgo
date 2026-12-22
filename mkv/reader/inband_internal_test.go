@@ -156,32 +156,29 @@ func TestFirstHEVCNAL(t *testing.T) {
 	}
 }
 
-func TestTilesToEndAndAnchor(t *testing.T) {
+func TestTailRun(t *testing.T) {
 	cues := cuesElem(3)
 	tags := tagsElem("ENCODER", "x")
 	tail := append(append([]byte{}, cues...), tags...)
 
-	if !tilesToEnd(tail, 0, int64(len(tail))) {
-		t.Error("Cues+Tags must tile exactly to end")
+	if at, hasCues, ok := tailRun(tail, 0, int64(len(tail))); !ok || !hasCues || at != 0 {
+		t.Errorf("Cues+Tags = (%d,%v,%v), want (0,true,true)", at, hasCues, ok)
 	}
-	// Claiming a longer end → does not tile (gap).
-	if tilesToEnd(tail, 0, int64(len(tail)+8)) {
+	if _, _, ok := tailRun(tail, 0, int64(len(tail)+8)); ok {
 		t.Error("a gap before end must fail tiling")
 	}
-	// A non-segment-level element at the front → not a tail.
-	notTail := append(uintElem(mkv.IDPixelWidth, 1, 1), tags...)
-	if tilesToEnd(notTail, 0, int64(len(notTail))) {
-		t.Error("a non-segment-level lead element must fail tiling")
+	lead := uintElem(mkv.IDPixelWidth, 1, 1)
+	notTail := append(append([]byte{}, lead...), tags...)
+	if at, hasCues, ok := tailRun(notTail, 0, int64(len(notTail))); !ok || hasCues || at != len(lead) {
+		t.Errorf("a non-segment-level lead element = (%d,%v,%v), want (%d,false,true)", at, hasCues, ok, len(lead))
 	}
 
-	// tailAnchor finds the Cues offset after some leading filler bytes.
 	buf := append([]byte{0xDE, 0xAD, 0xBE, 0xEF}, tail...)
-	off, ok := tailAnchor(buf, 100, 100+int64(len(buf)))
-	if !ok || off != 4 {
-		t.Errorf("tailAnchor = (%d,%v), want (4,true)", off, ok)
+	if at, hasCues, ok := tailRun(buf, 100, 100+int64(len(buf))); !ok || !hasCues || at != 4 {
+		t.Errorf("after filler bytes = (%d,%v,%v), want (4,true,true)", at, hasCues, ok)
 	}
-	if _, ok := tailAnchor([]byte{0x01, 0x02, 0x03}, 0, 3); ok {
-		t.Error("no Cues magic → tailAnchor must report not-found")
+	if _, _, ok := tailRun([]byte{0x01, 0x02, 0x03}, 0, 3); ok {
+		t.Error("no tail element: tailRun must report not-found")
 	}
 }
 

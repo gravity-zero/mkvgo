@@ -111,7 +111,7 @@ func emptyWindowTS(timescale uint32, originMs, segStartMs, endTS int64) int64 {
 
 // timeSegmentWindow derives one segment window's per-sample dtsTS/ctsTS/durTS
 // (mutating window in place) purely from metadata - size, ptsMs, blockPtsMs,
-// sync - never the sample bytes, applying fillFragTiming's rule window-local:
+// sync - never the sample bytes, applying fillFragTimingTS's rule window-local:
 // grid-timed audio re-derives each frame's index from its block's stored
 // timecode, otherwise samples are DTS-sorted and CTS is the PTS/DTS gap.
 // nextPts is the decode time the next window opens on - its lowest PTS, as
@@ -179,7 +179,7 @@ func timeSegmentWindow(window []fragSample, pt *planTrack, nextPts int64, span g
 	}
 	for x := range window {
 		window[x].dtsTS = dts[x] - base
-		window[x].ctsTS = int32(compositionOffsetTS(scale(window[x].ptsMs), dts[x], pt.ft.ctsShiftTS, stray != nil && stray[x])) // fillFragTiming's rule
+		window[x].ctsTS = int32(compositionOffsetTS(scale(window[x].ptsMs), dts[x], pt.ft.ctsShiftTS, stray != nil && stray[x])) // fillFragTimingTS's rule
 	}
 	for x := 0; x < len(window)-1; x++ {
 		window[x].durTS = dts[x+1] - dts[x]
@@ -190,7 +190,7 @@ func timeSegmentWindow(window []fragSample, pt *planTrack, nextPts int64, span g
 	if last := len(window) - 1; nextPts >= 0 && !window[last].cut {
 		window[last].durTS = scale(nextPts) - dts[last]
 		keepLastForward(window)
-	} else { // the track's final sample (fillFragTiming's rule), or one a damaged region cut short
+	} else { // the track's final sample (fillFragTimingTS's rule), or one a damaged region cut short
 		window[last].durTS = pt.lastDurTS
 	}
 	return dts[0] - base, windowHasCTS(window)
@@ -236,7 +236,7 @@ func (p *HLSPlan) learnGridStart(n, ti int, k int64) {
 }
 
 // timeWindow times one rendition's window as a media segment's track fragment:
-// fillFragTiming's DTS derivation applied to the window, anchored on the
+// fillFragTimingTS's DTS derivation applied to the window, anchored on the
 // track's global first PTS, the boundary lookahead supplying the final
 // sample's duration. An empty window (the track ended before the presentation)
 // becomes an empty trun with the decode time parked at the stream end.

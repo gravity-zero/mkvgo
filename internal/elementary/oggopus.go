@@ -3,7 +3,6 @@ package elementary
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 
 	"github.com/gravity-zero/mkvgo/internal/codec/ogg"
@@ -20,27 +19,7 @@ type oggOpusStream struct {
 	started bool
 }
 
-// OpenOggOpus reads an Ogg Opus file: its OpusHead becomes the CodecPrivate, its OpusTags is dropped.
-func OpenOggOpus(r io.Reader) (Stream, error) {
-	o := newOggReader(r)
-	first, err := o.headerPacket("OpusHead")
-	if err != nil {
-		return nil, err
-	}
-	if c := oggCodec(first); c != "opus" {
-		return nil, notOggCodec(c, "Opus")
-	}
-	return openOggOpus(o, first)
-}
-
-// notOggCodec refuses an Ogg file opened as want that holds another codec.
-func notOggCodec(found, want string) error {
-	if found == "unknown" {
-		return fmt.Errorf("the Ogg file does not hold %s but a codec mkvgo does not know", want)
-	}
-	return fmt.Errorf("the Ogg file holds %s, not %s: open it as what it holds", oggCodecName[found], want)
-}
-
+// openOggOpus reads an Ogg Opus stream: its OpusHead becomes the CodecPrivate, its OpusTags is dropped.
 func openOggOpus(o *oggReader, head []byte) (Stream, error) {
 	if len(head) < 19 || head[8]>>4 != 0 || head[9] == 0 || head[18] != 0 && len(head) < 21+int(head[9]) {
 		return nil, errors.New("the OpusHead of the Ogg Opus file is malformed: the file is damaged; re-create it")

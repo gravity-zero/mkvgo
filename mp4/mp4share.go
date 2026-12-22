@@ -384,17 +384,6 @@ func (p *HLSPlan) shareWindow(ctx context.Context, w io.Writer, c *spanCopier, s
 	return p.copyFromShare(ctx, w, c, pieces, win, ti)
 }
 
-// dropAll gives every kept window back to the budget.
-func (s *mp4Share) dropAll() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for win, w := range s.wins {
-		if w.runs != nil {
-			s.drop(win, w)
-		}
-	}
-}
-
 // withinReach is the span [lo, hi) holding a window's video pieces and its audio runs; near when it is at most
 // shareReach times the video's own.
 func withinReach(pieces []span, runs []sharedRun) (lo, hi int64, near bool) {

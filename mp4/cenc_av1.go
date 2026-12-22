@@ -240,15 +240,6 @@ func (s *av1Splitter) split(sample []byte) ([]cencSubsample, error) {
 	return subs, nil
 }
 
-// splitAV1Subsamples parses one standalone AV1 coded sample (no cross-sample
-// state) through a fresh av1Splitter. Segment encryption uses one av1Splitter
-// per segment instead (newVideoSubsampleSplitter), so an OBU_FRAME can use
-// the sequence header and reference state an earlier sample in the same
-// segment established.
-func splitAV1Subsamples(sample []byte) ([]cencSubsample, error) {
-	return (&av1Splitter{}).split(sample)
-}
-
 // --- sequence_header_obu() (AV1 spec 5.5.1) ---------------------------------
 
 const (
