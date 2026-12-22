@@ -28,9 +28,16 @@ func Mux(ctx context.Context, opts mkv.MuxOptions, extra ...mkv.Options) (err er
 	return muxReading(ctx, opts, nil, extra...)
 }
 
-// muxReading is Mux for a caller that read files the mux takes no track from (the input of a merge that gives its
-// title and attachments alone): also names them, inputs the output and its temporary file must not be.
-func muxReading(ctx context.Context, opts mkv.MuxOptions, also []string, extra ...mkv.Options) (err error) {
+// mergeFirst is what a merge adds to a Mux: every file it read, the one giving its title and attachments alone too
+// (inputs the output and its temporary file must not be), and the editions of its first input.
+type mergeFirst struct {
+	paths   []string
+	edition mkv.Edition
+	others  []mkv.Edition
+}
+
+// muxReading is Mux, or a merge when merge is set.
+func muxReading(ctx context.Context, opts mkv.MuxOptions, merge *mergeFirst, extra ...mkv.Options) (err error) {
 	if err := oneopt.Check(extra); err != nil {
 		return err
 	}
@@ -72,6 +79,13 @@ func muxReading(ctx context.Context, opts mkv.MuxOptions, also []string, extra .
 		Chapters:    opts.Chapters,
 		Attachments: attachments,
 		DurationMs:  durationMs,
+	}
+	var also []string
+	if merge != nil {
+		also = merge.paths
+		if len(c.Chapters) > 0 || len(merge.others) > 0 {
+			c.ChaptersEdition, c.OtherEditions = merge.edition, merge.others
+		}
 	}
 	tags := opts.Tags
 	if opts.Edit != nil {
@@ -175,10 +189,11 @@ func MuxOptionsFrom(ctx context.Context, srcPath string, opts ...mkv.Options) (m
 	if err != nil {
 		return mkv.MuxOptions{}, err
 	}
+	held := tagUIDsOf(&mkv.Container{Chapters: c.Chapters, Attachments: c.Attachments}) // the mux writes one edition, its own
 	mo := mkv.MuxOptions{
 		Title:       c.Info.Title,
 		Chapters:    c.Chapters,
-		Tags:        planContentTags(c.Tags).kept,
+		Tags:        planContentTags(keepTargets(c.Tags, tagUIDsOf(c), held)).kept,
 		Attachments: c.Attachments,
 	}
 	mo.Tracks = assemble.TrackInputs(srcPath, c.Tracks)

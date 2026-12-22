@@ -1,7 +1,9 @@
 package reader
 
 import (
+	"cmp"
 	"io"
+	"slices"
 
 	"github.com/gravity-zero/mkvgo/ebml"
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -35,11 +37,31 @@ func (p *parser) parseContentEncodings(size int64, t *mkv.Track) error {
 	return nil
 }
 
+// privateEncoding is one compression of a CodecPrivate and its ContentEncodingOrder.
+type privateEncoding struct {
+	order uint64
+	enc   mkv.Track
+}
+
+// decodePrivate undoes the CodecPrivate's compressions, the highest ContentEncodingOrder first (RFC 9559 section
+// 5.1.4.1.31.2).
+func (p *parser) decodePrivate(private []byte) ([]byte, error) {
+	slices.SortStableFunc(p.privateEncodings, func(a, b privateEncoding) int { return cmp.Compare(b.order, a.order) })
+	for i := range p.privateEncodings {
+		var err error
+		if private, err = p.privateEncodings[i].enc.DecodePayload(private); err != nil {
+			return nil, err
+		}
+	}
+	return private, nil
+}
+
 func (p *parser) parseContentEncoding(size int64, t *mkv.Track) error {
 	cur, _ := p.r.Seek(0, io.SeekCurrent)
 	end := cur + size
-	var encType uint64
+	var encType, order uint64
 	scope := uint64(1)
+	enc := mkv.Track{ID: t.ID} // what this encoding states, apart from the track's others
 	for {
 		pos, _ := p.r.Seek(0, io.SeekCurrent)
 		if pos >= end {
@@ -54,11 +76,13 @@ func (p *parser) parseContentEncoding(size int64, t *mkv.Track) error {
 		}
 		switch eh.ID {
 		case mkv.IDContentCompression:
-			err = p.parseContentCompression(eh.Size, t)
+			err = p.parseContentCompression(eh.Size, &enc)
 		case mkv.IDContentEncryption:
-			err = p.parseContentEncryption(eh.Size, t)
+			err = p.parseContentEncryption(eh.Size, &enc)
 		case mkv.IDContentEncodingType:
 			encType, err = readUintOf(p.r, eh)
+		case mkv.IDContentEncodingOrder:
+			order, err = readUintOf(p.r, eh)
 		case mkv.IDContentEncodingScope:
 			scope, err = readUintOf(p.r, eh)
 		default:
@@ -68,16 +92,23 @@ func (p *parser) parseContentEncoding(size int64, t *mkv.Track) error {
 			return err
 		}
 	}
-	if encType == 1 && t.Encryption == "" {
-		t.Encryption = encryptionName(0, 0)
+	if encType == 1 && enc.Encryption == "" {
+		enc.Encryption = encryptionName(0, 0)
 	}
-	if encType == 0 && t.Compression != mkv.CompressionNone {
+	if t.Encryption == "" {
+		t.Encryption = enc.Encryption
+	}
+	if encType == 0 && enc.Compression != mkv.CompressionNone {
 		// The scope says what the compression covers: the blocks, the CodecPrivate, or both.
 		if scope&2 != 0 {
-			p.privateCompression, p.privateStripped = t.Compression, t.HeaderStripping
+			p.privateEncodings = append(p.privateEncodings, privateEncoding{order: order, enc: enc})
 		}
-		if scope&1 == 0 {
-			t.Compression, t.HeaderStripping = mkv.CompressionNone, nil
+		switch {
+		case scope&1 == 0:
+		case t.Compression == mkv.CompressionNone:
+			t.Compression, t.HeaderStripping = enc.Compression, enc.HeaderStripping
+		default: // blocks compressed twice: a Track states one compression, and either alone would decode them wrong
+			t.Compression, t.HeaderStripping = mkv.CompressionUnknown, nil
 		}
 	}
 	return nil

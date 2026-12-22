@@ -82,7 +82,7 @@ func Merge(ctx context.Context, opts mkv.MergeOptions, extra ...mkv.Options) err
 		Attachments: first.Attachments,
 	}
 
-	return muxReading(ctx, muxOpts, mergePaths(opts.Inputs), extra...)
+	return muxReading(ctx, muxOpts, &mergeFirst{paths: mergePaths(opts.Inputs), edition: first.ChaptersEdition, others: first.OtherEditions}, extra...)
 }
 
 // MergeWithSubtitles writes dstPath: basePath with the tracks of extraSources and the SRT file srtPath added as a

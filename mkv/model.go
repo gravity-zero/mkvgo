@@ -57,7 +57,7 @@ const (
 	CompressionBzlib                          // ContentCompAlgo 1
 	CompressionLZO1X                          // ContentCompAlgo 2
 	CompressionHeaderStrip                    // ContentCompAlgo 3 - see Track.HeaderStripping
-	CompressionUnknown                        // a ContentCompAlgo Matroska does not define: nothing can decode or rewrite it
+	CompressionUnknown                        // a ContentCompAlgo Matroska does not define, or several compressions of the same blocks: nothing here can decode or rewrite it
 )
 
 // Verbatim reports whether a block's bytes on disk are the payload, a stripped header aside: what a copy from the source may serve.
@@ -96,7 +96,7 @@ func (c Compression) String() string {
 	case CompressionHeaderStrip:
 		return "header stripping"
 	case CompressionUnknown:
-		return "an algorithm Matroska does not define"
+		return "an algorithm Matroska does not define, or several one over the other"
 	}
 	return "none"
 }
@@ -725,6 +725,9 @@ type Block struct {
 	// ITU-T T.35 metadata such as HDR10+ (ID 4), a WebVTT cue's settings, identifier and comments (ID 1). nil for
 	// none; a rewrite writes them back, the block becoming a BlockGroup. A laced block's sit on its first frame.
 	Additions []BlockAddition
+	// Unmodeled are the CodecState and the non-zero ReferencePriority of the block's BlockGroup, as read; a rewrite
+	// writes them back, the block becoming a BlockGroup. A laced block's sit on its first frame.
+	Unmodeled []RawElement
 	// Size is the frame's payload byte length. It always equals len(Data) when
 	// Data was read; a structure-only walk (BlockReader.SetHeaderOnly) leaves
 	// Data nil and reports the size here alone, so a caller that only needs

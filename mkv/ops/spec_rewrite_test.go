@@ -2,6 +2,7 @@ package ops
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"os"
 	"path/filepath"
@@ -233,5 +234,112 @@ func TestTrackChecksumIsNotCarried(t *testing.T) {
 	mustNil(t, err)
 	if len(c.Tracks) != 1 || len(c.Tracks[0].Unmodeled) != 1 || c.Tracks[0].Unmodeled[0].ID != 0x9C {
 		t.Errorf("tracks = %+v, want one keeping its FlagLacing alone", c.Tracks)
+	}
+}
+
+// TestTrackEncodingsAreAllRead: a track's ContentEncodings each say what they cover, and in what order they are undone.
+func TestTrackEncodingsAreAllRead(t *testing.T) {
+	deflate := func(b []byte) []byte {
+		var z bytes.Buffer
+		w := zlib.NewWriter(&z)
+		_, _ = w.Write(b)
+		_ = w.Close()
+		return z.Bytes()
+	}
+	encoding := func(order, scope uint64, compression ...[]byte) []byte {
+		return elem(mkv.IDContentEncoding, num(mkv.IDContentEncodingOrder, order), num(mkv.IDContentEncodingScope, scope), elem(mkv.IDContentCompression, compression...))
+	}
+	strip := [][]byte{num(mkv.IDContentCompAlgo, 3), elem(mkv.IDContentCompSettings, []byte("ab"))}
+	for name, tc := range map[string]struct {
+		encodings, private []byte
+		want               mkv.Compression
+		wantPrivate        string
+	}{
+		"blocks then private":  {slices.Concat(encoding(0, 1), encoding(1, 2, strip...)), []byte("cd"), mkv.CompressionZlib, "abcd"},
+		"private then blocks":  {slices.Concat(encoding(0, 2, strip...), encoding(1, 1)), []byte("cd"), mkv.CompressionZlib, "abcd"},
+		"private twice":        {slices.Concat(encoding(0, 2, strip...), encoding(1, 2)), deflate([]byte("cd")), mkv.CompressionNone, "abcd"},
+		"blocks twice":         {slices.Concat(encoding(0, 1, strip...), encoding(1, 1)), []byte("cd"), mkv.CompressionUnknown, "cd"},
+		"one for both, zlib":   {encoding(0, 3), deflate([]byte("abcd")), mkv.CompressionZlib, "abcd"},
+		"one for both, header": {encoding(0, 3, strip...), []byte("cd"), mkv.CompressionHeaderStrip, "abcd"},
+	} {
+		c := readTrackEntry(t, elem(mkv.IDCodecPrivate, tc.private), elem(mkv.IDContentEncodings, tc.encodings))
+		if got := c.Tracks[0]; got.Compression != tc.want || string(got.CodecPrivate) != tc.wantPrivate {
+			t.Errorf("%s: %s, CodecPrivate %q, want %s, %q", name, got.Compression, got.CodecPrivate, tc.want, tc.wantPrivate)
+		}
+	}
+}
+
+// readTrackEntry reads a file of one subtitle track with extra in its TrackEntry.
+func readTrackEntry(t *testing.T, extra ...[]byte) *mkv.Container {
+	t.Helper()
+	c, err := reader.Read(context.Background(), bytes.NewReader(oneTrackFile(t, 2, nil, extra...)), "x.mkv")
+	mustNil(t, err)
+	return c
+}
+
+// oneTrackFile is a file of one subtitle track with extra in its TrackEntry, cluster behind it.
+func oneTrackFile(t *testing.T, readVersion uint64, cluster []byte, extra ...[]byte) []byte {
+	t.Helper()
+	var info bytes.Buffer
+	mustNil(t, writer.WriteSegmentInfo(&info, &mkv.SegmentInfo{TimecodeScale: 1_000_000}, 0))
+	entry := elem(mkv.IDTrackEntry, num(mkv.IDTrackNumber, 1), num(mkv.IDTrackUID, 1), num(mkv.IDTrackType, 17), elem(mkv.IDCodecID, []byte("S_TEXT/UTF8")), slices.Concat(extra...))
+	head := elem(ebml.IDEBMLHeader, elem(ebml.IDDocType, []byte("matroska")), num(ebml.IDDocTypeVersion, readVersion), num(ebml.IDDocTypeReadVersion, readVersion))
+	return slices.Concat(head, elem(mkv.IDSegment, info.Bytes(), elem(mkv.IDTracks, entry), cluster))
+}
+
+// TestValidateTellsWhatIsNotApplied: a TrackTimestampScale and a reader version past Matroska's 4 are announced.
+func TestValidateTellsWhatIsNotApplied(t *testing.T) {
+	codes := func(version uint64, scale []byte) map[string]bool {
+		path := filepath.Join(t.TempDir(), "f.mkv")
+		mustNil(t, os.WriteFile(path, oneTrackFile(t, version, nil, elem(mkv.IDTrackTimestampScale, scale)), 0o644))
+		issues, err := Validate(context.Background(), path)
+		mustNil(t, err)
+		out := map[string]bool{}
+		for _, i := range issues {
+			out[i.Code] = true
+		}
+		return out
+	}
+	if got := codes(5, []byte{0x40, 0, 0, 0}); !got["track-timestamp-scale"] || !got["doctype-read-version"] {
+		t.Errorf("a scale of 2 and a version 5 give %v", got)
+	}
+	if got := codes(4, []byte{0x3F, 0x80, 0, 0}); got["track-timestamp-scale"] || got["doctype-read-version"] {
+		t.Errorf("a scale of 1 and a version 4 give %v", got)
+	}
+}
+
+// TestRewriteKeepsCodecState: a block's CodecState, the private data its codec takes from there on, and its
+// ReferencePriority are written back.
+func TestRewriteKeepsCodecState(t *testing.T) {
+	state, priority := elem(mkv.IDCodecState, []byte("state")), num(mkv.IDReferencePriority, 7)
+	src, out := filepath.Join(t.TempDir(), "s.mkv"), filepath.Join(t.TempDir(), "o.mkv")
+	mustNil(t, os.WriteFile(src, oneTrackFile(t, 2, elem(mkv.IDCluster, num(mkv.IDTimestamp, 0),
+		elem(mkv.IDBlockGroup, elem(mkv.IDBlock, []byte{0x81, 0, 0, 0, 'a'}), num(mkv.IDBlockDuration, 9), state, priority))), 0o644))
+	mustNil(t, Reinterleave(context.Background(), src, out))
+	data, err := os.ReadFile(out)
+	mustNil(t, err)
+	if !bytes.Contains(data, state) || !bytes.Contains(data, priority) {
+		t.Errorf("CodecState kept %v, ReferencePriority kept %v", bytes.Contains(data, state), bytes.Contains(data, priority))
+	}
+}
+
+// TestMergeKeepsTheFirstEditions: the first input gives the chapters, every edition of them, so its tags keep their targets.
+func TestMergeKeepsTheFirstEditions(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	src, out := filepath.Join(dir, "s.mkv"), filepath.Join(dir, "o.mkv")
+	writeSpecSource(t, src)
+	mustNil(t, Merge(ctx, mkv.MergeOptions{OutputPath: out, Inputs: []mkv.MergeInput{{SourcePath: src}}}))
+	c, err := reader.Open(ctx, out)
+	mustNil(t, err)
+	if c.ChaptersEdition.UID != 777 || !c.ChaptersEdition.Ordered || len(c.OtherEditions) != 1 || c.OtherEditions[0].UID != 888 {
+		t.Errorf("editions = %+v and %+v, want 777 (ordered) and 888", c.ChaptersEdition, c.OtherEditions)
+	}
+	opts, err := MuxOptionsFrom(ctx, src)
+	mustNil(t, err)
+	for _, tag := range opts.Tags {
+		if len(tag.EditionUIDs) > 0 {
+			t.Errorf("a mux, which writes an edition of its own, is given a tag of edition %v", tag.EditionUIDs)
+		}
 	}
 }

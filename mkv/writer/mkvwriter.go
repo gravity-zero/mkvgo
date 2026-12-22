@@ -43,7 +43,8 @@ type MKVWriter struct {
 	info          mkv.SegmentInfo // kept by WriteMetadata for RestateDuration
 	infoDurMs     int64           // the duration WriteMetadata was given
 	infoWritten   bool
-	edition       mkv.Edition // the ChaptersEdition WriteMetadata was given, for the reserved chapters
+	frameNs       map[uint64]int64 // each track's DefaultDuration, set by WriteMetadata
+	edition       mkv.Edition      // the ChaptersEdition WriteMetadata was given, for the reserved chapters
 	attachOpen    func(*mkv.Attachment) (io.Reader, error)
 	clusterBuf    ew    // every cluster is assembled here, so its storage is allocated once
 	posErr        error // the first position the output could not tell (pos)
@@ -172,7 +173,7 @@ func (m *MKVWriter) writeClusterWithCuesUnplaced(clusterTS int64, timecodeScale 
 		}
 	}
 
-	offsets, err := writeClusterOffsets(m.W, &m.clusterBuf, clusterTS, timecodeScale, blocks)
+	offsets, err := writeClusterOffsets(m.W, &m.clusterBuf, clusterTS, timecodeScale, blocks, m.frameNs)
 	if err == nil && cueAt >= 0 {
 		m.Cues[len(m.Cues)-1].RelativePos = offsets[cueAt]
 	}
@@ -303,7 +304,7 @@ func (m *MKVWriter) writeMetadataUnplaced(c *mkv.Container, tracks []mkv.Track, 
 			m.videoTracks[t.ID] = true
 		}
 	}
-	m.edition = c.ChaptersEdition
+	m.edition, m.frameNs = c.ChaptersEdition, frameDurations(tracks)
 	m.TimecodeScale = c.Info.TimecodeScale
 	if m.TimecodeScale == 0 {
 		m.TimecodeScale = 1000000

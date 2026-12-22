@@ -54,6 +54,7 @@ const (
 	IDDefaultDuration      = 0x23E383 // nominal frame duration in ns (fps = 1e9/value)
 	IDCodecDelay           = 0x56AA   // codec built-in delay in ns (gapless/encoder priming)
 	IDSeekPreRoll          = 0x56BB   // pre-roll to decode before a seek point, in ns
+	IDTrackTimestampScale  = 0x23314F // factor on the track's times, 1 by default; not applied (Validate reports it)
 	IDMaxBlockAdditionID   = 0x55EE   // highest BlockAddID of the track's blocks; 0, the default, says they have none
 )
 
@@ -62,6 +63,7 @@ const (
 	IDContentEncodings      = 0x6D80
 	IDContentEncoding       = 0x6240
 	IDContentCompression    = 0x5034
+	IDContentEncodingOrder  = 0x5031 // the highest is decoded first
 	IDContentCompAlgo       = 0x4254
 	IDContentCompSettings   = 0x4255
 	IDContentEncodingType   = 0x5033 // 0 compression, 1 encryption
@@ -216,6 +218,9 @@ const (
 	IDBlockDuration  = 0x9B
 	IDReferenceBlock = 0xFB
 	IDDiscardPadding = 0x75A2
+
+	IDReferencePriority = 0xFA // how much other frames need this one, 0 for not referenced
+	IDCodecState        = 0xA4 // the codec's new private data, in effect from this block on
 )
 
 // EBML IDs of the edition and chapter flags and the chapter display language.

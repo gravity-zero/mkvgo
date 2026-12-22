@@ -1194,6 +1194,7 @@ func (br *BlockReader) parseBlockGroup(size int64) (mkv.Block, error) {
 	var found, referenced bool
 	var durationMs, paddingNs int64
 	var additions []mkv.BlockAddition
+	var unmodeled []mkv.RawElement
 
 	for br.r.tell() < end {
 		h, _, err := ebml.ReadElementHeader(br.r)
@@ -1238,6 +1239,17 @@ func (br *BlockReader) parseBlockGroup(size int64) (mkv.Block, error) {
 			if additions, err = br.parseBlockAdditions(h.Size); err != nil {
 				return mkv.Block{}, err
 			}
+		case mkv.IDCodecState, mkv.IDReferencePriority:
+			if h.Size < 0 || h.Size > maxBlockAdditional || len(unmodeled) == maxBlockMores {
+				return mkv.Block{}, fmt.Errorf("BlockGroup child 0x%X of %d bytes, or one too many", h.ID, h.Size)
+			}
+			data := make([]byte, h.Size)
+			if _, err := io.ReadFull(br.r, data); err != nil {
+				return mkv.Block{}, err
+			}
+			if h.ID == mkv.IDCodecState || len(bytes.Trim(data, "\x00")) > 0 { // a priority of 0 is the default
+				unmodeled = append(unmodeled, mkv.RawElement{Parent: mkv.IDBlockGroup, ID: h.ID, Data: data})
+			}
 		case mkv.IDDiscardPadding:
 			if h.Size > 8 {
 				return mkv.Block{}, fmt.Errorf("DiscardPadding of %d bytes: a signed integer holds 8 at most", h.Size)
@@ -1259,7 +1271,7 @@ func (br *BlockReader) parseBlockGroup(size int64) (mkv.Block, error) {
 		return mkv.Block{}, fmt.Errorf("BlockGroup without Block element")
 	}
 	block.Duration = durationMs
-	block.Additions = additions
+	block.Additions, block.Unmodeled = additions, unmodeled
 	if n := len(br.pending); n > 0 { // the padding trims the end of the lace's last frame
 		br.pending[n-1].DiscardPaddingNs = paddingNs
 	} else {

@@ -1,12 +1,14 @@
 package ops
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"maps"
 	"slices"
 
+	"github.com/gravity-zero/mkvgo/ebml"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
@@ -57,6 +59,11 @@ func Validate(ctx context.Context, path string, opts ...mkv.Options) ([]mkv.Issu
 			Message: fmt.Sprintf("%d null byte(s) between elements, left by an element that declares fewer bytes than it holds: no media is lost, but a reader that resynchronizes there can misread the file (`mkvgo reindex-inplace` grows the Void they follow over them, `mkvgo reindex` rewrites the file without them)", c.PaddingBytes)})
 	}
 
+	if c.DocTypeReadVersion > 4 {
+		issues = append(issues, mkv.Issue{Severity: mkv.SeverityWarning, Code: "doctype-read-version",
+			Message: fmt.Sprintf("the file asks for a reader of DocType version %d, and mkvgo knows Matroska up to version 4: what it reads may be incomplete", c.DocTypeReadVersion)})
+	}
+
 	hasVideo := false
 	trackIDs := map[uint64]bool{}
 	for _, t := range c.Tracks {
@@ -85,6 +92,10 @@ func Validate(ctx context.Context, path string, opts ...mkv.Options) ([]mkv.Issu
 		}
 		if t.Type == mkv.AudioTrack && t.SampleRate == nil {
 			issues = append(issues, mkv.Issue{Severity: mkv.SeverityWarning, Code: "audio-no-samplerate", Track: t.ID, Message: fmt.Sprintf("track %d: audio without a usable sample rate", t.ID)})
+		}
+		if s := timestampScale(&t); s != 1 {
+			issues = append(issues, mkv.Issue{Severity: mkv.SeverityWarning, Code: "track-timestamp-scale", Track: t.ID,
+				Message: fmt.Sprintf("track %d: its TrackTimestampScale of %g is not applied to its times (few players do): it may play out of step with the other tracks", t.ID, s)})
 		}
 		if t.Language == "" {
 			issues = append(issues, mkv.Issue{Severity: mkv.SeverityWarning, Code: "track-no-language", Track: t.ID, Message: fmt.Sprintf("track %d: no language set", t.ID)})
@@ -262,4 +273,16 @@ func Validate(ctx context.Context, path string, opts ...mkv.Options) ([]mkv.Issu
 	}
 
 	return issues, nil
+}
+
+// timestampScale is the TrackTimestampScale t states, 1 (the default) when it states none or an unreadable one.
+func timestampScale(t *mkv.Track) float64 {
+	for _, el := range t.Unmodeled {
+		if el.Parent == mkv.IDTrackEntry && el.ID == mkv.IDTrackTimestampScale {
+			if s, err := ebml.ReadFloat(bytes.NewReader(el.Data), int64(len(el.Data))); err == nil && s > 0 {
+				return s
+			}
+		}
+	}
+	return 1
 }

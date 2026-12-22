@@ -40,6 +40,7 @@ type StreamWriter struct {
 	timecodeScale int64
 	inCluster     bool
 	clusterTS     int64 // timestamp of current cluster, in milliseconds
+	frameNs       map[uint64]int64
 }
 
 // NewStreamWriter writes the EBML header, an unknown-size Segment, and the
@@ -106,6 +107,7 @@ func newStreamWriter(w io.Writer, info mkv.SegmentInfo, tracks []mkv.Track, writ
 	return &StreamWriter{
 		w:             w,
 		timecodeScale: info.TimecodeScale,
+		frameNs:       frameDurations(tracks),
 	}, nil
 }
 
@@ -207,10 +209,10 @@ func (s *StreamWriter) WriteBlockInCurrentCluster(b mkv.Block) error {
 	return s.writeBlock(relTC, b)
 }
 
-// writeBlock writes b as a SimpleBlock, or as a BlockGroup when it carries additions (a non-keyframe naming a
+// writeBlock writes b as a SimpleBlock, or as a BlockGroup when it holds what only one carries: a duration, a padding, additions (a non-keyframe naming a
 // reference, its only mark in a group).
 func (s *StreamWriter) writeBlock(relTC int16, b mkv.Block) error {
-	if len(b.Additions) == 0 {
+	if !grouped(&b) {
 		return writeSimpleBlock(s.w, relTC, &b)
 	}
 	var ref *int64
@@ -218,8 +220,7 @@ func (s *StreamWriter) writeBlock(relTC int16, b mkv.Block) error {
 		d := int64(-1)
 		ref = &d
 	}
-	b.DiscardPaddingNs = 0
-	return writeBlockGroup(s.w, relTC, &b, 0, ref)
+	return writeBlockGroup(s.w, relTC, &b, groupDuration(&b, s.timecodeScale, s.frameNs[b.TrackNumber]), ref)
 }
 
 // Close flushes any buffered data and signals the end of the stream. For a

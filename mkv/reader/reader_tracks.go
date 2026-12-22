@@ -56,7 +56,7 @@ func (p *parser) parseTrackEntry(size int64) (mkv.Track, error) {
 	end := cur + size
 	t := mkv.Track{}
 	p.rateRejected, p.channelsRejected = false, false
-	p.privateCompression, p.privateStripped = mkv.CompressionNone, nil
+	p.privateEncodings = nil
 
 	for {
 		p.unhold() // the child kept last was parsed from its copy: back to the source
@@ -241,9 +241,8 @@ func (p *parser) parseTrackEntry(size int64) (mkv.Track, error) {
 	if t.Type != mkv.VideoTrack {
 		t.FrameRate = nil
 	}
-	if p.privateCompression != mkv.CompressionNone && len(t.CodecPrivate) > 0 {
-		enc := mkv.Track{ID: t.ID, Compression: p.privateCompression, HeaderStripping: p.privateStripped}
-		cp, err := enc.DecodePayload(t.CodecPrivate)
+	if len(p.privateEncodings) > 0 && len(t.CodecPrivate) > 0 {
+		cp, err := p.decodePrivate(t.CodecPrivate)
 		if err != nil {
 			return t, fmt.Errorf("track %d: its CodecPrivate is declared compressed: %w", t.ID, err)
 		}

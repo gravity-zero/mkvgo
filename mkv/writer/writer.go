@@ -295,11 +295,8 @@ func writeTrackFields(e *ew, t *mkv.Track) {
 	// nanosecond value when the reader kept it (audio needs it to time laced
 	// frames), else re-derived from the declared frame rate. Without it every
 	// rewrite silently dropped the value.
-	switch {
-	case t.DefaultDurationNs > 0:
-		e.uint(mkv.IDDefaultDuration, uint64(t.DefaultDurationNs))
-	case t.FrameRate != nil && *t.FrameRate > 0:
-		e.uint(mkv.IDDefaultDuration, uint64(1e9 / *t.FrameRate + 0.5))
+	if ns := defaultDurationNs(t); ns > 0 {
+		e.uint(mkv.IDDefaultDuration, uint64(ns))
 	}
 	if t.Language != "" {
 		e.str(mkv.IDLanguage, t.Language)
@@ -849,11 +846,54 @@ func WriteCluster(w io.Writer, clusterTS int64, timecodeScale int64, blocks []mk
 // WriteClusterOffsets is WriteCluster that also returns each block's offset inside the cluster's data (what a CueRelativePosition records).
 func WriteClusterOffsets(w io.Writer, clusterTS int64, timecodeScale int64, blocks []mkv.Block) ([]int64, error) {
 	var e ew
-	return writeClusterOffsets(w, &e, clusterTS, timecodeScale, blocks)
+	return writeClusterOffsets(w, &e, clusterTS, timecodeScale, blocks, nil)
+}
+
+// grouped reports whether b holds what only a BlockGroup carries.
+func grouped(b *mkv.Block) bool {
+	return b.Duration > 0 || b.DiscardPaddingNs != 0 || len(b.Additions) > 0 || len(b.Unmodeled) > 0
+}
+
+// groupDuration is the BlockDuration of b's BlockGroup in timecodeScale units. A track stating a DefaultDuration
+// (frameNs) has one in every group (RFC 9559 section 5.1.3.5.3): the frame's, less the padding it discards.
+func groupDuration(b *mkv.Block, timecodeScale, frameNs int64) uint64 {
+	if b.Duration > 0 || frameNs <= 0 {
+		return uint64(unitsOfMs(b.Duration, timecodeScale))
+	}
+	padding := b.DiscardPaddingNs
+	if padding < 0 {
+		padding = -padding
+	}
+	if padding < 0 || padding > frameNs {
+		padding = frameNs
+	}
+	return uint64(max((frameNs-padding+timecodeScale/2)/timecodeScale, 1))
+}
+
+// defaultDurationNs is the DefaultDuration written for t, 0 for none.
+func defaultDurationNs(t *mkv.Track) int64 {
+	switch {
+	case t.DefaultDurationNs > 0:
+		return t.DefaultDurationNs
+	case t.FrameRate != nil && *t.FrameRate > 0:
+		return int64(1e9 / *t.FrameRate + 0.5)
+	}
+	return 0
+}
+
+// frameDurations maps each track stating a DefaultDuration to it.
+func frameDurations(tracks []mkv.Track) map[uint64]int64 {
+	out := map[uint64]int64{}
+	for i := range tracks {
+		if ns := defaultDurationNs(&tracks[i]); ns > 0 {
+			out[tracks[i].ID] = ns
+		}
+	}
+	return out
 }
 
 // writeClusterOffsets is WriteClusterOffsets assembling the cluster in e, which it resets first.
-func writeClusterOffsets(w io.Writer, e *ew, clusterTS int64, timecodeScale int64, blocks []mkv.Block) ([]int64, error) {
+func writeClusterOffsets(w io.Writer, e *ew, clusterTS int64, timecodeScale int64, blocks []mkv.Block, frameNs map[uint64]int64) ([]int64, error) {
 	if timecodeScale <= 0 { // guard against divide-by-zero from a malformed source
 		timecodeScale = 1000000
 	}
@@ -884,12 +924,12 @@ func writeClusterOffsets(w io.Writer, e *ew, clusterTS int64, timecodeScale int6
 		if e.err != nil {
 			break
 		}
-		if b.Duration > 0 || b.DiscardPaddingNs != 0 || len(b.Additions) > 0 {
+		if grouped(b) {
 			// A block with an explicit duration (e.g. a subtitle cue) or a padding
 			// to discard is written as a BlockGroup so it can be carried. A Block has no
 			// keyframe flag: a frame that is not a keyframe says so by naming a
 			// ReferenceBlock, without which every demuxer takes it for one.
-			rawDur := uint64(unitsOfMs(b.Duration, timecodeScale))
+			rawDur := groupDuration(b, timecodeScale, frameNs[b.TrackNumber])
 			var ref *int64
 			if !b.Keyframe {
 				// The frame before it on the track, when this cluster holds
@@ -932,13 +972,13 @@ const maxLaceFrames = 256
 // timecode, none carrying a duration. 1 when blocks[0] stands alone.
 func lacedRun(blocks []mkv.Block) int {
 	first := &blocks[0]
-	if !first.Laced || first.Duration > 0 || first.DiscardPaddingNs != 0 || len(first.Additions) > 0 {
+	if !first.Laced || grouped(first) {
 		return 1
 	}
 	n := 1
 	for n < len(blocks) && n < maxLaceFrames {
 		b := &blocks[n]
-		if !b.Laced || b.Duration > 0 || b.DiscardPaddingNs != 0 || len(b.Additions) > 0 || b.TrackNumber != first.TrackNumber ||
+		if !b.Laced || grouped(b) || b.TrackNumber != first.TrackNumber ||
 			b.Timecode != first.Timecode || simpleFlags(b) != simpleFlags(first) {
 			break
 		}
@@ -1060,7 +1100,7 @@ func writeBlockGroup(w io.Writer, relTC int16, b *mkv.Block, rawDuration uint64,
 			return err
 		}
 	}
-	if rawDuration > 0 || (paddingNs == 0 && len(additions) == 0) {
+	if rawDuration > 0 || (paddingNs == 0 && len(additions) == 0 && len(b.Unmodeled) == 0) {
 		if err := WriteUintElement(&tail, mkv.IDBlockDuration, rawDuration); err != nil {
 			return err
 		}
@@ -1072,6 +1112,11 @@ func writeBlockGroup(w io.Writer, relTC int16, b *mkv.Block, rawDuration uint64,
 	}
 	if paddingNs != 0 {
 		if err := writeSintElement(&tail, mkv.IDDiscardPadding, paddingNs); err != nil {
+			return err
+		}
+	}
+	for _, el := range b.Unmodeled {
+		if err := WriteMasterElement(&tail, el.ID, el.Data); err != nil {
 			return err
 		}
 	}
