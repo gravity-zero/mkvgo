@@ -39,8 +39,8 @@ func TestNewWebMStreamWriter(t *testing.T) {
 	}
 	data := buf.Bytes()
 
-	if dt, ver := ebmlHeaderInfo(t, data); dt != "webm" || ver != 2 {
-		t.Errorf("header = (%q, v%d), want (webm, v2)", dt, ver)
+	if dt, ver := ebmlHeaderInfo(t, data); dt != "webm" || ver != 4 {
+		t.Errorf("header = (%q, v%d), want (webm, v4)", dt, ver)
 	}
 
 	// Read the complete stream back (frames included) via the streaming reader.

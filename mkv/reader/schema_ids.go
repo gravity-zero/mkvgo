@@ -43,6 +43,7 @@ var matroskaIDs = map[uint32]bool{
 	mkv.IDDefaultDuration:       true,
 	mkv.IDCodecDelay:            true,
 	mkv.IDSeekPreRoll:           true,
+	mkv.IDMaxBlockAdditionID:    true,
 	mkv.IDContentEncodings:      true,
 	mkv.IDContentEncoding:       true,
 	mkv.IDContentCompression:    true,

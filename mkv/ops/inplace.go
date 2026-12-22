@@ -327,7 +327,7 @@ func metaForms(c *mkv.Container) (map[uint32][]byte, error) {
 		return nil, err
 	}
 	if len(c.Chapters) > 0 || len(c.OtherEditions) > 0 {
-		if err := writer.WriteEditions(&chapters, c.Chapters, c.OtherEditions); err != nil {
+		if err := writer.WriteContainerChapters(&chapters, c); err != nil {
 			return nil, err
 		}
 	}
@@ -407,7 +407,7 @@ func serializeHead(c *mkv.Container, skip map[uint32]bool, raw map[uint32][]byte
 	}
 	if err == nil {
 		err = put(mkv.IDChapters, len(c.Chapters) > 0 || len(c.OtherEditions) > 0, func() error {
-			return writer.WriteEditions(&newMeta, c.Chapters, c.OtherEditions)
+			return writer.WriteContainerChapters(&newMeta, c)
 		})
 	}
 	if err == nil {

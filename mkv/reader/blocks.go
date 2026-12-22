@@ -1042,6 +1042,7 @@ func (br *BlockReader) parseBlock(size int64, simple bool) (mkv.Block, error) {
 	}
 	keyframe := simple && flags&0x80 != 0
 	lacing := (flags >> 1) & 0x03
+	invisible, discardable := flags&0x08 != 0, simple && flags&0x01 != 0
 
 	dataSize := size - (br.r.tell() - start)
 	if dataSize < 0 || dataSize > maxBlockSize {
@@ -1067,6 +1068,7 @@ func (br *BlockReader) parseBlock(size int64, simple bool) (mkv.Block, error) {
 			return mkv.Block{
 				TrackNumber: uint64(trackNum), Timecode: tc, BlockTimecode: tc,
 				Keyframe: keyframe, Size: dataSize, DataOffset: dataOff, Head: head,
+				Invisible: invisible, Discardable: discardable,
 			}, nil
 		}
 		var data []byte
@@ -1083,6 +1085,7 @@ func (br *BlockReader) parseBlock(size int64, simple bool) (mkv.Block, error) {
 		return mkv.Block{
 			TrackNumber: uint64(trackNum), Timecode: tc, BlockTimecode: tc,
 			Keyframe: keyframe, Data: data, Size: dataSize, DataOffset: dataOff,
+			Invisible: invisible, Discardable: discardable,
 		}, nil
 	}
 
@@ -1157,7 +1160,7 @@ func (br *BlockReader) parseBlock(size int64, simple bool) (mkv.Block, error) {
 		blocks[i] = mkv.Block{
 			TrackNumber: uint64(trackNum), Timecode: tcI, BlockTimecode: tc,
 			Keyframe: keyframe, Size: int64(frameSizes[i]), Laced: frameCount > 1,
-			DataOffset: framesOff + int64(offset),
+			DataOffset: framesOff + int64(offset), Invisible: invisible, Discardable: discardable,
 		}
 		if heads {
 			blocks[i].Head = append([]byte(nil), raw[offset:min(end, offset+br.headBytes)]...)

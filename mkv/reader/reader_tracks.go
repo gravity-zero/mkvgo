@@ -751,12 +751,18 @@ func colourLayoutField(l *mkv.ColourLayout, id uint32) **uint16 {
 	return &l.ChromaSitingVert
 }
 
+// ebmlCRC32 is the ID of the CRC-32 element any master element may open with.
+const ebmlCRC32 = 0xBF
+
 // maxUnmodeledChild bounds one kept child: the elements kept are flags and small numbers, a large one is no such.
 const maxUnmodeledChild = 4096
 
 // keepUnmodeled records a child of parent the writer has no field for as read, and has the parse that follows read
 // it from that copy (unhold puts the source back), so the source is read once, forward.
 func (p *parser) keepUnmodeled(t *mkv.Track, parent uint32, eh ebml.ElementHeader) error {
+	if eh.ID == ebmlCRC32 {
+		return nil // the CRC-32 covers the element as the source wrote it, not the one a rewrite makes
+	}
 	if _, streamed := p.r.(*bodyReader); streamed || eh.Size < 0 || eh.Size > maxUnmodeledChild || trackchild.Written(parent, eh.ID) {
 		return nil // a streamed element cannot be read twice; ReadStream feeds no rewrite
 	}

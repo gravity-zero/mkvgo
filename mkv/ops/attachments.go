@@ -153,5 +153,6 @@ func SetChapters(ctx context.Context, srcPath, dstPath string, chapters []mkv.Ch
 	}
 	return EditMetadata(ctx, srcPath, dstPath, func(c *mkv.Container) {
 		c.Chapters = chapters
+		c.ChaptersEdition.Ordered = false // the new list says where chapters start, not what to play
 	}, opts...)
 }

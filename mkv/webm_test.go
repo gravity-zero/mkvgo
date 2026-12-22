@@ -139,9 +139,10 @@ func TestWebMNonSubsetElements(t *testing.T) {
 }
 
 func TestWebMDocTypeVersion(t *testing.T) {
+	// CueRelativePosition and Colour are version-4 elements, whatever the codec.
 	vp9opus := &Container{Tracks: []Track{{Codec: "V_VP9"}, {Codec: "A_OPUS"}}}
-	if got := WebMDocTypeVersion(vp9opus); got != 2 {
-		t.Errorf("WebMDocTypeVersion(VP9/Opus) = %d, want 2", got)
+	if got := WebMDocTypeVersion(vp9opus); got != 4 {
+		t.Errorf("WebMDocTypeVersion(VP9/Opus) = %d, want 4", got)
 	}
 	withAV1 := &Container{Tracks: []Track{{Codec: "V_AV1"}, {Codec: "A_OPUS"}}}
 	if got := WebMDocTypeVersion(withAV1); got != 4 {

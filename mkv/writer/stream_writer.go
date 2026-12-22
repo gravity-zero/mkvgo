@@ -55,8 +55,7 @@ func NewStreamWriter(w io.Writer, info mkv.SegmentInfo, tracks []mkv.Track) (*St
 
 // NewWebMStreamWriter is like NewStreamWriter but produces a complete WebM
 // stream: it first validates that every track uses a WebM-compatible codec
-// (mkv.ValidateWebM), then writes the "webm" DocType header at the right version
-// (4 if AV1, else 2). The streaming layout it emits - Info + Tracks + Clusters,
+// (mkv.ValidateWebM), then writes the "webm" DocType header (version 4). The streaming layout it emits - Info + Tracks + Clusters,
 // with no chapters/attachments/tags/SeekHead - is already within the WebM
 // element subset, so the result is a real, playable .webm (frames included),
 // unlike the metadata-only writer.WriteWebM.
@@ -212,14 +211,15 @@ func (s *StreamWriter) WriteBlockInCurrentCluster(b mkv.Block) error {
 // reference, its only mark in a group).
 func (s *StreamWriter) writeBlock(relTC int16, b mkv.Block) error {
 	if len(b.Additions) == 0 {
-		return WriteSimpleBlock(s.w, b.TrackNumber, relTC, b.Keyframe, b.Data)
+		return writeSimpleBlock(s.w, relTC, &b)
 	}
 	var ref *int64
 	if !b.Keyframe {
 		d := int64(-1)
 		ref = &d
 	}
-	return writeBlockGroup(s.w, b.TrackNumber, relTC, b.Data, 0, ref, 0, b.Additions)
+	b.DiscardPaddingNs = 0
+	return writeBlockGroup(s.w, relTC, &b, 0, ref)
 }
 
 // Close flushes any buffered data and signals the end of the stream. For a

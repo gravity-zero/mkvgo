@@ -43,17 +43,10 @@ func IsWebMCodec(codec string) bool {
 	return strings.HasPrefix(id, "D_WEBVTT/")
 }
 
-// WebMDocTypeVersion returns the EBML DocTypeVersion needed to write c as WebM:
-// 4 when an AV1 track is present (AV1-in-WebM is a DocTypeVersion-4 feature),
-// otherwise 2 (the classic WebM baseline).
-func WebMDocTypeVersion(c *Container) uint64 {
-	for _, t := range c.Tracks {
-		if canonicalCodecID(t.Codec) == "V_AV1" {
-			return 4
-		}
-	}
-	return 2
-}
+// WebMDocTypeVersion returns the EBML DocTypeVersion to write c as WebM: 4, the version of elements mkvgo writes in any
+// file (CueRelativePosition, Colour, CodecDelay), which the header may not understate (RFC 9559 section 7). The
+// DocTypeReadVersion stays 2, so a version-2 reader still takes the file.
+func WebMDocTypeVersion(*Container) uint64 { return 4 }
 
 // ValidateWebM checks that c can be written as WebM: every track must use a
 // codec from the WebM allowlist AND carry the codec initialisation data that

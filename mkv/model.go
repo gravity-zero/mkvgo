@@ -116,11 +116,13 @@ type Container struct {
 	Tracks   []Track     `json:"tracks"`
 	Chapters []Chapter   `json:"chapters"`
 	// OtherEditions are the chapter editions besides the one Chapters holds (EditionFlagDefault, else the first), in file order.
-	OtherEditions []Edition    `json:"other_editions,omitempty"`
-	Attachments   []Attachment `json:"attachments"`
-	Tags          []Tag        `json:"tags"`
-	Cues          []CuePoint   `json:"cues,omitempty"`
-	DurationMs    int64        `json:"duration_ms"`
+	OtherEditions []Edition `json:"other_editions,omitempty"`
+	// ChaptersEdition is the edition Chapters comes from, its own Chapters nil: the UID and flags a rewrite gives it back.
+	ChaptersEdition Edition      `json:"-"`
+	Attachments     []Attachment `json:"attachments"`
+	Tags            []Tag        `json:"tags"`
+	Cues            []CuePoint   `json:"cues,omitempty"`
+	DurationMs      int64        `json:"duration_ms"`
 
 	// ResyncedBytes counts the undecodable bytes the reader skipped to resume
 	// on the next valid element - junk between the Segment header and the
@@ -180,8 +182,7 @@ type Container struct {
 	// declare "webm" and carry a codec outside the WebM profile (see IsWebM).
 	DocType string `json:"doc_type,omitempty"`
 	// DocTypeVersion and DocTypeReadVersion are the EBML header's DocTypeVersion
-	// (the version of the DocType the file was written against - WebM writes 2,
-	// or 4 with AV1) and DocTypeReadVersion (the minimum a reader must support).
+	// (the version of the DocType the file was written against - mkvgo writes 4) and DocTypeReadVersion (the minimum a reader must support).
 	// 0 when the header does not declare them.
 	DocTypeVersion     uint64 `json:"doc_type_version,omitempty"`
 	DocTypeReadVersion uint64 `json:"doc_type_read_version,omitempty"`
@@ -607,6 +608,12 @@ type Chapter struct {
 	EndMs       int64     `json:"end_ms"`
 	SegmentUID  []byte    `json:"segment_uid,omitempty"`
 	SubChapters []Chapter `json:"sub_chapters,omitempty"`
+	// StartSubNs and EndSubNs are the nanoseconds the file's times hold past StartMs and EndMs, under a millisecond.
+	StartSubNs int64 `json:"-"`
+	EndSubNs   int64 `json:"-"`
+	// Unmodeled holds the rest of the ChapterAtom, and of the ChapterDisplay Title comes from, as read, so a rewrite
+	// carries it over: the title's languages, the titles in other languages, the hidden and enabled flags...
+	Unmodeled []RawElement `json:"-"`
 }
 
 // Edition is one EditionEntry: a list of chapters with its default, hidden and ordered flags.
@@ -616,6 +623,8 @@ type Edition struct {
 	Hidden   bool      `json:"hidden,omitempty"`
 	Ordered  bool      `json:"ordered"`
 	Chapters []Chapter `json:"chapters"`
+	// Unmodeled holds the EditionEntry's other children as read, so a rewrite carries them over.
+	Unmodeled []RawElement `json:"-"`
 }
 
 // Attachment is one AttachedFile (a font, a cover): its name, MIME type, description and payload.
@@ -708,6 +717,10 @@ type Block struct {
 	// each one plays - and the writer keeps them in one laced block rather than
 	// spreading them into blocks that would all claim the same instant.
 	Laced bool
+	// Invisible marks a frame to decode and not display, Discardable one a player may drop when short of time: the
+	// block's own flags (a BlockGroup's Block has only the first). A rewrite keeps them.
+	Invisible   bool
+	Discardable bool
 	// Additions are the block's BlockAdditions (a BlockGroup's), in file order: an alpha channel (VP8/VP9, ID 1),
 	// ITU-T T.35 metadata such as HDR10+ (ID 4), a WebVTT cue's settings, identifier and comments (ID 1). nil for
 	// none; a rewrite writes them back, the block becoming a BlockGroup. A laced block's sit on its first frame.

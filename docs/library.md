@@ -69,7 +69,7 @@ file:
 
 ```go
 c.DocType            // "matroska", "webm", or "" when the header declares none (always "" for MP4)
-c.DocTypeVersion     // e.g. 2 for baseline WebM, 4 for WebM with AV1
+c.DocTypeVersion     // 4 in what mkvgo writes; a source may declare less
 c.DocTypeReadVersion // the minimum a reader must support
 c.IsWebM()           // c.DocType == "webm"
 ```
@@ -84,8 +84,10 @@ warning per track. The CLI prints it as `DocType` (`doc_type` in `-json`).
 a source - `EditMetadata`, `RemoveTrack`, `AddTrack`, `MergeSubtitle`,
 `MergeASS`, `Split`, `Join` - opens it with the DocType the source declared
 (the in-place and copy paths, `EditInPlace`/`Reindex`/`Retime`, already carried
-the header verbatim). A `webm` source stays `webm`, at its declared
-`DocTypeVersion` or higher when the tracks need it (AV1 needs 4), so a
+the header verbatim). A `webm` source stays `webm`, at
+`DocTypeVersion` 4 (the version of `Colour`, `CueRelativePosition` and
+other elements written, which RFC 9559 section 7 forbids understating;
+`DocTypeReadVersion` stays 2), so a
 rewrite never quietly turns a WebM file into one a browser classes as
 Matroska. The one exception is an operation that ADDS a track outside the WebM
 codec profile - an SRT or ASS subtitle, a track pulled from an MKV: the result
@@ -252,8 +254,13 @@ Other behaviour:
 - **Chapters** are written both as a Nero `chpl` box and as a QuickTime chapter track linked from the media tracks with
   `tref`/`chap`. They are the default edition's: a Matroska file with several chapter editions keeps them apart,
   `Container.Chapters` holding the default one (EditionFlagDefault, else the first) and `Container.OtherEditions` the
-  others, each with its UID and its default and hidden flags (JSON `other_editions`); a Matroska rewrite writes every
-  edition back, `split` and `join` the default one only.
+  others, each with its UID and its default, hidden and ordered flags (JSON `other_editions`); a Matroska rewrite writes
+  every edition back, `split` and `join` the default one only, no longer ordered. `Container.ChaptersEdition` is the
+  UID and flags of the edition `Chapters` comes from. A chapter's languages, its titles in other languages, its hidden
+  and enabled flags and what else mkvgo has no field for are kept as read in `Chapter.Unmodeled` and written back;
+  `Title` is the last title. An edition is written as ordered only when every chapter states its end, which RFC 9559
+  requires. A tag targeting an edition, chapter or attachment that an operation removes loses that target, and goes when
+  it was the only one.
 - `moov` is placed after `mdat` by default. Set `Options.FastStart` to write `moov` first, for progressive HTTP
   playback. A local source is read twice (a sizing pass computes the exact `moov`, then the file is written in one pass,
   with no temporary file and no copy of the `mdat`); a remote one is read once, its media through a temporary file next
@@ -3964,8 +3971,8 @@ differ, and dropping either would be an editorial call - while for parts of one
 timeline the second is the first still running and is dropped, so a rejoined
 split names each chapter once, at the instant it was cut on. Chapters linked to
 another segment (ChapterSegmentUID) are
-dropped, since the join makes that reference meaningless, and multi-edition
-files are out of scope: mkvgo reads and writes a single edition throughout.
+dropped, since the join makes that reference meaningless, and only each source's
+default edition is joined, under the first source's EditionUID.
 
 
 **Prove a split lost nothing, without joining it back:**

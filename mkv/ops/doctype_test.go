@@ -101,7 +101,7 @@ func TestRewritesKeepWebMDocType(t *testing.T) {
 		if err := EditMetadata(ctx, webm, out("edit.webm"), func(c *mkv.Container) { c.Info.Title = "x" }); err != nil {
 			t.Fatal(err)
 		}
-		wantDeclared(t, out("edit.webm"), "webm", 2)
+		wantDeclared(t, out("edit.webm"), "webm", 4)
 	})
 	t.Run("edit-metadata matroska stays matroska", func(t *testing.T) {
 		if err := EditMetadata(ctx, mkvSrc, out("edit.mkv"), func(c *mkv.Container) { c.Info.Title = "x" }); err != nil {
@@ -113,13 +113,13 @@ func TestRewritesKeepWebMDocType(t *testing.T) {
 		if err := RemoveTrack(ctx, webm, out("rm.webm"), []uint64{2}); err != nil {
 			t.Fatal(err)
 		}
-		wantDeclared(t, out("rm.webm"), "webm", 2)
+		wantDeclared(t, out("rm.webm"), "webm", 4)
 	})
 	t.Run("add-track from webm keeps webm", func(t *testing.T) {
 		if err := AddTrack(ctx, webm, out("add.webm"), mkv.TrackInput{SourcePath: webmAV1, TrackID: 2}); err != nil {
 			t.Fatal(err)
 		}
-		wantDeclared(t, out("add.webm"), "webm", 2)
+		wantDeclared(t, out("add.webm"), "webm", 4)
 	})
 	t.Run("add-track outside the profile turns matroska", func(t *testing.T) {
 		if err := AddTrack(ctx, webm, out("add.mkv"), mkv.TrackInput{SourcePath: mkvSrc, TrackID: 1}); err != nil {
@@ -127,7 +127,7 @@ func TestRewritesKeepWebMDocType(t *testing.T) {
 		}
 		wantDeclared(t, out("add.mkv"), "matroska", 4)
 	})
-	t.Run("add-track av1 raises the version", func(t *testing.T) {
+	t.Run("add-track av1", func(t *testing.T) {
 		if err := AddTrack(ctx, webm, out("addav1.webm"), mkv.TrackInput{SourcePath: webmAV1, TrackID: 1}); err != nil {
 			t.Fatal(err)
 		}
@@ -154,23 +154,22 @@ func TestRewritesKeepWebMDocType(t *testing.T) {
 			t.Fatalf("parts = %v, want at least 2", parts)
 		}
 		for _, p := range parts {
-			wantDeclared(t, p, "webm", 2)
+			wantDeclared(t, p, "webm", 4)
 		}
 	})
 	t.Run("join webm+webm keeps webm", func(t *testing.T) {
 		if err := Join(ctx, []string{webm, webm}, out("join.webm")); err != nil {
 			t.Fatal(err)
 		}
-		wantDeclared(t, out("join.webm"), "webm", 2)
+		wantDeclared(t, out("join.webm"), "webm", 4)
 	})
-	t.Run("join follows the first source's version", func(t *testing.T) {
+	t.Run("join of two versions", func(t *testing.T) {
 		v4 := out("v4.webm")
 		writeDeclared(t, v4, "webm", 4, "vp9")
 		if err := Join(ctx, []string{webm, v4}, out("joinv4.webm")); err != nil {
 			t.Fatal(err)
 		}
-		// The first source's declaration leads: version 2 (vp9 needs no more).
-		wantDeclared(t, out("joinv4.webm"), "webm", 2)
+		wantDeclared(t, out("joinv4.webm"), "webm", 4)
 	})
 	t.Run("join across declarations turns matroska", func(t *testing.T) {
 		vp9mkv := out("vp9.mkv")

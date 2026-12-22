@@ -703,13 +703,13 @@ func TestWriteAttachmentFieldBoundaries(t *testing.T) {
 			t.Errorf("MIMEType = %q, want image/png", got.Attachments[0].MIMEType)
 		}
 	})
-	t.Run("ID=0 not written (boundary)", func(t *testing.T) {
+	t.Run("ID=0 takes a free UID", func(t *testing.T) { // FileUID is mandatory and never 0
 		got := writeAndRead(t, &mkv.Container{
 			Info:        mkv.SegmentInfo{TimecodeScale: 1_000_000},
 			Attachments: []mkv.Attachment{{ID: 0, Name: "x", MIMEType: "a/b", Data: []byte{0x01}}},
 		})
-		if got.Attachments[0].ID != 0 {
-			t.Errorf("ID = %d, want 0 (absent → 0)", got.Attachments[0].ID)
+		if got.Attachments[0].ID != 1 {
+			t.Errorf("ID = %d, want 1", got.Attachments[0].ID)
 		}
 	})
 	t.Run("ID=1 written and preserved", func(t *testing.T) {

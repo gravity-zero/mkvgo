@@ -406,7 +406,9 @@ func applyEdit(c *mkv.Container, edit func(*mkv.Container)) error {
 		before[t.ID] = [2]string{t.Language, t.LanguageBCP47}
 		ids = append(ids, t.ID)
 	}
+	uids := tagUIDsOf(c)
 	edit(c)
+	c.Tags = keepTargets(c.Tags, uids, tagUIDsOf(c))
 	kept := make(map[uint64]bool, len(c.Tracks))
 	added := -1 // the first track not of the file, or a second entry of one
 	for i := range c.Tracks {

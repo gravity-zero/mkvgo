@@ -22,10 +22,9 @@ import (
 //
 // Deliberate limits, all of them narrow:
 //
-//   - Editions. The reader flattens every EditionEntry of a file into one list
-//     and the writer emits exactly one, so mkvgo carries a single edition end to
-//     end. A multi-edition source arrives here already flattened; picking the
-//     default edition would require the reader to keep them apart. Out of scope.
+//   - Editions. Only each source's default edition is joined, under the first
+//     source's EditionUID: the others are alternative cuts of one source, not of
+//     the joined timeline.
 //
 //   - Linked chapters. An atom with a ChapterSegmentUID points at ANOTHER
 //     segment, and the join has just made that reference meaningless. They are
@@ -136,7 +135,7 @@ func shiftChapters(chapters []mkv.Chapter, offsetMs, extentMs int64, uids *chapt
 	return out
 }
 
-// chapterUIDs hands out ChapterUIDs that stay unique across merged sources,
+// chapterUIDs hands out ChapterUIDs (and FileUIDs) that stay unique across merged sources,
 // leaving the first claimant of a UID untouched.
 type chapterUIDs struct {
 	seen map[uint64]bool
@@ -170,6 +169,7 @@ func (u *chapterUIDs) unique(id uint64) uint64 {
 func mergeAttachments(sources []*mkv.Container, fs *mkv.FS) []mkv.Attachment {
 	var out []mkv.Attachment
 	seen := map[string]bool{}
+	uids := &chapterUIDs{seen: map[uint64]bool{0: true}, next: 1}
 	for _, c := range sources {
 		for _, a := range c.Attachments {
 			key := attachmentKey(a, fs)
@@ -177,7 +177,7 @@ func mergeAttachments(sources []*mkv.Container, fs *mkv.FS) []mkv.Attachment {
 				continue
 			}
 			seen[key] = true
-			a.ID = uint64(len(out) + 1)
+			a.ID = uids.unique(a.ID) // the first claimant keeps its UID, which its file's tags may target
 			out = append(out, a)
 		}
 	}

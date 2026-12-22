@@ -20,7 +20,7 @@ func TestBlockGroupWritesTheFrameWithoutACopy(t *testing.T) {
 	runtime.GC()
 	runtime.ReadMemStats(&before)
 	for range 20 {
-		if err := writeBlockGroup(io.Discard, 1, 0, frame, 40, &ref, 0, adds); err != nil {
+		if err := writeBlockGroup(io.Discard, 0, &mkv.Block{TrackNumber: 1, Data: frame, Additions: adds}, 40, &ref); err != nil {
 			t.Fatal(err)
 		}
 	}

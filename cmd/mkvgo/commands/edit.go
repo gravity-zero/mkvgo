@@ -99,6 +99,7 @@ func applyPatch(c *matroska.Container, patch EditPatch, toMP4 bool) {
 	}
 	if patch.Chapters != nil {
 		c.Chapters = patch.Chapters
+		c.ChaptersEdition.Ordered = false // the new list says where chapters start, not what to play
 	}
 	if patch.Tags != nil {
 		c.Tags = patch.Tags

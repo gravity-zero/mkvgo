@@ -265,17 +265,21 @@ func splitRange(ctx context.Context, c *mkv.Container, srcPath, outPath string, 
 	// LIST has to be bounded, never the values), and the real selection is made
 	// against the cut once the blocks have said where it fell.
 	segMeta.Chapters, segMeta.OtherEditions = nil, nil // the other editions are not clipped to the part
+	segMeta.ChaptersEdition.Ordered = false            // its chapters no longer add up to the presentation
+	booked := clipChapters(c.Chapters, r.StartMs, windowEndMs)
+	held := segMeta
+	held.Chapters = booked
 	// A part holds a slice of the source, so the source's content hash and
 	// statistics describe something it does not contain. They are measured
 	// again while the blocks go by and written after the clusters, in ONE Tags
 	// element (the SeekHead points at it, and EditInPlace knows to fold it).
-	plan := planContentTags(c.Tags).withStatistics()
+	plan := planContentTags(keepTargets(c.Tags, tagUIDsOf(c), tagUIDsOf(&held))).withStatistics()
 	segMeta.Tags = nil // booked below, in the head, filled once measured
 	digests, stats := plan.digestsFor(), plan.statsFor()
 	if err := mw.WriteMetadata(&segMeta, tracks, durationMs); err != nil {
 		return err
 	}
-	if err := mw.ReserveChapters(clipChapters(c.Chapters, r.StartMs, windowEndMs)); err != nil {
+	if err := mw.ReserveChapters(booked); err != nil {
 		return err
 	}
 	if err := mw.ReserveTags(append(plan.upperBoundTags(tracks), splitHoldTags(tracks, nil, 0, true)...)); err != nil {

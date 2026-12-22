@@ -2,6 +2,7 @@ package writer
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -119,7 +120,7 @@ func writeSegment(w io.Writer, c *mkv.Container) error {
 		}
 	}
 	if len(c.Chapters) > 0 || len(c.OtherEditions) > 0 {
-		if err := WriteEditions(&seg, c.Chapters, c.OtherEditions); err != nil {
+		if err := WriteContainerChapters(&seg, c); err != nil {
 			return err
 		}
 	}
@@ -189,7 +190,7 @@ func WriteEBMLHeader(w io.Writer) error {
 
 // WriteEBMLHeaderWebM writes an EBML header declaring the "webm" DocType.
 func WriteEBMLHeaderWebM(w io.Writer) error {
-	return writeEBMLHeaderDocType(w, "webm", 2)
+	return writeEBMLHeaderDocType(w, "webm", mkv.WebMDocTypeVersion(nil))
 }
 
 func writeEBMLHeaderDocType(w io.Writer, docType string, version uint64) error {
@@ -242,8 +243,8 @@ func WriteSegmentInfo(w io.Writer, info *mkv.SegmentInfo, durationMs int64) erro
 	e.str(mkv.IDWritingApp, wapp)
 	if info.DateUTC != nil {
 		epoch := int64(978307200)
-		nanos := (info.DateUTC.Unix() - epoch) * 1e9
-		e.uint(mkv.IDDateUTC, uint64(nanos))
+		nanos := (info.DateUTC.Unix()-epoch)*1e9 + int64(info.DateUTC.Nanosecond())
+		e.raw(mkv.IDDateUTC, binary.BigEndian.AppendUint64(nil, uint64(nanos))) // a date is 8 bytes, whatever its value
 	}
 	if len(info.SegmentUID) > 0 {
 		e.raw(mkv.IDSegmentUID, info.SegmentUID)
@@ -398,7 +399,7 @@ func writeTrackFields(e *ew, t *mkv.Track) {
 		_, addType := t.DolbyVision.BoxType()
 		rec := mkv.EncodeDolbyVisionConfig(t.DolbyVision)
 		e.master(mkv.IDBlockAdditionMapping, func(m *ew) {
-			m.uint(mkv.IDBlockAddIDValue, 1)
+			// No BlockAddIDValue: the configuration describes no BlockAdditional, and 1 is out of the element's range.
 			m.uint(mkv.IDBlockAddIDType, uint64(addType))
 			m.raw(mkv.IDBlockAddIDExtraData, rec)
 		})
@@ -454,7 +455,58 @@ func WriteChapters(w io.Writer, chapters []mkv.Chapter) error {
 
 // WriteEditions writes chapters as the default edition and each of others as its own edition, never mixed.
 func WriteEditions(w io.Writer, chapters []mkv.Chapter, others []mkv.Edition) error {
+	return writeEditions(w, mkv.Edition{Chapters: chapters}, others)
+}
+
+// WriteContainerChapters writes c's Chapters element: its chapters under the UID and flags of c.ChaptersEdition, then
+// its other editions.
+func WriteContainerChapters(w io.Writer, c *mkv.Container) error {
+	first := c.ChaptersEdition
+	first.Chapters = c.Chapters
+	return writeEditions(w, first, c.OtherEditions)
+}
+
+// everyEnd reports whether each chapter that plays states its end, which an ordered edition requires (RFC 9559
+// section 20.2.4).
+func everyEnd(chapters []mkv.Chapter) bool {
+	for i := range chapters {
+		ch := &chapters[i]
+		if len(ch.SubChapters) == 0 && ch.EndMs <= 0 && ch.EndSubNs <= 0 && len(ch.SegmentUID) == 0 || !everyEnd(ch.SubChapters) {
+			return false
+		}
+	}
+	return true
+}
+
+// uidTaker hands out UIDs for elements that state none (0, which the schema excludes): the lowest ones left free.
+type uidTaker struct {
+	used map[uint64]bool
+	next uint64
+}
+
+func (u *uidTaker) of(id uint64) uint64 {
+	if id != 0 {
+		return id
+	}
+	for u.next++; u.used[u.next]; u.next++ {
+	}
+	return u.next
+}
+
+func (u *uidTaker) useChapters(chapters []mkv.Chapter) {
+	for i := range chapters {
+		u.used[chapters[i].ID] = true
+		u.useChapters(chapters[i].SubChapters)
+	}
+}
+
+func writeEditions(w io.Writer, first mkv.Edition, others []mkv.Edition) error {
 	var e ew
+	uids := &uidTaker{used: map[uint64]bool{}}
+	uids.useChapters(first.Chapters)
+	for i := range others {
+		uids.useChapters(others[i].Chapters)
+	}
 	edition := func(ed mkv.Edition) {
 		e.master(mkv.IDEditionEntry, func(x *ew) {
 			if ed.UID != 0 {
@@ -466,12 +518,19 @@ func WriteEditions(w io.Writer, chapters []mkv.Chapter, others []mkv.Edition) er
 			if ed.Hidden {
 				x.uint(mkv.IDEditionFlagHidden, 1)
 			}
+			if ed.Ordered && everyEnd(ed.Chapters) {
+				x.uint(mkv.IDEditionFlagOrdered, 1)
+			}
+			for _, r := range ed.Unmodeled {
+				x.raw(r.ID, r.Data)
+			}
 			for i := range ed.Chapters {
-				writeChapterAtom(x, &ed.Chapters[i], 0)
+				writeChapterAtom(x, &ed.Chapters[i], uids, 0)
 			}
 		})
 	}
-	edition(mkv.Edition{Default: len(others) > 0, Chapters: chapters})
+	first.Default = first.Default || len(others) > 0
+	edition(first)
 	for _, ed := range others {
 		ed.Default = false
 		edition(ed)
@@ -486,7 +545,7 @@ const maxChapterWriteDepth = 64
 // writeChapterAtom writes one chapter and, nested inside it, its sub-chapters -
 // which the reader has always parsed and every other op carries around, but
 // which this used to drop on the floor at write time.
-func writeChapterAtom(ed *ew, ch *mkv.Chapter, depth int) {
+func writeChapterAtom(ed *ew, ch *mkv.Chapter, uids *uidTaker, depth int) {
 	if depth > maxChapterWriteDepth {
 		if ed.err == nil {
 			ed.err = fmt.Errorf("chapter nesting exceeds %d levels", maxChapterWriteDepth)
@@ -494,14 +553,28 @@ func writeChapterAtom(ed *ew, ch *mkv.Chapter, depth int) {
 		return
 	}
 	ed.master(mkv.IDChapterAtom, func(a *ew) {
-		a.uint(mkv.IDChapterUID, ch.ID)
-		a.uint(mkv.IDChapterTimeStart, uint64(ch.StartMs)*1000000)
-		if ch.EndMs > 0 {
-			a.uint(mkv.IDChapterTimeEnd, uint64(ch.EndMs)*1000000)
+		a.uint(mkv.IDChapterUID, uids.of(ch.ID))
+		start := uint64(ch.StartMs)*1000000 + uint64(ch.StartSubNs)
+		a.uint(mkv.IDChapterTimeStart, start)
+		if ch.EndMs > 0 || ch.EndSubNs > 0 {
+			a.uint(mkv.IDChapterTimeEnd, max(uint64(ch.EndMs)*1000000+uint64(ch.EndSubNs), start))
 		}
-		if ch.Title != "" {
+		languages := 0
+		for _, r := range ch.Unmodeled {
+			if r.Parent == mkv.IDChapterDisplay {
+				languages++
+			} else {
+				a.raw(r.ID, r.Data)
+			}
+		}
+		if ch.Title != "" || languages > 0 { // after the displays kept whole: a reader takes the last one's title
 			a.master(mkv.IDChapterDisplay, func(d *ew) {
 				d.str(mkv.IDChapString, ch.Title)
+				for _, r := range ch.Unmodeled {
+					if r.Parent == mkv.IDChapterDisplay {
+						d.raw(r.ID, r.Data)
+					}
+				}
 			})
 		}
 		if len(ch.SegmentUID) > 0 {
@@ -509,7 +582,7 @@ func writeChapterAtom(ed *ew, ch *mkv.Chapter, depth int) {
 		}
 		// Nested atoms come after the atom's own fields.
 		for i := range ch.SubChapters {
-			writeChapterAtom(a, &ch.SubChapters[i], depth+1)
+			writeChapterAtom(a, &ch.SubChapters[i], uids, depth+1)
 		}
 	})
 }
@@ -600,34 +673,31 @@ func WriteAttachmentsFrom(w io.Writer, attachments []mkv.Attachment, open func(*
 	metas := make([][]byte, len(attachments))
 	bodies := make([]int64, len(attachments))
 	var total int64
+	uids := &uidTaker{used: map[uint64]bool{}}
+	for i := range attachments {
+		uids.used[attachments[i].ID] = true
+	}
 	for i := range attachments {
 		att := &attachments[i]
+		// The name, media type, UID and data are mandatory without a default: written even when empty.
 		var m ew
-		if att.Name != "" {
-			m.str(mkv.IDFileName, att.Name)
-		}
-		if att.MIMEType != "" {
-			m.str(mkv.IDFileMimeType, att.MIMEType)
-		}
+		m.str(mkv.IDFileName, att.Name)
+		m.str(mkv.IDFileMimeType, att.MIMEType)
 		if att.Description != "" {
 			m.str(mkv.IDFileDescription, att.Description)
 		}
-		if att.ID > 0 {
-			m.uint(mkv.IDFileUID, att.ID)
-		}
+		m.uint(mkv.IDFileUID, uids.of(att.ID))
 		if m.err != nil {
 			return m.err
 		}
 		metas[i] = m.Bytes()
 
-		bodies[i] = int64(len(metas[i]))
-		if n := payloadLen(att); n > 0 {
-			hdr, err := elementHeaderLen(mkv.IDFileData, n)
-			if err != nil {
-				return err
-			}
-			bodies[i] += hdr + n
+		n := payloadLen(att)
+		hdr, err := elementHeaderLen(mkv.IDFileData, n)
+		if err != nil {
+			return err
 		}
+		bodies[i] = int64(len(metas[i])) + hdr + n
 		fileHdr, err := elementHeaderLen(mkv.IDAttachedFile, bodies[i])
 		if err != nil {
 			return err
@@ -647,11 +717,11 @@ func WriteAttachmentsFrom(w io.Writer, attachments []mkv.Attachment, open func(*
 			return err
 		}
 		n := payloadLen(att)
-		if n == 0 {
-			continue
-		}
 		if _, err := ebml.WriteElementHeader(w, mkv.IDFileData, n); err != nil {
 			return err
+		}
+		if n == 0 {
+			continue
 		}
 		if att.Data != nil {
 			if _, err := w.Write(att.Data); err != nil {
@@ -704,6 +774,32 @@ func elementHeaderLen(id uint32, size int64) (int64, error) {
 
 // WriteSimpleBlock writes one SimpleBlock of track trackNum, relTC after its cluster's timestamp.
 func WriteSimpleBlock(w io.Writer, trackNum uint64, relTC int16, keyframe bool, data []byte) error {
+	return writeSimpleBlock(w, relTC, &mkv.Block{TrackNumber: trackNum, Keyframe: keyframe, Data: data})
+}
+
+// The flags of a block, RFC 9559 sections 10.1 and 10.2: a BlockGroup's Block has only the invisible one.
+const (
+	flagKeyframe    = 0x80
+	flagInvisible   = 0x08
+	flagDiscardable = 0x01
+)
+
+// simpleFlags are the SimpleBlock flags of b, lacing aside.
+func simpleFlags(b *mkv.Block) (flags byte) {
+	if b.Keyframe {
+		flags |= flagKeyframe
+	}
+	if b.Invisible {
+		flags |= flagInvisible
+	}
+	if b.Discardable {
+		flags |= flagDiscardable
+	}
+	return flags
+}
+
+func writeSimpleBlock(w io.Writer, relTC int16, b *mkv.Block) error {
+	trackNum, data := b.TrackNumber, b.Data
 	trackVINT := ebml.DataSizeLen(int64(trackNum))
 	bodySize := int64(trackVINT + 2 + 1 + len(data))
 
@@ -719,11 +815,7 @@ func WriteSimpleBlock(w io.Writer, trackNum uint64, relTC int16, keyframe bool, 
 	if _, err := w.Write(tcBuf[:]); err != nil {
 		return err
 	}
-	var flags byte
-	if keyframe {
-		flags |= 0x80
-	}
-	if _, err := w.Write([]byte{flags}); err != nil {
+	if _, err := w.Write([]byte{simpleFlags(b)}); err != nil {
 		return err
 	}
 	_, err := w.Write(data)
@@ -809,7 +901,7 @@ func writeClusterOffsets(w io.Writer, e *ew, clusterTS int64, timecodeScale int6
 				}
 				ref = &d
 			}
-			e.err = writeBlockGroup(&e.Buffer, b.TrackNumber, relTC, b.Data, rawDur, ref, b.DiscardPaddingNs, b.Additions)
+			e.err = writeBlockGroup(&e.Buffer, relTC, b, rawDur, ref)
 			lastTC[b.TrackNumber] = b.Timecode
 			continue
 		}
@@ -817,7 +909,7 @@ func writeClusterOffsets(w io.Writer, e *ew, clusterTS int64, timecodeScale int6
 			// Frames of one source lace that share its timecode: written back
 			// as one laced block. As separate blocks they would all claim the
 			// same instant, and the timing the lace implied would be lost.
-			e.err = writeLacedSimpleBlock(&e.Buffer, b.TrackNumber, relTC, b.Keyframe, blocks[i:i+n])
+			e.err = writeLacedSimpleBlock(&e.Buffer, relTC, blocks[i:i+n])
 			lastTC[b.TrackNumber] = b.Timecode
 			for k := i + 1; k < i+n; k++ {
 				offsets[k] = offsets[i] // the lace's frames share its block
@@ -825,7 +917,7 @@ func writeClusterOffsets(w io.Writer, e *ew, clusterTS int64, timecodeScale int6
 			i += n - 1
 			continue
 		}
-		e.err = WriteSimpleBlock(&e.Buffer, b.TrackNumber, relTC, b.Keyframe, b.Data)
+		e.err = writeSimpleBlock(&e.Buffer, relTC, b)
 		lastTC[b.TrackNumber] = b.Timecode
 	}
 	return offsets, e.flush(w, mkv.IDCluster)
@@ -847,7 +939,7 @@ func lacedRun(blocks []mkv.Block) int {
 	for n < len(blocks) && n < maxLaceFrames {
 		b := &blocks[n]
 		if !b.Laced || b.Duration > 0 || b.DiscardPaddingNs != 0 || len(b.Additions) > 0 || b.TrackNumber != first.TrackNumber ||
-			b.Timecode != first.Timecode || b.Keyframe != first.Keyframe {
+			b.Timecode != first.Timecode || simpleFlags(b) != simpleFlags(first) {
 			break
 		}
 		n++
@@ -857,7 +949,8 @@ func lacedRun(blocks []mkv.Block) int {
 
 // writeLacedSimpleBlock writes frames as one laced SimpleBlock: fixed-size
 // lacing when every frame has the same size, Xiph lacing otherwise.
-func writeLacedSimpleBlock(w io.Writer, trackNum uint64, relTC int16, keyframe bool, frames []mkv.Block) error {
+func writeLacedSimpleBlock(w io.Writer, relTC int16, frames []mkv.Block) error {
+	trackNum := frames[0].TrackNumber
 	fixed := true
 	total := 0
 	for i := range frames {
@@ -879,9 +972,7 @@ func writeLacedSimpleBlock(w io.Writer, trackNum uint64, relTC int16, keyframe b
 			lace = append(lace, byte(sz))
 		}
 	}
-	if keyframe {
-		flags |= 0x80
-	}
+	flags |= simpleFlags(&frames[0])
 	trackVINT := ebml.DataSizeLen(int64(trackNum))
 	bodySize := int64(trackVINT + 2 + 1 + len(lace) + total)
 	if _, err := ebml.WriteElementHeader(w, mkv.IDSimpleBlock, bodySize); err != nil {
@@ -907,7 +998,7 @@ func writeLacedSimpleBlock(w io.Writer, trackNum uint64, relTC int16, keyframe b
 // WriteBlockGroup writes a BlockGroup containing a Block and a BlockDuration
 // (in raw timecode-scale units). Used for subtitle cues, which need a duration.
 func WriteBlockGroup(w io.Writer, trackNum uint64, relTC int16, data []byte, rawDuration uint64) error {
-	return writeBlockGroup(w, trackNum, relTC, data, rawDuration, nil, 0, nil)
+	return writeBlockGroup(w, relTC, &mkv.Block{TrackNumber: trackNum, Data: data}, rawDuration, nil)
 }
 
 // writeSintElement writes a signed integer element in the fewest bytes that
@@ -932,7 +1023,8 @@ func writeSintElement(w io.Writer, id uint32, val int64) error {
 // referenced frame's timestamp relative to this block's, in raw
 // timecode-scale units): its presence is what marks the frame as not a
 // keyframe. A block with a padding and no duration names no BlockDuration.
-func writeBlockGroup(w io.Writer, trackNum uint64, relTC int16, data []byte, rawDuration uint64, ref *int64, paddingNs int64, additions []mkv.BlockAddition) error {
+func writeBlockGroup(w io.Writer, relTC int16, b *mkv.Block, rawDuration uint64, ref *int64) error {
+	trackNum, data, paddingNs, additions := b.TrackNumber, b.Data, b.DiscardPaddingNs, b.Additions
 	var head, tail bytes.Buffer // the group around the frame, which goes to w as it is
 	trackVINT := ebml.DataSizeLen(int64(trackNum))
 	bodySize := int64(trackVINT + 2 + 1 + len(data))
@@ -942,8 +1034,12 @@ func writeBlockGroup(w io.Writer, trackNum uint64, relTC int16, data []byte, raw
 	if _, err := ebml.WriteDataSize(&head, int64(trackNum)); err != nil {
 		return err
 	}
-	head.Write([]byte{byte(uint16(relTC) >> 8), byte(relTC), 0x00}) // timecode + flags
-	if len(additions) > 0 {                                         // after the Block, as the schema orders a BlockGroup
+	var flags byte
+	if b.Invisible {
+		flags = flagInvisible
+	}
+	head.Write([]byte{byte(uint16(relTC) >> 8), byte(relTC), flags}) // timecode + flags
+	if len(additions) > 0 {                                          // after the Block, as the schema orders a BlockGroup
 		var adds bytes.Buffer
 		for _, a := range additions {
 			var more bytes.Buffer
@@ -982,8 +1078,8 @@ func writeBlockGroup(w io.Writer, trackNum uint64, relTC int16, data []byte, raw
 	if _, err := ebml.WriteElementHeader(w, mkv.IDBlockGroup, int64(head.Len()+len(data)+tail.Len())); err != nil {
 		return err
 	}
-	for _, b := range [][]byte{head.Bytes(), data, tail.Bytes()} {
-		if _, err := w.Write(b); err != nil {
+	for _, part := range [][]byte{head.Bytes(), data, tail.Bytes()} {
+		if _, err := w.Write(part); err != nil {
 			return err
 		}
 	}

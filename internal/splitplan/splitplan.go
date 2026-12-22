@@ -196,11 +196,14 @@ func ClipChapters(chapters []mkv.Chapter, startMs, endMs int64) []mkv.Chapter {
 			continue
 		}
 		clipped := ch
-		clipped.StartMs = max(ch.StartMs-startMs, 0)
+		clipped.StartMs = ch.StartMs - startMs
+		if clipped.StartMs < 0 {
+			clipped.StartMs, clipped.StartSubNs = 0, 0
+		}
 		if ch.EndMs > 0 {
 			end := ch.EndMs
 			if endMs > 0 && end > endMs {
-				end = endMs
+				end, clipped.EndSubNs = endMs, 0
 			}
 			clipped.EndMs = end - startMs
 		}

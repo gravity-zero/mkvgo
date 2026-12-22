@@ -43,6 +43,7 @@ type MKVWriter struct {
 	info          mkv.SegmentInfo // kept by WriteMetadata for RestateDuration
 	infoDurMs     int64           // the duration WriteMetadata was given
 	infoWritten   bool
+	edition       mkv.Edition // the ChaptersEdition WriteMetadata was given, for the reserved chapters
 	attachOpen    func(*mkv.Attachment) (io.Reader, error)
 	clusterBuf    ew    // every cluster is assembled here, so its storage is allocated once
 	posErr        error // the first position the output could not tell (pos)
@@ -302,6 +303,7 @@ func (m *MKVWriter) writeMetadataUnplaced(c *mkv.Container, tracks []mkv.Track, 
 			m.videoTracks[t.ID] = true
 		}
 	}
+	m.edition = c.ChaptersEdition
 	m.TimecodeScale = c.Info.TimecodeScale
 	if m.TimecodeScale == 0 {
 		m.TimecodeScale = 1000000
@@ -319,7 +321,7 @@ func (m *MKVWriter) writeMetadataUnplaced(c *mkv.Container, tracks []mkv.Track, 
 	}
 	if len(c.Chapters) > 0 || len(c.OtherEditions) > 0 {
 		m.ChaptersPos = m.RelPos()
-		if err := WriteEditions(m.W, c.Chapters, c.OtherEditions); err != nil {
+		if err := WriteContainerChapters(m.W, c); err != nil {
 			return err
 		}
 	}
@@ -416,7 +418,7 @@ func (m *MKVWriter) reserveChaptersUnplaced(chapters []mkv.Chapter) error {
 	if len(chapters) == 0 {
 		return nil
 	}
-	size, err := maxChaptersSize(chapters)
+	size, err := maxChaptersSize(m.edition, chapters)
 	if err != nil {
 		return err
 	}
@@ -459,7 +461,9 @@ func (m *MKVWriter) writeReservedChaptersUnplaced(chapters []mkv.Chapter) error 
 		return err
 	}
 	var buf bytes.Buffer
-	if err := WriteChapters(&buf, chapters); err != nil {
+	ed := m.edition
+	ed.Chapters = chapters
+	if err := writeEditions(&buf, ed, nil); err != nil {
 		return err
 	}
 	if buf.Len() > m.chaptersSlot {
@@ -559,9 +563,10 @@ func (m *MKVWriter) writeReservedTagsUnplaced(tags []mkv.Tag) error {
 // maxChaptersSize is the size the list would serialise to with every timestamp
 // at EBML's widest encoding, which no real offset can exceed, plus the two bytes
 // a Void needs to fill whatever the real write leaves over.
-func maxChaptersSize(chapters []mkv.Chapter) (int, error) {
+func maxChaptersSize(ed mkv.Edition, chapters []mkv.Chapter) (int, error) {
 	var buf bytes.Buffer
-	if err := WriteChapters(&buf, widenChapterTimes(chapters)); err != nil {
+	ed.Chapters = widenChapterTimes(chapters)
+	if err := writeEditions(&buf, ed, nil); err != nil {
 		return 0, err
 	}
 	return buf.Len() + 2, nil

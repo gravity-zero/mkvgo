@@ -336,7 +336,12 @@ func scanVTTLines(data []byte, atEOF bool) (int, []byte, error) {
 // Track returns the fields of the Matroska subtitle track the file becomes: S_TEXT/WEBVTT, its header as the
 // CodecPrivate. The caller sets the number, language and name.
 func (f *WebVTTFile) Track() mkv.Track {
-	return mkv.Track{Type: mkv.SubtitleTrack, Codec: "webvtt", CodecPrivate: []byte(f.Header)}
+	t := mkv.Track{Type: mkv.SubtitleTrack, Codec: "webvtt", CodecPrivate: []byte(f.Header)}
+	if slices.ContainsFunc(f.Cues, func(c WebVTTCue) bool { return webVTTAdditionData(c) != nil }) {
+		// The cues' BlockAddition 1, which a track whose MaxBlockAdditionID is 0 says it has none of.
+		t.Unmodeled = []mkv.RawElement{{Parent: mkv.IDTrackEntry, ID: mkv.IDMaxBlockAdditionID, Data: []byte{1}}}
+	}
+	return t
 }
 
 // Blocks returns the cues as Matroska blocks of track trackNumber, in time order (a WebVTT file may list cues in

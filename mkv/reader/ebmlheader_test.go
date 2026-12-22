@@ -101,7 +101,7 @@ func TestDocTypeFromWriterHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("webm", func(t *testing.T) {
-		readAllPaths(t, withEBMLHeader(t, webm.Bytes()), docTypeWant{docType: "webm", version: 2, readVersion: 2, isWebM: true})
+		readAllPaths(t, withEBMLHeader(t, webm.Bytes()), docTypeWant{docType: "webm", version: 4, readVersion: 2, isWebM: true})
 	})
 	t.Run("matroska", func(t *testing.T) {
 		readAllPaths(t, withEBMLHeader(t, mkvHdr.Bytes()), docTypeWant{docType: "matroska", version: 4, readVersion: 2})

@@ -85,13 +85,13 @@ func TestWriteWebM(t *testing.T) {
 		t.Errorf("Write DocType = %q, want matroska", dt)
 	}
 
-	// WebM writer emits the webm DocType at version 2 for VP9/Opus.
+	// WebM writer emits the webm DocType at version 4.
 	var webmBuf bytes.Buffer
 	if err := WriteWebM(&webmBuf, webmOK); err != nil {
 		t.Fatalf("WriteWebM: %v", err)
 	}
-	if dt, ver := ebmlHeaderInfo(t, webmBuf.Bytes()); dt != "webm" || ver != 2 {
-		t.Errorf("WriteWebM header = (%q, v%d), want (webm, v2)", dt, ver)
+	if dt, ver := ebmlHeaderInfo(t, webmBuf.Bytes()); dt != "webm" || ver != 4 {
+		t.Errorf("WriteWebM header = (%q, v%d), want (webm, v4)", dt, ver)
 	}
 	// And it still reads back as a valid container.
 	c, err := reader.Read(context.Background(), bytes.NewReader(webmBuf.Bytes()), "out.webm")
@@ -102,7 +102,7 @@ func TestWriteWebM(t *testing.T) {
 		t.Errorf("read back %d tracks, want 2", len(c.Tracks))
 	}
 
-	// AV1 bumps DocTypeVersion to 4.
+	// AV1 too.
 	av1 := &mkv.Container{
 		Info:   mkv.SegmentInfo{TimecodeScale: 1000000},
 		Tracks: []mkv.Track{{ID: 1, Type: mkv.VideoTrack, Codec: "V_AV1", CodecPrivate: []byte{0x81, 0x00, 0x00, 0x00}}},

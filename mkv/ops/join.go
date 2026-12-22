@@ -96,6 +96,7 @@ func Join(ctx context.Context, sources []string, dstPath string, opts ...mkv.Opt
 	// only; the joined one measures its own while streaming and states them
 	// after the clusters.
 	meta := metaForNewDuration(first)
+	meta.ChaptersEdition.Ordered = false         // nor do its chapters add up to the whole file
 	meta.Chapters, meta.OtherEditions = nil, nil // the other editions' times are the first part's
 	// The joined file is a new segment, not the first part wearing its name: the
 	// identity copied along with the Info would have it claim to BE that part,
@@ -107,7 +108,10 @@ func Join(ctx context.Context, sources []string, dstPath string, opts ...mkv.Opt
 	// first-wins policy drops them. Matched on name + size, so the same font
 	// attached to every part lands once.
 	meta.Attachments = mergeAttachments(conts, fs)
-	plan := planContentTags(first.Tags).withStatistics()
+	booked := concatChapters(conts, nil)
+	held := meta
+	held.Chapters = booked
+	plan := planContentTags(keepTargets(first.Tags, tagUIDsOf(first), tagUIDsOf(&held))).withStatistics()
 	meta.Tags = nil // booked below, in the head, filled once measured
 	digests, stats := plan.digestsFor(), plan.statsFor()
 	// The payloads are still on disk: hand the writer the way to reach them so
@@ -117,7 +121,7 @@ func Join(ctx context.Context, sources []string, dstPath string, opts ...mkv.Opt
 	if err := mw.WriteMetadata(&meta, first.Tracks, totalDurationMs); err != nil {
 		return err
 	}
-	if err := mw.ReserveChapters(concatChapters(conts, nil)); err != nil {
+	if err := mw.ReserveChapters(booked); err != nil {
 		return err
 	}
 	if err := mw.ReserveTags(plan.upperBoundTags(first.Tracks)); err != nil {

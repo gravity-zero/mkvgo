@@ -54,6 +54,7 @@ const (
 	IDDefaultDuration      = 0x23E383 // nominal frame duration in ns (fps = 1e9/value)
 	IDCodecDelay           = 0x56AA   // codec built-in delay in ns (gapless/encoder priming)
 	IDSeekPreRoll          = 0x56BB   // pre-roll to decode before a seek point, in ns
+	IDMaxBlockAdditionID   = 0x55EE   // highest BlockAddID of the track's blocks; 0, the default, says they have none
 )
 
 // EBML IDs of a TrackEntry's ContentEncodings: the compression or encryption applied to its blocks.
