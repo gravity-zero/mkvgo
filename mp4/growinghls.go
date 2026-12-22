@@ -583,9 +583,12 @@ func (p *GrowingHLSPlan) resolveHeadLocked() {
 			}
 			return pr.secondTC
 		}, pt.ft.timescale)
+		// No whole-track count to measure against while the file grows: a stride nothing confirms is spread.
+		pt.gridTS = settleStride(pt.gridTS, nil, pt.ft.outTrack, pt.ft.timescale, 0, 0, 0)
+		pt.laceSecondMs, pt.laceFirstFrames = pr.secondTC, pr.frames
 	}
 	for _, pt := range p.full.tracks {
-		if pt.gridTS <= 0 { // a DefaultDuration's grid, as PlanHLS sets it
+		if pt.gridTS == 0 { // a DefaultDuration's grid, as PlanHLS sets it
 			pt.gridTS = audioGridTS(pt.ft.outTrack, pt.ft.timescale)
 		}
 	}
@@ -741,34 +744,8 @@ func (p *GrowingHLSPlan) finalizeLocked(tail *growingTail) error {
 
 	var video *planTrack
 	for i, pt := range p.full.tracks {
-		ft := pt.ft
-		scale := tsScale(ft.timescale)
-		switch {
-		case pt.gridTS > 0:
-			pt.lastDurTS = pt.gridTS
-		case ft.outTrack.frameDurMs > 0:
-			pt.lastDurTS = scale(ft.outTrack.frameDurMs)
-		case prevPts[i] >= 0 && lastPts[i] > prevPts[i]:
-			pt.lastDurTS = scale(lastPts[i]) - scale(prevPts[i])
-		default:
-			pt.lastDurTS = 1
-		}
-		ft.offsetMs = pt.firstPtsMs
-		if pt.gridTS > 0 {
-			kLast := gridIndex(scale(lastPts[i])-scale(pt.firstPtsMs), pt.gridTS)
-			if ft.outTrack.mkv.DefaultDurationNs <= 0 && lastFrames[i] > 1 {
-				kLast += lastFrames[i] - 1
-			}
-			ft.durMediaTS = (kLast + 1) * pt.gridTS
-		} else {
-			ft.durMediaTS = scale(lastPts[i]) - scale(pt.firstPtsMs) + pt.lastDurTS
-		}
-		ft.durMovieMs = ft.durMediaTS
-		if ft.timescale != movieTimescale {
-			ft.durMovieMs = ft.durMediaTS * int64(movieTimescale) / int64(ft.timescale)
-		}
-		ft.presentMs = ft.offsetMs + ft.durMovieMs
-		if video == nil && ft.outTrack.spec.video {
+		pt.settleDuration(lastPts[i], prevPts[i], lastFrames[i])
+		if video == nil && pt.ft.outTrack.spec.video {
 			video = pt
 		}
 	}

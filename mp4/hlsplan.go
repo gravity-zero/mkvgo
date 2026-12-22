@@ -529,7 +529,6 @@ func planHLS(ctx context.Context, srcPath string, opts ...Options) (*HLSPlan, er
 		if pt.firstPtsMs < 0 {
 			return nil, errf("track %d produced no samples", ft.outTrack.mp4ID)
 		}
-		scale := tsScale(ft.timescale)
 		if pt.gridTS <= 0 { // peekHead may already have recovered a no-DefaultDuration stride
 			pt.gridTS = audioGridTS(ft.outTrack, ft.timescale)
 		} else if ft.outTrack.mkv.DefaultDurationNs <= 0 {
@@ -538,39 +537,7 @@ func planHLS(ctx context.Context, srcPath string, opts ...Options) (*HLSPlan, er
 				p.stats.SpreadLacedTracks++
 			}
 		}
-		switch {
-		case pt.gridTS > 0:
-			// Grid-timed audio: the final frame's index recovers its exact
-			// slot from the ms timecode (fillFragTimingTS's grid rule).
-			pt.lastDurTS = pt.gridTS
-		case pt.gridTS == gridSpread:
-			pt.lastDurTS = lastBlockSpan(scale(pt.laceSecondMs)-scale(pt.firstPtsMs), pt.laceFirstFrames, lastFrames[i]) // spreadLaced's final lace
-		case ft.outTrack.frameDurMs > 0:
-			pt.lastDurTS = scale(ft.outTrack.frameDurMs)
-		case prevPts[i] >= 0 && lastPts[i] > prevPts[i]:
-			pt.lastDurTS = scale(lastPts[i]) - scale(prevPts[i])
-		default:
-			pt.lastDurTS = 1
-		}
-		ft.offsetMs = pt.firstPtsMs
-		if pt.gridTS > 0 {
-			kLast := gridIndex(scale(lastPts[i])-scale(pt.firstPtsMs), pt.gridTS)
-			// A collapsed no-DefaultDuration lace reports the final block's
-			// timecode for every frame it holds, so lastPts lands on the block,
-			// not its last frame: advance kLast across the block's frames, as
-			// the full pass counts them.
-			if ft.outTrack.mkv.DefaultDurationNs <= 0 && lastFrames[i] > 1 {
-				kLast += lastFrames[i] - 1
-			}
-			ft.durMediaTS = (kLast + 1) * pt.gridTS
-		} else {
-			ft.durMediaTS = scale(lastPts[i]) - scale(pt.firstPtsMs) + pt.lastDurTS
-		}
-		ft.durMovieMs = ft.durMediaTS
-		if ft.timescale != movieTimescale {
-			ft.durMovieMs = ft.durMediaTS * int64(movieTimescale) / int64(ft.timescale)
-		}
-		ft.presentMs = ft.offsetMs + ft.durMovieMs
+		pt.settleDuration(lastPts[i], prevPts[i], lastFrames[i])
 		if video == nil && ft.outTrack.spec.video {
 			video = pt
 		}

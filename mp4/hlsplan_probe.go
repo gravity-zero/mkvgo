@@ -98,6 +98,45 @@ func (p *HLSPlan) peekHead(ctx context.Context) error {
 	return nil
 }
 
+// settleDuration derives a track's last sample duration and total durations from its tail, exactly as fillFragTimingTS does.
+func (pt *planTrack) settleDuration(lastPts, prevPts, lastFrames int64) {
+	ft := pt.ft
+	scale := tsScale(ft.timescale)
+	switch {
+	case pt.gridTS > 0:
+		// Grid-timed audio: the final frame's index recovers its exact
+		// slot from the ms timecode (fillFragTimingTS's grid rule).
+		pt.lastDurTS = pt.gridTS
+	case pt.gridTS == gridSpread:
+		pt.lastDurTS = lastBlockSpan(scale(pt.laceSecondMs)-scale(pt.firstPtsMs), pt.laceFirstFrames, lastFrames) // spreadLaced's final lace
+	case ft.outTrack.frameDurMs > 0:
+		pt.lastDurTS = scale(ft.outTrack.frameDurMs)
+	case prevPts >= 0 && lastPts > prevPts:
+		pt.lastDurTS = scale(lastPts) - scale(prevPts)
+	default:
+		pt.lastDurTS = 1
+	}
+	ft.offsetMs = pt.firstPtsMs
+	if pt.gridTS > 0 {
+		kLast := gridIndex(scale(lastPts)-scale(pt.firstPtsMs), pt.gridTS)
+		// A collapsed no-DefaultDuration lace reports the final block's
+		// timecode for every frame it holds, so lastPts lands on the block,
+		// not its last frame: advance kLast across the block's frames, as
+		// the full pass counts them.
+		if ft.outTrack.mkv.DefaultDurationNs <= 0 && lastFrames > 1 {
+			kLast += lastFrames - 1
+		}
+		ft.durMediaTS = (kLast + 1) * pt.gridTS
+	} else {
+		ft.durMediaTS = scale(lastPts) - scale(pt.firstPtsMs) + pt.lastDurTS
+	}
+	ft.durMovieMs = ft.durMediaTS
+	if ft.timescale != movieTimescale {
+		ft.durMovieMs = ft.durMediaTS * int64(movieTimescale) / int64(ft.timescale)
+	}
+	ft.presentMs = ft.offsetMs + ft.durMovieMs
+}
+
 // peekTail reads from the last cued cluster to EOF and returns each track's
 // two largest PTS (the final sample and its predecessor), -1 when unseen, plus
 // the frame count of the final Block (frames sharing the largest block

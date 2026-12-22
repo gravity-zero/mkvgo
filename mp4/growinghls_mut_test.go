@@ -79,7 +79,8 @@ func TestGrowingHLSMutRefreshReturnsDelta(t *testing.T) {
 // resolved probe (8 frames, TCs 1000 and 9000, ms timescale): the correct
 // stride is (9000-1000+4)/8 = 1000. Under the boundary flip (<=), every index
 // including the last would read the first TC, deriveGridTS would see no lace
-// collapse, and gridTS would come out 0.
+// collapse, and gridTS would come out 0. Nothing confirms that stride here, so
+// the track is left to spread its laces (gridSpread).
 func TestGrowingHLSMutResolveHeadGridBoundary(t *testing.T) {
 	pt := &planTrack{ft: &fragTrack{timescale: movieTimescale}}
 	pr := &growingGridProbe{firstTC: 1000, frames: 8, secondTC: 9000, haveFirst: true, haveSecond: true}
@@ -88,8 +89,8 @@ func TestGrowingHLSMutResolveHeadGridBoundary(t *testing.T) {
 		headProbes: map[*planTrack]*growingGridProbe{pt: pr},
 	}
 	p.resolveHeadLocked()
-	if pt.gridTS != 1000 {
-		t.Fatalf("gridTS = %d, want 1000 (8-frame lace stride: (9000-1000+4)/8)", pt.gridTS)
+	if pt.gridTS != gridSpread {
+		t.Fatalf("gridTS = %d, want gridSpread: an 8-frame lace was measured, its stride unconfirmed", pt.gridTS)
 	}
 	if !p.headDone {
 		t.Fatal("resolveHeadLocked must set headDone")
