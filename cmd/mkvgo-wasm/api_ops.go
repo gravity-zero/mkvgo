@@ -439,7 +439,7 @@ func openWatermarkJS(_ js.Value, args []js.Value) any {
 	openCtx, openRelease := signalContext(optArg(args, 2))
 	return promise(func() (any, error) {
 		defer openRelease()
-		fs, paths, err := multiSourceFS(inputs)
+		fs, paths, err := multiSourceFS("openWatermark", inputs)
 		if err != nil {
 			return nil, err
 		}

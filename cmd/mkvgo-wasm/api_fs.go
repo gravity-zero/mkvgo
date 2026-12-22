@@ -97,9 +97,10 @@ func singleSourceFS(input js.Value) (*mkv.FS, error) {
 }
 
 // multiSourceFS maps each input (Uint8Array or Blob/File) to a distinct source
-// path "src{i}" so PlanABR reads the right variant per path: Uint8Arrays live in
+// path "src{i}" so a plan reads the right source per path: Uint8Arrays live in
 // a MemFS, Blobs are served through independent ranged readers (memory-bounded).
-func multiSourceFS(inputs []js.Value) (*mkv.FS, []string, error) {
+// call names the exported function in a refusal.
+func multiSourceFS(call string, inputs []js.Value) (*mkv.FS, []string, error) {
 	paths := make([]string, len(inputs))
 	blobs := map[string]js.Value{}
 	mem := mkv.NewMemFS()
@@ -112,7 +113,7 @@ func multiSourceFS(inputs []js.Value) (*mkv.FS, []string, error) {
 		case isUint8(in):
 			mem.Put(p, toGoBytes(in))
 		default:
-			return nil, nil, fmt.Errorf("openABR: input %d must be a Uint8Array or a Blob/File", i)
+			return nil, nil, fmt.Errorf("%s: input %d must be a Uint8Array or a Blob/File", call, i)
 		}
 	}
 	memFS := mem.FS()

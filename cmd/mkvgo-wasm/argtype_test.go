@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"strings"
 	"syscall/js"
 	"testing"
 
@@ -148,5 +149,29 @@ func TestClosedHandleRejects(t *testing.T) {
 	}
 	if resource.inner.Load() != nil {
 		t.Error("the closed method still holds what it called")
+	}
+}
+
+// TestInputsOtherThanBytesAreRefusedByName: an ArrayBuffer has a byteLength but no bytes toGoBytes can copy, and a
+// refusal names the call that was made.
+func TestInputsOtherThanBytesAreRefusedByName(t *testing.T) {
+	buffer := js.Global().Get("ArrayBuffer").New(16)
+	if _, err := inputReadSeeker(buffer); err == nil {
+		t.Error("inputReadSeeker took an ArrayBuffer")
+	}
+	bytes := js.Global().Get("Uint8Array").New(4)
+	for name, call := range map[string]func() any{
+		"openHLS":       func() any { return openHLSJS(js.Undefined(), []js.Value{buffer}) },
+		"openABR":       func() any { return openABRJS(js.Undefined(), []js.Value{js.ValueOf([]any{bytes, buffer})}) },
+		"openConcat":    func() any { return openConcatJS(js.Undefined(), []js.Value{js.ValueOf([]any{bytes, buffer})}) },
+		"openWatermark": func() any { return openWatermarkJS(js.Undefined(), []js.Value{bytes, buffer}) },
+	} {
+		got := make(chan string, 1)
+		settle := js.FuncOf(func(_ js.Value, args []js.Value) any { got <- args[0].Get("message").String(); return nil })
+		js.ValueOf(call()).Call("catch", settle)
+		if msg := <-got; !strings.HasPrefix(msg, name+": input") || !strings.Contains(msg, "must be a Uint8Array or a Blob/File") {
+			t.Errorf("%s refused an ArrayBuffer with %q", name, msg)
+		}
+		settle.Release()
 	}
 }

@@ -370,7 +370,7 @@ func inputReadSeeker(input js.Value) (io.ReadSeeker, error) {
 	if isBlob(input) {
 		return newBlobReader(input), nil
 	}
-	if input.Type() == js.TypeObject && input.Get("byteLength").Type() == js.TypeNumber {
+	if isUint8(input) {
 		return bytes.NewReader(toGoBytes(input)), nil
 	}
 	return nil, fmt.Errorf("input must be a Uint8Array or a Blob/File")

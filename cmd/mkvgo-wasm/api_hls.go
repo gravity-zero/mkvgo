@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"syscall/js"
 
-	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mp4"
 )
 
@@ -38,15 +37,11 @@ func openHLSJS(_ js.Value, args []js.Value) any {
 		}
 		opts.CENC = cenc
 		opts.Encrypt = enc
-		if isBlob(input) {
-			opts.FS = blobFS(input)
-		} else if input.Type() == js.TypeObject && input.Get("byteLength").Type() == js.TypeNumber {
-			m := mkv.NewMemFS()
-			m.Put("in", toGoBytes(input))
-			opts.FS = m.FS()
-		} else {
-			return nil, fmt.Errorf("openHLS: input must be a Uint8Array or a Blob/File")
+		fs, err := singleSourceFS(input)
+		if err != nil {
+			return nil, fmt.Errorf("openHLS: %w", err)
 		}
+		opts.FS = fs
 		plan, err := mp4.PlanHLS(openCtx, "in", opts)
 		if err != nil {
 			return nil, err
@@ -149,7 +144,7 @@ func openABRJS(_ js.Value, args []js.Value) any {
 		}
 		opts.CENC = cenc
 		opts.Encrypt = enc
-		fs, paths, err := multiSourceFS(inputs)
+		fs, paths, err := multiSourceFS("openABR", inputs)
 		if err != nil {
 			return nil, err
 		}
@@ -231,7 +226,7 @@ func openConcatJS(_ js.Value, args []js.Value) any {
 	openCtx, openRelease := signalContext(optArg(args, 1))
 	return promise(func() (any, error) {
 		defer openRelease()
-		fs, paths, err := multiSourceFS(inputs)
+		fs, paths, err := multiSourceFS("openConcat", inputs)
 		if err != nil {
 			return nil, err
 		}
