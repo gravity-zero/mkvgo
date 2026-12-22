@@ -318,7 +318,24 @@ func buildOpusLacedFixture(t testing.TB, withStats bool) (string, int) {
 // buildOpusLacedFixtureOf is buildOpusLacedFixture lasting durMs, its statistics stating statedMs (0: none).
 func buildOpusLacedFixtureOf(t testing.TB, durMs, statedMs int64) (string, int) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "opus.mkv")
+	opusHead := []byte{'O', 'p', 'u', 's', 'H', 'e', 'a', 'd', 1, 2, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 0}
+	return buildLacedAudioFixture(t, lacedAudio{codec: "opus", private: opusHead, perLace: 8, blockPts: lacedAudioBlockPts,
+		frame: func(block, i int) []byte { return []byte{0xFC, byte(block), byte(i)} }}, durMs, statedMs)
+}
+
+// lacedAudio is an audio track of same-size laced frames without a DefaultDuration.
+type lacedAudio struct {
+	codec    string
+	private  []byte
+	perLace  int
+	blockPts func(block int) int64
+	frame    func(block, i int) []byte
+}
+
+// buildLacedAudioFixture writes a beside a video track, durMs long, its statistics stating statedMs (0: none).
+func buildLacedAudioFixture(t testing.TB, a lacedAudio, durMs, statedMs int64) (string, int) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "laced.mkv")
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
@@ -328,16 +345,15 @@ func buildOpusLacedFixtureOf(t testing.TB, durMs, statedMs int64) (string, int) 
 	sr := 48000.0
 	ch := uint8(2)
 	w, h := uint32(320), uint32(240)
-	opusHead := []byte{'O', 'p', 'u', 's', 'H', 'e', 'a', 'd', 1, 2, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 0}
 	tracks := []mkv.Track{
 		{ID: 1, UID: 11, Type: mkv.VideoTrack, Codec: "h264", CodecPrivate: fakeAVCC, Width: &w, Height: &h},
-		{ID: 2, UID: 22, Type: mkv.AudioTrack, Codec: "opus", CodecPrivate: opusHead, SampleRate: &sr, Channels: &ch},
+		{ID: 2, UID: 22, Type: mkv.AudioTrack, Codec: a.codec, CodecPrivate: a.private, SampleRate: &sr, Channels: &ch},
 	}
 	blocks := 0
-	for lacedAudioBlockPts(blocks+1) < durMs {
+	for a.blockPts(blocks+1) < durMs {
 		blocks++
 	}
-	frames := blocks * 8
+	frames := blocks * a.perLace
 	var tags []mkv.Tag
 	if statedMs > 0 {
 		stated := fmt.Sprintf("%02d:%02d:%02d.%03d000000", statedMs/3_600_000, statedMs/60_000%60, statedMs/1000%60, statedMs%1000)
@@ -360,13 +376,13 @@ func buildOpusLacedFixtureOf(t testing.TB, durMs, statedMs int64) (string, int) 
 			writeRawBlock(&cl, 1, int16(int64(i)*40), i == 0, append([]byte{0x00, 0x00, 0x00, 0x01, 0x65}, byte(ts/1000), byte(i)))
 		}
 		for audioBlocks < blocks {
-			pts := lacedAudioBlockPts(audioBlocks)
+			pts := a.blockPts(audioBlocks)
 			if pts >= ts+1000 {
 				break
 			}
-			fr := make([][]byte, 8)
+			fr := make([][]byte, a.perLace)
 			for i := range fr {
-				fr[i] = []byte{0xFC, byte(audioBlocks), byte(i)}
+				fr[i] = a.frame(audioBlocks, i)
 			}
 			writeLacedRawBlock(&cl, 2, int16(pts-ts), fr)
 			audioBlocks++

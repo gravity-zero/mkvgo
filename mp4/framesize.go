@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"math"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/flac"
+	"github.com/gravity-zero/mkvgo/internal/codec/ogg"
 	"github.com/gravity-zero/mkvgo/mkv"
 	"github.com/gravity-zero/mkvgo/mkv/reader"
 )
@@ -62,9 +64,18 @@ func frameSamplesFromHeader(t *mkv.Track) int64 {
 // frameSamplesFromPayload reads the frame size from the first frame's own
 // header, for codecs whose configuration lives in the bitstream: AC-3 and
 // E-AC-3 (256 to 1536 samples a syncframe), DTS core (32 samples a block),
-// MP3 (its version and layer). 0 when the payload does not say.
-func frameSamplesFromPayload(codec string, data []byte) int64 {
-	switch codec {
+// MP3 (its version and layer), Opus (a packet's own duration, which the next may change: see statedTicks) and FLAC
+// of a fixed block size. 0 when the payload does not say.
+func frameSamplesFromPayload(t *mkv.Track, data []byte) int64 {
+	switch t.Codec {
+	case "opus":
+		if t.SampleRate != nil {
+			return int64(float64(ogg.OpusPacketSamples(data))**t.SampleRate/48000 + 0.5)
+		}
+	case "flac":
+		if h, n := flac.ParseFrameHeader(data); n > 0 && !h.Variable {
+			return int64(h.BlockSize)
+		}
 	case "ac3", "eac3":
 		if n, _, ok := ac3PacketSamples(data); ok {
 			return int64(n)
@@ -98,7 +109,7 @@ func frameSamplesFromPayload(codec string, data []byte) int64 {
 // learnFrame records the track's frame size from its first payload when the header left it unknown.
 func (t *outTrack) learnFrame(data []byte) {
 	if t.frameSamples == 0 && !t.frameLearned {
-		t.frameSamples = frameSamplesFromPayload(t.mkv.Codec, data)
+		t.frameSamples = frameSamplesFromPayload(&t.mkv, data)
 	}
 	t.frameLearned = true
 }
@@ -118,6 +129,19 @@ func codecFrameSamples(codec string) []int64 {
 	return nil
 }
 
+// statedTicks is the frame duration the stream states, 0 when it states none. An Opus packet speaks for itself alone:
+// its length is taken when the measure agrees to half a millisecond a frame, what rounding two timecodes can move it by.
+func (t *outTrack) statedTicks(measured int64, mts uint32) int64 {
+	if t.frameSamples <= 0 {
+		return 0
+	}
+	stated := int64(float64(t.frameSamples)*float64(mts)/(*t.mkv.SampleRate) + 0.5)
+	if off := stated - measured; t.mkv.Codec == "opus" && max(off, -off) > int64(mts)/2000 {
+		return 0
+	}
+	return stated
+}
+
 // snapGridTS replaces a stride measured from millisecond block timecodes by
 // the frame duration the stream states, else by a frame size the codec is
 // known to use when one lies within a percent of it: the measurement carries
@@ -129,8 +153,8 @@ func snapGridTS(measured int64, t *outTrack, mts uint32) int64 {
 		return measured
 	}
 	ticks := func(n int64) int64 { return int64(float64(n)*float64(mts)/(*t.mkv.SampleRate) + 0.5) }
-	if t.frameSamples > 0 {
-		return ticks(t.frameSamples)
+	if stated := t.statedTicks(measured, mts); stated > 0 {
+		return stated
 	}
 	for _, n := range codecFrameSamples(t.mkv.Codec) {
 		if exact := ticks(n); within(exact, measured, 1) {
@@ -191,7 +215,7 @@ func strideConfirmed(stride int64, t *outTrack, mts uint32) bool {
 	if t == nil || t.mkv.SampleRate == nil || *t.mkv.SampleRate <= 0 {
 		return false
 	}
-	if t.frameSamples > 0 {
+	if t.statedTicks(stride, mts) > 0 {
 		return true
 	}
 	for _, n := range codecFrameSamples(t.mkv.Codec) {
@@ -281,7 +305,7 @@ func AudioFrameSamples(t *mkv.Track, firstFrame []byte) int64 {
 	if n := frameSamplesFromHeader(t); n > 0 {
 		return n
 	}
-	return frameSamplesFromPayload(t.Codec, firstFrame)
+	return frameSamplesFromPayload(t, firstFrame)
 }
 
 // laceGridTS is deriveGridTS snapped to the track's frame size.

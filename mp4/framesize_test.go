@@ -67,7 +67,7 @@ func TestFrameSamplesFromStream(t *testing.T) {
 		{"MP3 MPEG-1 layer III", "mp3", []byte{0xFF, 0xFB, 0x90, 0x00}, 1152},
 		{"garbage", "dts", []byte{1, 2, 3, 4, 5, 6, 7, 8}, 0},
 	} {
-		if got := frameSamplesFromPayload(tc.codec, tc.data); got != tc.want {
+		if got := frameSamplesFromPayload(&mkv.Track{Codec: tc.codec}, tc.data); got != tc.want {
 			t.Errorf("%s: payload frame samples %d, want %d", tc.name, got, tc.want)
 		}
 	}

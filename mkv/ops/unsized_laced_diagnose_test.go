@@ -13,9 +13,9 @@ import (
 
 // diagnose reports an audio track whose laced frames carry no DefaultDuration,
 // no frame size in the stream and no trusted frame count; a frame count lifts
-// the finding.
+// the finding, and so do Opus packets whose length the blocks bear out.
 func TestDiagnoseFindsUnsizedLacedAudio(t *testing.T) {
-	build := func(withStats bool) string {
+	build := func(withStats bool, blockMs int) string {
 		path := filepath.Join(t.TempDir(), "opus.mkv")
 		f, err := os.Create(path)
 		if err != nil {
@@ -45,7 +45,7 @@ func TestDiagnoseFindsUnsizedLacedAudio(t *testing.T) {
 		for cl := 0; cl < 3; cl++ {
 			var blocks []mkv.Block
 			for k := 0; k < 8; k++ {
-				tc := int64(cl*1000 + k*171)
+				tc := int64(cl*1000 + k*blockMs)
 				blocks = append(blocks, mkv.Block{TrackNumber: 1, Timecode: int64(cl*1000 + k*125), Keyframe: k == 0, Data: []byte{0, 0, 1, 0x65, byte(k)}})
 				for fr := 0; fr < 8; fr++ { // eight frames on one timecode: written back as one lace
 					blocks = append(blocks, mkv.Block{TrackNumber: 2, Timecode: tc, Keyframe: true, Data: []byte{0xFC, byte(k), byte(fr)}})
@@ -61,10 +61,11 @@ func TestDiagnoseFindsUnsizedLacedAudio(t *testing.T) {
 		return path
 	}
 	for _, tc := range []struct {
-		stats bool
-		want  bool
-	}{{false, true}, {true, false}} {
-		d, err := Diagnose(context.Background(), build(tc.stats))
+		stats   bool
+		blockMs int // eight packets of 20 ms: 160 agrees with them, 171 does not
+		want    bool
+	}{{false, 171, true}, {true, 171, false}, {false, 160, false}} {
+		d, err := Diagnose(context.Background(), build(tc.stats, tc.blockMs))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +79,7 @@ func TestDiagnoseFindsUnsizedLacedAudio(t *testing.T) {
 			}
 		}
 		if found != tc.want {
-			t.Errorf("stats=%v: unsized-laced-audio reported=%v, want %v (%+v)", tc.stats, found, tc.want, d.Findings)
+			t.Errorf("stats=%v, blocks of %d ms: unsized-laced-audio reported=%v, want %v (%+v)", tc.stats, tc.blockMs, found, tc.want, d.Findings)
 		}
 	}
 }

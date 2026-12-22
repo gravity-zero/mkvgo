@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gravity-zero/mkvgo/internal/codec/flac"
 	"github.com/gravity-zero/mkvgo/mkv"
 )
 
@@ -53,7 +54,7 @@ func flacFrameHeader(num uint64, variable bool, bs int) []byte {
 	}
 	h = append(h, flacUTF8(num)...)
 	h = binary.BigEndian.AppendUint16(h, uint16(bs-1))
-	return append(h, flacCRC8(h))
+	return append(h, flac.CRC8(h))
 }
 
 // flacFrame is a whole frame: header, body, CRC-16 footer.

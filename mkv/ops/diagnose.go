@@ -586,6 +586,7 @@ func unsizedLacedAudioFindings(ctx context.Context, path string, fs *mkv.FS, met
 		blockTC int64
 		frames  int
 		laced   bool
+		spanMs  int64 // to the track's next block, 0 until it is met
 	}
 	probes := map[uint64]*probe{}
 	for n := 0; n < 4096; n++ {
@@ -604,10 +605,12 @@ func unsizedLacedAudioFindings(ctx context.Context, path string, fs *mkv.FS, met
 		if b.BlockTimecode == pr.blockTC {
 			pr.frames++
 			pr.laced = pr.frames > 1
+		} else if pr.spanMs == 0 {
+			pr.spanMs = b.BlockTimecode - pr.blockTC
 		}
 		done := len(probes) == len(candidates)
 		for _, p := range probes {
-			done = done && p.laced || done && p.blockTC != b.BlockTimecode
+			done = done && p.spanMs != 0
 		}
 		if done {
 			break
@@ -616,7 +619,7 @@ func unsizedLacedAudioFindings(ctx context.Context, path string, fs *mkv.FS, met
 	var out []Finding
 	for _, t := range candidates {
 		pr := probes[t.ID]
-		if pr == nil || !pr.laced || mp4.AudioFrameSamples(t, pr.first) > 0 {
+		if pr == nil || !pr.laced || frameSizeStated(t, pr.first, pr.frames, pr.spanMs) {
 			continue
 		}
 		out = append(out, Finding{
@@ -627,6 +630,15 @@ func unsizedLacedAudioFindings(ctx context.Context, path string, fs *mkv.FS, met
 		})
 	}
 	return out
+}
+
+// frameSizeStated reports whether t's first frame states the frame size, an Opus packet's only when its block's span agrees, as the MP4 paths hold it to.
+func frameSizeStated(t *mkv.Track, first []byte, frames int, spanMs int64) bool {
+	n := mp4.AudioFrameSamples(t, first)
+	if n <= 0 || t.Codec != "opus" {
+		return n > 0
+	}
+	return math.Abs(float64(n)*1000 / *t.SampleRate * float64(frames) - float64(spanMs)) <= float64(frames)/2
 }
 
 // hasKind reports whether findings hold one of the given kind.
