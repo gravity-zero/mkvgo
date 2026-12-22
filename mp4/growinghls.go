@@ -232,7 +232,7 @@ func PlanGrowingHLS(ctx context.Context, srcPath string, opts ...Options) (*Grow
 		return nil, err
 	}
 	if !videoSeen {
-		return nil, errf("%s: play-while-downloading requires a video track (an audio-only growing plan is not supported in this version, matching PlanHLS)", shown.Path(srcPath))
+		return nil, errf("%s: %w: play-while-downloading requires one (package the finished file with RemuxToHLS / to-hls)", shown.Path(srcPath), mkv.ErrNoVideo)
 	}
 
 	p := &GrowingHLSPlan{

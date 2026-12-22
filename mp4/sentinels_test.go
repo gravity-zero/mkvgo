@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gravity-zero/mkvgo/mkv"
@@ -97,6 +98,15 @@ func TestPlanRefusalSentinels(t *testing.T) {
 	audioPart := cuedOnTrackMKV(t, []mkv.Track{{ID: 1, Type: mkv.AudioTrack, Codec: "aac", CodecPrivate: fakeASC, SampleRate: &sr, Channels: &ch}}, audioOnly, 1)
 	_, err = PlanConcat(ctx, []string{buildMKV(t, []mkv.Track{video}, videoBlocks(av)), audioPart}, Options{SegmentMs: 1000})
 	check("PlanConcat, a part without video", err, mkv.ErrNoVideo)
+	_, hlsErr := PlanHLS(ctx, audioPart, Options{SegmentMs: 1000})
+	check("PlanHLS, audio only", hlsErr, mkv.ErrNoVideo)
+	_, growErr := PlanGrowingHLS(ctx, audioPart, Options{SegmentMs: 1000})
+	check("PlanGrowingHLS, audio only", growErr, mkv.ErrNoVideo)
+	for _, err := range []error{hlsErr, growErr} {
+		if err != nil && !strings.Contains(err.Error(), filepath.Base(audioPart)) {
+			t.Errorf("%v: the file is not named", err)
+		}
+	}
 }
 
 func videoBlocks(blocks []genBlock) []genBlock {

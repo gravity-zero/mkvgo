@@ -219,7 +219,7 @@ mkvgo hls-segment s3://my-bucket/movie.mkv seg00003.m4s -o - # remote, ranged, S
 **Audio-only** sources (music, podcasts - no video track) package fine: the
 first audio track becomes the primary rendition, boundaries follow its sample
 grid, and the master carries no `RESOLUTION`. On demand (`hls-segment`, `serve`), an audio-only Matroska source is
-refused (`HLS output requires a video track`): pre-generate it with `to-hls`, or remux it to MP4 first.
+refused (`no video track`, `mkv.ErrNoVideo`): pre-generate it with `to-hls`, or remux it to MP4 first.
 
 ---
 

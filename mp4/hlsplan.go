@@ -377,7 +377,7 @@ func planHLS(ctx context.Context, srcPath string, opts ...Options) (*HLSPlan, er
 		return nil, err
 	}
 	if !videoSeen {
-		return nil, errf("HLS output requires a video track")
+		return nil, errf("%s: %w: an on-demand plan of a Matroska source requires one (package it with RemuxToHLS / to-hls, or remux it to MP4 first)", shown.Path(srcPath), mkv.ErrNoVideo)
 	}
 
 	if err := cencPreflight(&o, media); err != nil {
