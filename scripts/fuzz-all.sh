@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # fuzz-all.sh - runs every Fuzz* target of the module, one at a time, for FUZZTIME (default 30s) each.
+# Inputs are not minimized: go spends up to 60s on each new one, longer than the run, and tries nothing else meanwhile.
 # The targets are discovered, never listed: a new one is fuzzed the day it lands. Exits 1 when any target fails.
 set -uo pipefail
 fuzztime="${FUZZTIME:-30s}"
@@ -14,7 +15,7 @@ for pkg in $(go list ./...); do
 	for fn in $(echo "$listed" | grep '^Fuzz' || true); do
 		[ -n "${GITHUB_ACTIONS:-}" ] && echo "::group::$pkg $fn" || echo "== $pkg $fn"
 		start=$(date +%s)
-		if ! go test "$pkg" -run '^$' -fuzz="^${fn}\$" -fuzztime="$fuzztime"; then
+		if ! go test "$pkg" -run '^$' -fuzz="^${fn}\$" -fuzztime="$fuzztime" -fuzzminimizetime=1x; then
 			fail=1
 			echo "FAIL $fn"
 		fi
