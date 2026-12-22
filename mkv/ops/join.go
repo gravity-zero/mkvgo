@@ -430,7 +430,6 @@ func primingCuts(tracks []mkv.Track) map[uint64]primingCut {
 	return out
 }
 
-// samePtr reports whether two optional values are both absent or equal.
 // otherLanguage reports two tracks that both state a language, and not the same one: tracks in another order.
 func otherLanguage(a, b *mkv.Track) bool {
 	if !a.LanguagePresent || !b.LanguagePresent {
@@ -448,6 +447,7 @@ func orDefault[T any](v *T, def T) T {
 	return *v
 }
 
+// samePtr reports whether two optional values are both absent or equal.
 func samePtr[T comparable](a, b *T) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }

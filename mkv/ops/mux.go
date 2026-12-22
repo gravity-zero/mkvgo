@@ -230,8 +230,6 @@ func statsTags(tracks []mkv.Track, stats map[uint64]*trackStats) []mkv.Tag {
 	return out
 }
 
-// formatStatsDuration renders a duration the way the statistics-tag convention
-// do: HH:MM:SS.nnnnnnnnn.
 // bitsPerSecond is bytes*8000/durationMs without the overflow that wrote a
 // NEGATIVE bitrate into the file: the product passes 2^63 at about 1.15 PB, so
 // beyond that the division comes first - a rounding no real file can notice, and
@@ -253,6 +251,7 @@ func bitsPerSecond(bytes, durationMs int64) int64 {
 	return perMs * 8000
 }
 
+// formatStatsDuration renders a duration as statistics tags do: HH:MM:SS.nnnnnnnnn.
 func formatStatsDuration(ms int64) string {
 	return fmt.Sprintf("%02d:%02d:%02d.%09d",
 		ms/3_600_000, ms/60_000%60, ms/1000%60, ms%1000*1_000_000)

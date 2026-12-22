@@ -199,7 +199,7 @@ func mp4NativeTimescale(ps *packagingSource, t *outTrack) uint32 {
 // planCtxEvery is how many samples a plan loop handles between two checks of its context.
 const planCtxEvery = 4096
 
-// mp4PlanTracks builds the on-demand plan state for an MP4 source: each
+// mp4PlanSamples builds the on-demand plan state for an MP4 source: each
 // track's fragment samples fully timed from the sample table (head-only) plus
 // the parallel file offsets Segment reads through. Returns the fragTracks in
 // planTracks order and the per-track sample offsets. signed is Options.SignedCompositionOffsets.

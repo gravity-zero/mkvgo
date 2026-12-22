@@ -250,9 +250,6 @@ func splitCSV(s string) []string {
 	return out
 }
 
-// mustHex decodes a hex-encoded flag value, exiting with a clear error on
-// malformed input (odd length, non-hex characters) - validated up front
-// rather than surfacing as a confusing key/IV-length error from mp4.CENCOptions.
 // cencRandRead fills a generated CENC IV.
 var cencRandRead = rand.Read
 
@@ -281,6 +278,7 @@ func (f hlsFlags) needCENCIV() {
 	}
 }
 
+// mustHex decodes a hex-encoded flag value, exiting with a clear error on malformed input.
 func mustHex(s, what string) []byte {
 	if s == "" {
 		return nil

@@ -991,6 +991,15 @@ func RetimeTracks(ctx context.Context, path string, shift map[uint64]int64, opts
 	return ops.RetimeTracks(ctx, path, shift, opts...)
 }
 
+// The subtitle text refusals, re-exported for errors.Is.
+var (
+	// ErrNoCues: a subtitle file with content in it yielded no cue
+	// (SubtitleFileToWebVTT, ParseWebVTTReader) - another encoding, or not subtitles at all.
+	ErrNoCues = subtitle.ErrNoCues
+	// ErrNotWebVTT: ParseWebVTTReader read content that does not start with the WEBVTT signature line.
+	ErrNotWebVTT = subtitle.ErrNotWebVTT
+)
+
 // The retime refusal classes, re-exported so a caller routes on errors.Is
 // instead of parsing message text. Each is PERMANENT for the same (file,
 // shift) call - retrying it cannot succeed - unlike I/O failures or a
@@ -1006,11 +1015,6 @@ var (
 	ErrUnknownTrack = ops.ErrUnknownTrack
 	// ErrTrackHasNoBlocks: the named track exists but has nothing to shift.
 	ErrTrackHasNoBlocks = ops.ErrTrackHasNoBlocks
-	// ErrNoCues: a subtitle file with content in it yielded no cue
-	// (SubtitleFileToWebVTT, ParseWebVTTReader) - another encoding, or not subtitles at all.
-	ErrNoCues = subtitle.ErrNoCues
-	// ErrNotWebVTT: ParseWebVTTReader read content that does not start with the WEBVTT signature line.
-	ErrNotWebVTT = subtitle.ErrNotWebVTT
 	// ErrShiftNotRepresentable: the shift is smaller than one timecode unit at
 	// the file's TimecodeScale, so it rounds to no shift at all. A shift that
 	// is merely not an exact multiple of a unit is applied to the nearest one,

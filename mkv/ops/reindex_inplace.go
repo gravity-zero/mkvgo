@@ -445,6 +445,7 @@ func buildInPlacePatch(scan *inplaceScan, size, timecodeScale int64) (*inplacePa
 }
 
 // Read-only scan pass
+
 // inplaceSpan is a byte range within the file (element header + body).
 type inplaceSpan struct {
 	off int64
@@ -669,6 +670,7 @@ func inplaceReadErr(context string, err error) error {
 }
 
 // Patch-set arithmetic
+
 // encodeDataSizeFixed encodes size as an EBML data-size VINT of exactly width
 // bytes, so patching it in place never shifts any byte that follows it.
 // Returns an error when size does not fit in width bytes.
@@ -779,6 +781,7 @@ func beginInPlacePatch(path string, fs *mkv.FS, op string) (f mkv.ReadWriteSeekC
 }
 
 // Crash-safety journal
+
 // intentLen is the intent record's size: magic, the original file size, a CRC32C over both.
 const intentLen = 64
 
@@ -919,14 +922,14 @@ func headVoidEnds(head []byte) []int {
 	return ends
 }
 
-// inplaceZone is one region of the file whose original bytes were captured
-// before being overwritten, so a rollback can restore them verbatim.
 // inplaceWrite is bytes a patch writes at off.
 type inplaceWrite struct {
 	off  int64
 	data []byte
 }
 
+// inplaceZone is one region of the file whose original bytes were captured
+// before being overwritten, so a rollback can restore them verbatim.
 type inplaceZone struct {
 	off  int64
 	orig []byte

@@ -3,8 +3,8 @@
 // Command mkvgo-wasm builds mkvgo for WebAssembly (GOOS=js GOARCH=wasm). It
 // registers a global `MkvGo` object whose methods mirror the library: probe,
 // remuxToMP4, remuxFromMP4, remuxToWebM, remuxToHLS, openHLS, openABR,
-// openConcat, extractSubtitleVTT, analyze, playability, ladder, ingest,
-// fingerprint, mapDamage, cueHealth, trackEnds, diagnose, openForensic. Every method returns a Promise;
+// openConcat, openWatermark, openForensic, extractSubtitleVTT, analyze, playability,
+// ladder, ingest, fingerprint, mapDamage, cueHealth, trackEnds, diagnose. Every method returns a Promise;
 // inputs are Uint8Array (whole file in memory) or, for probe/openHLS/openABR/openConcat/
 // analyze/playability/ladder/ingest/fingerprint/mapDamage/cueHealth/trackEnds/diagnose, a Blob/File -
 // read through ranged slices, so probing a 40 GB file in the browser touches only
