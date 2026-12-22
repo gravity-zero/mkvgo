@@ -35,7 +35,7 @@ import (
 //
 // Only the options meaningful to BOTH engines ride through (FS, Progress).
 // Matroska-engine-specific options (DeepVerify, StrictVerify, KeepBackup,
-// RollbackSink) are refused on an MP4 source rather than silently dropped -
+// RollbackSink, RollbackRequired) are refused on an MP4 source rather than silently dropped -
 // call matroska.RetimeTracks directly when you need them and know the
 // container. Sources that are neither container are refused with the sniffed
 // reason.
@@ -55,7 +55,7 @@ func RetimeTracks(ctx context.Context, path string, shift map[uint64]int64, opts
 		return matroska.RetimeTracks(ctx, path, shift, opts...)
 	}
 	if o.DeepVerify || o.StrictVerify || o.KeepBackup || o.RollbackSink != nil || o.RollbackRequired {
-		return fmt.Errorf("mkvgo: retime on an MP4 edits the moov only; DeepVerify/StrictVerify/KeepBackup/RollbackSink apply to the Matroska engine alone (call matroska.RetimeTracks for those)")
+		return fmt.Errorf("mkvgo: retime on an MP4 edits the moov only; DeepVerify/StrictVerify/KeepBackup/RollbackSink/RollbackRequired apply to the Matroska engine alone (call matroska.RetimeTracks for those)")
 	}
 	return mp4.RetimeTracks(ctx, path, shift, mp4.Options{FS: o.FS, Progress: o.Progress})
 }

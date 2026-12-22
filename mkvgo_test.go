@@ -103,6 +103,10 @@ func TestRetimeTracksRefusesMatroskaOnlyOptionsOnMP4(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Matroska engine") {
 		t.Errorf("Matroska-only options on MP4 must refuse with guidance, got %v", err)
 	}
+	err = RetimeTracks(ctx, mp4Path, map[uint64]int64{2: -300_000_000}, matroska.Options{RollbackRequired: true})
+	if err == nil || !strings.Contains(err.Error(), "RollbackRequired") {
+		t.Errorf("RollbackRequired on MP4 must be refused by name, got %v", err)
+	}
 	// The same options ride fine on the Matroska route.
 	if err := RetimeTracks(ctx, routerFixtureMKV(t, t.TempDir()), map[uint64]int64{2: -300_000_000}, matroska.Options{DeepVerify: true}); err != nil {
 		t.Errorf("DeepVerify on the Matroska route must work: %v", err)
