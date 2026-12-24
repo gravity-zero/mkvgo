@@ -81,6 +81,7 @@ type inTrack struct {
 	fragStarted   bool
 	sttsClipped   bool   // the stts states a negative delta: the samples' timeline does not give the duration
 	unsupported   string // why a remux cannot carry the track; "" when it can
+	tableOnly     bool   // unsupported for its sample table alone, which only a read of the samples finds out
 	encryption    string // the protected sample entry's scheme (schm); "" when the samples are clear
 	bitDepth      uint8  // PCM bits per sample; 0 otherwise
 	videoBitDepth uint16 // the bit depth a video entry's fourcc states (ProRes); 0 when it states none
@@ -368,7 +369,7 @@ func parseMoov(moovPayload []byte, size int64, mode sampleMode) (*movie, error) 
 		}
 		tr.trakIndex = trakIndex
 		room -= tr.tableSamples
-		if chapterTrackIDs[tr.trackID] && (dropped != nil || tr.unsupported != "") {
+		if chapterTrackIDs[tr.trackID] && (dropped != nil || (tr.unsupported != "" && !tr.tableOnly)) { // not for its table, which a head-only read does not judge: the tracks would count differently
 			if tb, err := iterBoxes(b.payload); err == nil && mv.chapterTrak == nil && (trakHandler(tb) == "text" || trakHandler(tb) == "sbtl") {
 				mv.chapterTrak = b.payload // the titles are read from it when there is no chpl (never from a chapter-image track)
 			}
@@ -735,5 +736,6 @@ func parseTrakRoom(payload []byte, fileSize int64, movieTS uint32, mode sampleMo
 func (tr *inTrack) describedOnly(err error) {
 	if tr.unsupported == "" {
 		tr.unsupported = "sample table: " + err.Error()
+		tr.tableOnly = true
 	}
 }

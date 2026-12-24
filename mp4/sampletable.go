@@ -237,7 +237,7 @@ func parseStsz(payload []byte, fileSize int64, frame uint32) ([]uint32, error) {
 	}
 	if sampleSize != 0 {
 		if fileSize > 0 && int64(count)*int64(sampleSize) > fileSize {
-			return nil, errf("stsz constant-size table (%d × %d) exceeds file size %d", count, sampleSize, fileSize)
+			return nil, pastEnd{errf("stsz constant-size table (%d × %d) exceeds file size %d", count, sampleSize, fileSize)}
 		}
 		sizes := make([]uint32, count)
 		for i := range sizes {

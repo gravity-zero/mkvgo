@@ -3,6 +3,7 @@ package mp4
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -43,9 +44,10 @@ import (
 // `to-mp4 --faststart` if progressive HTTP serving needs it back.
 //
 // Explicit refusals: a shift that would present a track before the
-// presentation start (MP4 cannot - that would trim media content), zero or
-// unknown tracks, and fragmented MP4 (players do not apply edit lists to
-// fragment timelines consistently).
+// presentation start (MP4 cannot - that would trim media content), one under
+// half a tick of the movie timescale, zero or unknown tracks, a file whose
+// tables point past its end, and fragmented MP4 (players do not apply edit
+// lists to fragment timelines consistently).
 //
 // There is deliberately no KeepBackup option (unlike the Matroska engine's
 // mkv.Options.KeepBackup): copying a whole file to guard a moov-only patch
@@ -92,6 +94,9 @@ func RetimeTracks(ctx context.Context, path string, shift map[uint64]int64, opts
 	}
 	traks, names, err := shiftsByTrak(moovRaw[lay.moovHdr:], lay.fileSize, shift)
 	if err != nil {
+		return errf("retime: %s: %w", shown.Path(path), err)
+	}
+	if err := mediaWithin(moovRaw[lay.moovHdr:], lay.fileSize); err != nil {
 		return errf("retime: %s: %w", shown.Path(path), err)
 	}
 	newMoov, err := rewriteMoovEditShiftsNamed(moovRaw[lay.moovHdr:], traks, names)
@@ -338,6 +343,9 @@ func rewriteTrakEditShift(payload []byte, track uint64, ns int64, movieTS uint32
 		kept = append(kept, e)
 	}
 	shiftTicks := roundTicks(ns, movieTS)
+	if shiftTicks == 0 {
+		return nil, 0, fmt.Errorf("track %d: a shift of %d ns is below what the file can state (its movie timescale counts %d ticks a second): ask for a larger one", track, ns, movieTS)
+	}
 	newEmpty := empty + shiftTicks
 	if newEmpty < 0 {
 		return nil, 0, fmt.Errorf("track %d: cannot start %dms before the presentation start (only %dms of delay to remove; MP4 cannot present media earlier than 0 without trimming it): delay the other tracks by %dms instead",
@@ -567,13 +575,36 @@ func widenTimes(p []byte, mid int) []byte {
 }
 
 // roundTicks converts nanoseconds to timescale ticks, rounding half away
-// from zero.
+// from zero. Whole seconds convert apart: the product of a shift of days
+// and a fine timescale is past 64 bits.
 func roundTicks(ns int64, ts uint32) int64 {
-	prod := ns * int64(ts)
-	if prod >= 0 {
-		return (prod + 500_000_000) / 1_000_000_000
+	const second = 1_000_000_000
+	rest := ns % second * int64(ts)
+	half := int64(second / 2)
+	if ns < 0 {
+		half = -half
 	}
-	return -((-prod + 500_000_000) / 1_000_000_000)
+	return ns/second*int64(ts) + (rest+half)/second
+}
+
+// mediaWithin refuses a moov whose sample tables point past the end of the file: what an in-place edit appends would
+// sit there, and be read as the samples the file lost.
+func mediaWithin(payload []byte, size int64) error {
+	boxes, err := iterBoxes(payload)
+	if err != nil {
+		return err
+	}
+	for _, b := range boxes {
+		if b.typ != "trak" {
+			continue
+		}
+		var past pastEnd
+		if _, err := trakChunks(b.payload, size); errors.As(err, &past) {
+			id, _ := trakID(b.payload)
+			return fmt.Errorf("the file is cut short, track_ID %d has samples past its end, where an in-place edit writes (%w): remux what it holds first (from-mp4, then to-mp4) and edit the copy", id, past)
+		}
+	}
+	return nil
 }
 
 // writeMoovInPlace lands the rewritten moov with the one write order that is

@@ -73,6 +73,9 @@ func EditInPlace(ctx context.Context, path string, fn func(c *mkv.Container), op
 	if reflect.DeepEqual(before, after) {
 		return nil
 	}
+	if err := mediaWithin(payload, lay.fileSize); err != nil {
+		return errf("edit: %s: %w", shown.Path(path), err)
+	}
 	base := lay.fileSize + mdatHeaderLen
 	moov, chap, err := patchMoovMeta(payload, mv, before, after, base)
 	if err != nil {
@@ -301,6 +304,9 @@ func checkEditable(before, after *mkv.Container) error {
 
 // sameChapterMarks reports whether two chapter lists store the same titled starts, all an MP4 chapter list holds.
 func sameChapterMarks(a, b []mkv.Chapter) bool {
+	if (len(a) == 0) != (len(b) == 0) {
+		return false // untitled chapters alone, dropped below, are chapters to remove
+	}
 	fa, fb := flattenChapters(a), flattenChapters(b)
 	return slices.EqualFunc(fa, fb, func(x, y mkv.Chapter) bool { return x.Title == y.Title && x.StartMs == y.StartMs })
 }
@@ -483,7 +489,7 @@ func patchMoovMeta(payload []byte, mv *movie, before, after *mkv.Container, chap
 		movieMs = headerTicksToMs(movieTicks, movieTS)
 	}
 	chs := closeChapters(flattenChapters(after.Chapters), movieMs)
-	if chaptersChanged && len(chs) > 0 {
+	if chaptersChanged && len(chs) > 0 && canReferChapters(boxes, oldChap) {
 		if chapID == 0 {
 			chapID = max(maxID+1, mvhdNextTrackID(mvhd.payload))
 		}
@@ -560,6 +566,20 @@ func patchMoovMeta(payload []byte, mv *movie, before, after *mkv.Container, chap
 		w.bytes(c)
 	}
 	return box("moov", w.b), chapData, nil
+}
+
+// canReferChapters reports whether a trak outside skip can name a chapter track; one nothing names shows up as a subtitle
+// track, so without it the chapters go to the chapter list alone.
+func canReferChapters(boxes []memBox, skip map[uint32]bool) bool {
+	return slices.ContainsFunc(boxes, func(b memBox) bool {
+		if b.typ != "trak" {
+			return false
+		}
+		tb, err := iterBoxes(b.payload)
+		id, ok := trakID(b.payload)
+		ht := trakHandler(tb)
+		return err == nil && ok && !skip[id] && (ht == "vide" || ht == "soun")
+	})
 }
 
 // textTrak reports whether the trak with track_ID id is a text track (a chapter track's titles).

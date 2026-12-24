@@ -510,6 +510,11 @@ func checkInMdat(chunks []rwChunk, mdats [][2]int64, real int64) error {
 	return nil
 }
 
+// pastEnd is trakChunks' refusal of a table listing more than the file holds.
+type pastEnd struct{ error }
+
+func (p pastEnd) Unwrap() error { return p.error }
+
 // trakChunks lists a trak's chunks with their byte sizes, each within limit bytes.
 func trakChunks(trak []byte, limit int64) ([]rwChunk, error) {
 	stbl, err := boxAt(trak, "mdia", "minf", "stbl")
@@ -556,8 +561,8 @@ func trakChunks(trak []byte, limit int64) ([]rwChunk, error) {
 			n += int64(sizes[si])
 			si++
 		}
-		if n > 0 && (off < 0 || off+n > limit) {
-			return nil, fmt.Errorf("chunk %d at [%d:%d] is outside the file (size %d)", chunk, off, off+n, limit)
+		if n > 0 && (off < 0 || off > limit-n) {
+			return nil, pastEnd{fmt.Errorf("chunk %d, %d bytes at %d, is outside the file (size %d)", chunk, n, off, limit)}
 		}
 		chunks[ci] = rwChunk{src: off, size: n, samples: perChunk}
 	}
