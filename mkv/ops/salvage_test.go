@@ -36,7 +36,7 @@ func salvageFixture(t *testing.T, dir, name string, n int) string {
 }
 
 // readAll returns the full contents of path.
-func readAll(t *testing.T, path string) []byte {
+func readAll(t testing.TB, path string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -45,7 +45,7 @@ func readAll(t *testing.T, path string) []byte {
 	return b
 }
 
-func writeAll(t *testing.T, path string, data []byte) {
+func writeAll(t testing.TB, path string, data []byte) {
 	t.Helper()
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)

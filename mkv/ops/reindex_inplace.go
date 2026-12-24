@@ -10,6 +10,7 @@ import (
 	"hash/crc32"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/gravity-zero/mkvgo/ebml"
 	"github.com/gravity-zero/mkvgo/internal/oneopt"
@@ -95,6 +96,12 @@ func ReindexInPlace(ctx context.Context, path string, opts ...mkv.Options) error
 		return fmt.Errorf("reindex inplace: no cueable keyframes found")
 	}
 
+	if clean, err := endsOnElement(path, fs, scan.segDataStart, size, scan.cues); err != nil {
+		return fmt.Errorf("reindex inplace: %w", err)
+	} else if !clean {
+		return fmt.Errorf("reindex inplace: the end of the file is damaged, an index written behind it would not be read: use mkvgo reindex --resync, which writes a new file: %w", ErrIndexNotHeadDiscoverable)
+	}
+
 	// Build the patch set in memory; nothing is written until this is done.
 	patch, err := buildInPlacePatch(scan, size, timecodeScale)
 	if err != nil {
@@ -104,6 +111,9 @@ func ReindexInPlace(ctx context.Context, path string, opts ...mkv.Options) error
 	segSizePatch := patch.segSizePatch
 	slotOff, slotPatch := patch.slotOff, patch.slotPatch
 	oldCuesHdrs := patch.oldCuesHdrs
+
+	// What the file reads as now, for the check that the patch hides none of it.
+	before, _ := reader.OpenWithFS(ctx, path, fs, reader.WithoutAttachmentData())
 
 	// Capture the ORIGINAL bytes of every region about to be overwritten.
 	readOrig := func(off int64, n int) ([]byte, error) {
@@ -223,6 +233,10 @@ func ReindexInPlace(ctx context.Context, path string, opts ...mkv.Options) error
 		return rollback(err)
 	}
 
+	if err := metadataKept(ctx, path, fs, before); err != nil {
+		return rollback(err)
+	}
+
 	// 4. Optional deep verify
 	if deep {
 		if err := deepVerifyValidate(ctx, path, fs, beforeIssues, mkv.StrictVerifyFrom(opts), mkv.OnPreexistingFrom(opts)); err != nil {
@@ -254,6 +268,23 @@ func ReindexInPlace(ctx context.Context, path string, opts ...mkv.Options) error
 	}
 	if err := sync(); err != nil {
 		return fmt.Errorf("reindex inplace: final sync: %w", err)
+	}
+	return nil
+}
+
+// metadataKept checks path still reads with the metadata before holds (nil: it did not open), which a new head index can
+// hide when it cannot name an element, or when the head is damaged.
+func metadataKept(ctx context.Context, path string, fs *mkv.FS, before *mkv.Container) error {
+	if before == nil {
+		return nil
+	}
+	after, err := reader.OpenWithFS(ctx, path, fs, reader.WithoutAttachmentData())
+	if err != nil {
+		return fmt.Errorf("verify: reopen result: %w", err)
+	}
+	if (before.Info.Title != "" && after.Info.Title != before.Info.Title) || len(after.Tracks) != len(before.Tracks) || len(after.Tags) < len(before.Tags) ||
+		len(after.Chapters) < len(before.Chapters) || len(after.Attachments) < len(before.Attachments) {
+		return fmt.Errorf("the head has no room to index the file's metadata, or is damaged, and part of it would no longer be read: use mkvgo reindex: %w", ErrIndexNotHeadDiscoverable)
 	}
 	return nil
 }
@@ -366,37 +397,26 @@ func buildInPlacePatch(scan *inplaceScan, size, timecodeScale int64) (*inplacePa
 		}
 		newEntries = append(newEntries, e)
 	}
-	newEntries = append(newEntries, writer.SeekEntry{ID: mkv.IDCues, Pos: newCuesPosRel})
+	cuesEntry := writer.SeekEntry{ID: mkv.IDCues, Pos: newCuesPosRel}
 
-	var shBuf bytes.Buffer
-	if err := writer.WriteSeekHead(&shBuf, newEntries); err != nil {
-		return nil, fmt.Errorf("reindex inplace: encode SeekHead: %w", err)
-	}
-	shBytes := shBuf.Bytes()
-
-	// Slot fit: the existing head SeekHead span, or (when there is none) the
-	// first head Void that is big enough. Neither means the layout cannot hold a
-	// head-discoverable index in place - exactly what ErrIndexNotHeadDiscoverable
-	// tells a caller, so both refusals carry it and Ingest keeps returning a plan
-	// that points at the copy reindex instead of failing outright.
+	// A reader takes a head index naming the Cues as the file's whole index: what it does not name, found by a scan
+	// until now, is lost. Every metadata element goes in, those ahead of the media left out first when room is short.
+	missing, tail := scan.unindexed(newEntries)
+	var shBytes []byte
 	var slotOff, slotLen int64
-	if scan.seekHeadSlot != nil {
-		slotOff, slotLen = scan.seekHeadSlot.off, scan.seekHeadSlot.len
-		if r := slotLen - int64(len(shBytes)); r != 0 && r < 2 {
-			return nil, fmt.Errorf("reindex inplace: head SeekHead too small for the Cues entry, use mkvgo reindex: %w", ErrIndexNotHeadDiscoverable)
+	var fitErr error
+	for _, add := range [][]writer.SeekEntry{missing, tail, nil} {
+		var buf bytes.Buffer
+		if err := writer.WriteSeekHead(&buf, append(slices.Concat(newEntries, add), cuesEntry)); err != nil {
+			return nil, fmt.Errorf("reindex inplace: encode SeekHead: %w", err)
 		}
-	} else {
-		found := false
-		for _, cand := range scan.voidCandidates {
-			if r := cand.len - int64(len(shBytes)); r == 0 || r >= 2 {
-				slotOff, slotLen = cand.off, cand.len
-				found = true
-				break
-			}
+		shBytes = buf.Bytes()
+		if slotOff, slotLen, fitErr = scan.slotFor(int64(len(shBytes))); fitErr == nil {
+			break
 		}
-		if !found {
-			return nil, fmt.Errorf("reindex inplace: no head SeekHead or Void space, use mkvgo reindex: %w", ErrIndexNotHeadDiscoverable)
-		}
+	}
+	if fitErr != nil {
+		return nil, fitErr
 	}
 	remainder := slotLen - int64(len(shBytes))
 
@@ -444,6 +464,40 @@ func buildInPlacePatch(scan *inplaceScan, size, timecodeScale int64) (*inplacePa
 	}, nil
 }
 
+// unindexed lists the metadata elements entries does not name, and those of them behind the first cluster.
+func (scan *inplaceScan) unindexed(entries []writer.SeekEntry) (missing, tail []writer.SeekEntry) {
+	for _, e := range scan.metadata {
+		if slices.Contains(entries, e) {
+			continue
+		}
+		missing = append(missing, e)
+		if scan.firstCluster > 0 && scan.segDataStart+e.Pos > scan.firstCluster {
+			tail = append(tail, e)
+		}
+	}
+	return missing, tail
+}
+
+// slotFor finds the head span a SeekHead of n bytes goes in: the existing head SeekHead's, or (when there is none) the
+// first head Void that is big enough. Neither means the layout cannot hold a head-discoverable index in place - exactly
+// what ErrIndexNotHeadDiscoverable tells a caller, so both refusals carry it and Ingest keeps returning a plan that
+// points at the copy reindex instead of failing outright.
+func (scan *inplaceScan) slotFor(n int64) (off, length int64, err error) {
+	fits := func(s inplaceSpan) bool { return s.len == n || s.len >= n+2 } // what is left holds a Void, 2 bytes at least
+	if s := scan.seekHeadSlot; s != nil {
+		if !fits(*s) {
+			return 0, 0, fmt.Errorf("reindex inplace: head SeekHead too small for the Cues entry, use mkvgo reindex: %w", ErrIndexNotHeadDiscoverable)
+		}
+		return s.off, s.len, nil
+	}
+	for _, s := range scan.voidCandidates {
+		if fits(s) {
+			return s.off, s.len, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("reindex inplace: no head SeekHead or Void space, use mkvgo reindex: %w", ErrIndexNotHeadDiscoverable)
+}
+
 // Read-only scan pass
 
 // inplaceSpan is a byte range within the file (element header + body).
@@ -459,7 +513,9 @@ type inplaceScan struct {
 	segSizeLen   int   // encoded width (bytes) of that VINT
 	segDataStart int64 // absolute offset where Segment data begins
 
-	cues []mkv.CuePoint
+	cues         []mkv.CuePoint
+	firstCluster int64              // absolute offset of the first cluster, 0 before one is met
+	metadata     []writer.SeekEntry // every Info, Tracks, Chapters, Attachments and Tags met
 
 	seekHeadSlot   *inplaceSpan       // the first head SeekHead's span, extended by any contiguous trailing Void
 	seekEntries    []writer.SeekEntry // parsed from that SeekHead's body
@@ -563,7 +619,9 @@ func scanInPlace(ctx context.Context, path string, fs *mkv.FS, timecodeScale int
 			if h.Size > maxReindexClusterSize {
 				return nil, fmt.Errorf("reindex inplace: cluster size %d exceeds limit (%d)", h.Size, maxReindexClusterSize)
 			}
-			firstClusterSeen = true
+			if !firstClusterSeen {
+				firstClusterSeen, scan.firstCluster = true, elemOff
+			}
 			clusterBuf = poison.Reuse(clusterBuf, int(h.Size))
 			body := clusterBuf
 			if _, err := io.ReadFull(r, body); err != nil {
@@ -629,6 +687,10 @@ func scanInPlace(ctx context.Context, path string, fs *mkv.FS, timecodeScale int
 		default:
 			if h.Size < 0 {
 				return nil, fmt.Errorf("reindex inplace: unknown-size non-cluster element 0x%X", h.ID)
+			}
+			switch h.ID {
+			case mkv.IDInfo, mkv.IDTracks, mkv.IDChapters, mkv.IDAttachments, mkv.IDTags:
+				scan.metadata = append(scan.metadata, writer.SeekEntry{ID: h.ID, Pos: elemOff - scan.segDataStart})
 			}
 			if _, err := io.CopyN(io.Discard, r, h.Size); err != nil {
 				return nil, inplaceReadErr(fmt.Sprintf("element 0x%X at offset %d", h.ID, elemOff), err)

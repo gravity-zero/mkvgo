@@ -245,7 +245,7 @@ func TestRemuxToWebMSeekableOutput(t *testing.T) {
 	}
 }
 
-func mustNil(t *testing.T, err error) {
+func mustNil(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
