@@ -23,7 +23,10 @@ there are any; an older version moves to its series' file in
 - A Matroska rewrite writes more of what its source states (chapters, block flags, see Fixed), so its bytes change.
   `split` and `join` drop the tags of an edition, chapter or attachment they leave out.
 - `EditInPlace` refuses, with `ErrNoRoomInPlace`, a damaged file it could not edit safely (see Fixed): use the full
-  rewrite.
+  rewrite. `ReindexInPlace` does with `ErrIndexNotHeadDiscoverable`: use `Reindex`.
+- `mp4.EditInPlace` and `mp4.RetimeTracks` refuse a file cut short whose tables point past its end, and
+  `mp4.RetimeTracks` a shift the movie timescale rounds to nothing, which it reported as done.
+- `writer.StreamWriter` values can no longer be compared with `==`; pointers to them can.
 - A track whose blocks are compressed twice over reads as `CompressionUnknown` and is refused; it was decoded wrong.
 - WASM: `probe` and `openHLS` refuse an `ArrayBuffer`: pass a `Uint8Array` or a `Blob`.
 
@@ -46,6 +49,14 @@ there are any; an older version moves to its series' file in
   cluster or would not be read back.
 - `edit-inplace` puts no element behind a file's damaged end, which made reading fail there, and drops the SeekHead
   entries leading nowhere, which hid the new title.
+- `reindex-inplace` on a file without a SeekHead no longer hides the tags, chapters and attachments stored behind the
+  media: they stayed in the file, but no reader found them once the new head index named the Cues alone. Running it
+  again on a file already affected brings them back.
+- An in-place edit or `retime` of an MP4 cut short no longer writes where its tables look for the missing samples, which
+  were then read from it, and a `retime` by days at a fine timescale moves by what was asked.
+- An MP4 edit adds no chapter track when no audio or video track can refer to it (it showed up as a subtitle track),
+  and removes chapters without a title.
+- A damaged MP4 numbers its tracks the same in every command; one with a broken sample table could be left out by some.
 - A damaged `Tracks` no longer costs the first cluster its blocks, nor fails the block walk.
 - A track stating one compression for its CodecPrivate and another for its blocks is read with both, in
   `ContentEncodingOrder`; the last one stated was applied alone.

@@ -3404,7 +3404,9 @@ recovered, err := ops.RecoverInPlace(ctx, "video.mkv")
 Once `ReindexInPlace` has returned successfully there is no undo -- the journal only exists during the operation.
 Streamed files (unknown-size clusters), truncated files and files whose head has no SeekHead or Void large enough for
 the rebuilt SeekHead are refused with an explicit error pointing at `Reindex`, which copies and can therefore rebuild
-anything readable.
+anything readable. So are, with `ErrIndexNotHeadDiscoverable`, a file whose end is damaged and one whose metadata would
+no longer be read: a reader takes a SeekHead naming the Cues as the whole index, so the rebuilt one also names the
+Info, Tracks, Chapters, Tags and Attachments the old one left out, as far as the head has room.
 
 FS port contract: the in-place operations (`ReindexInPlace`, `RetimeTracks`, `RecoverInPlace`) require the `OpenFile`
 handle to implement both `Truncate(int64) error` and `Sync() error`, and refuse to patch otherwise. Sync is not
@@ -3475,7 +3477,8 @@ every instant, and no in-place overwrite of the only moov (which a torn write co
 moov stays behind as a `free` block; a faststart source is no longer faststart afterwards (re-run the faststart remux if
 progressive HTTP serving needs it). The handle must implement `Sync` (same contract as the Matroska in-place family).
 Explicit refusals: presenting a track before the presentation start (MP4 cannot without trimming media content: the
-refusal says how far to delay the other tracks instead), unknown tracks, fragmented MP4. There is deliberately no
+refusal says how far to delay the other tracks instead), a shift below half a tick of the movie timescale, a file cut
+short whose sample tables point past its end (as `mp4.EditInPlace`), unknown tracks, fragmented MP4. There is deliberately no
 `KeepBackup`: copying a whole file to guard a moov-only patch would contradict the constant-cost promise - the safety
 model is the crash-ordered write (a readable file at every instant), which is atomicity, not a restorable backup; a
 workflow that demands one copies the file itself first.
