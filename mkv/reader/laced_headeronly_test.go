@@ -57,10 +57,10 @@ func TestHeaderOnlyLacedBlocksSkipPayload(t *testing.T) {
 			t.Fatal(err)
 		}
 		br.SetHeaderOnly(headerOnly)
+		out := make([]mkv.Block, 0, 90) // allocated ahead: the measure is the reader's own
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
 		before := ms.TotalAlloc
-		var out []mkv.Block
 		for {
 			b, err := br.Next()
 			if err != nil {
