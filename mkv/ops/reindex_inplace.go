@@ -114,6 +114,7 @@ func ReindexInPlace(ctx context.Context, path string, opts ...mkv.Options) error
 
 	// What the file reads as now, for the check that the patch hides none of it.
 	before, _ := reader.OpenWithFS(ctx, path, fs, reader.WithoutAttachmentData())
+	blocksBefore, wholeBefore := walkTail(path, fs, before, scan.tailStart())
 
 	// Capture the ORIGINAL bytes of every region about to be overwritten.
 	readOrig := func(off int64, n int) ([]byte, error) {
@@ -233,8 +234,14 @@ func ReindexInPlace(ctx context.Context, path string, opts ...mkv.Options) error
 		return rollback(err)
 	}
 
-	if err := metadataKept(ctx, path, fs, before); err != nil {
+	after, err := metadataKept(ctx, path, fs, before)
+	if err != nil {
 		return rollback(err)
+	}
+	if wholeBefore {
+		if n, whole := walkTail(path, fs, after, scan.tailStart()); !whole || n != blocksBefore {
+			return rollback(fmt.Errorf("the end of the file is damaged, and the media would no longer read to its end once the old index is voided: use mkvgo reindex --resync, which writes a new file: %w", ErrIndexNotHeadDiscoverable))
+		}
 	}
 
 	// 4. Optional deep verify
@@ -273,20 +280,67 @@ func ReindexInPlace(ctx context.Context, path string, opts ...mkv.Options) error
 }
 
 // metadataKept checks path still reads with the metadata before holds (nil: it did not open), which a new head index can
-// hide when it cannot name an element, or when the head is damaged.
-func metadataKept(ctx context.Context, path string, fs *mkv.FS, before *mkv.Container) error {
+// hide when it cannot name an element, or when the head is damaged. It returns what path reads as.
+func metadataKept(ctx context.Context, path string, fs *mkv.FS, before *mkv.Container) (*mkv.Container, error) {
 	if before == nil {
-		return nil
+		return nil, nil
 	}
 	after, err := reader.OpenWithFS(ctx, path, fs, reader.WithoutAttachmentData())
 	if err != nil {
-		return fmt.Errorf("verify: reopen result: %w", err)
+		return nil, fmt.Errorf("verify: reopen result: %w", err)
 	}
 	if (before.Info.Title != "" && after.Info.Title != before.Info.Title) || len(after.Tracks) != len(before.Tracks) || len(after.Tags) < len(before.Tags) ||
 		len(after.Chapters) < len(before.Chapters) || len(after.Attachments) < len(before.Attachments) {
-		return fmt.Errorf("the head has no room to index the file's metadata, or is damaged, and part of it would no longer be read: use mkvgo reindex: %w", ErrIndexNotHeadDiscoverable)
+		return nil, fmt.Errorf("the head has no room to index the file's metadata, or is damaged, and part of it would no longer be read: use mkvgo reindex: %w", ErrIndexNotHeadDiscoverable)
 	}
-	return nil
+	return after, nil
+}
+
+// tailStart is the cluster the end of the media is checked from: the last one the cues name ahead of the first Cues
+// behind the media, whose voiding changes what a reader meets there.
+func (scan *inplaceScan) tailStart() int64 {
+	limit := int64(-1)
+	for _, oc := range scan.oldCues {
+		if oc.off > scan.firstCluster {
+			limit = oc.off
+			break
+		}
+	}
+	at := scan.firstCluster
+	for _, cp := range scan.cues {
+		pos := scan.segDataStart + cp.ClusterPos
+		if limit >= 0 && pos > limit {
+			break
+		}
+		at = pos
+	}
+	return at
+}
+
+// walkTail counts the blocks from the cluster at from to the end of the Segment, headers alone, and reports whether the
+// walk ended without an error. c is what the file reads as; nil walks nothing.
+func walkTail(path string, fs *mkv.FS, c *mkv.Container, from int64) (n int, whole bool) {
+	if c == nil {
+		return 0, false
+	}
+	f, err := fs.DoOpen(path)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	br, err := reader.NewBlockReaderAt(f, c.Info.TimecodeScale, from)
+	if err != nil {
+		return 0, false
+	}
+	br.SetSegmentEnd(c.SegmentEnd)
+	br.SetKnownTracks(c.Tracks)
+	br.SetHeaderOnly(true)
+	for {
+		if _, err := br.Next(); err != nil {
+			return n, errors.Is(err, io.EOF)
+		}
+		n++
+	}
 }
 
 // RecoverInPlace rolls back an interrupted ReindexInPlace run: if path carries
