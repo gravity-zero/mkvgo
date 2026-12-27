@@ -260,6 +260,9 @@ func Diagnose(ctx context.Context, path string, opts ...mkv.Options) (*Diagnosis
 	// The tolerant walk, when the size check warranted it or the caller asked.
 	if needWalk {
 		report, derr := MapDamage(ctx, path, opts...)
+		if err := ctx.Err(); derr != nil && err != nil {
+			return nil, fmt.Errorf("diagnose: %w", err)
+		}
 		if derr != nil {
 			d.Findings = append(d.Findings, Finding{
 				Kind:   mkv.FindingDamaged,

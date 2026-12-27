@@ -8,6 +8,13 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
+## [Unreleased]
+
+### Fixed
+
+- `Diagnose` returns the context's error when it is cancelled, or runs out of time, while reading the whole file (a file
+  whose size does not match, or `DeepVerify`). It reported the file as `damaged`, with the advice to download it again.
+
 ## [0.79.1] - 2026-12-27
 
 ### Fixed
