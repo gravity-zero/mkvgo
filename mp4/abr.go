@@ -238,11 +238,24 @@ func combinedDASH(o Options, results []*hlsResult) []byte {
 		}
 	}
 	timeline := dashTimeline(durs)
+	profile := "isoff-live"
+	if results[0].rends != nil {
+		profile = "isoff-on-demand"
+	}
+	// addressing says where rendition i of a variant is: its one file, or its init and segments.
+	addressing := func(res *hlsResult, i int, prefix string) string {
+		if res.rends != nil {
+			return dashSegmentBase(rw(prefix+res.rends[i].name), &res.rends[i])
+		}
+		media := prefix + strings.Replace(renditionSegment(res.fts, i, 0), "00001", "$Number%05d$", 1)
+		return fmt.Sprintf(`        <SegmentTemplate initialization="%s" media="%s" startNumber="1" timescale="1000">`+"\n",
+			xmlAttr(rw(prefix+renditionInit(res.fts, i))), xmlAttr(rw(media))) + timeline + "        </SegmentTemplate>\n"
+	}
 
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
-	fmt.Fprintf(&b, `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" profiles="urn:mpeg:dash:profile:isoff-live:2011" mediaPresentationDuration="%s" minBufferTime="%s">`+"\n",
-		dashDuration(totalSec), dashDuration(maxDur))
+	fmt.Fprintf(&b, `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" profiles="urn:mpeg:dash:profile:%s:2011" mediaPresentationDuration="%s" minBufferTime="%s">`+"\n",
+		profile, dashDuration(totalSec), dashDuration(maxDur))
 	b.WriteString("  <Period>\n")
 
 	// Video: one AdaptationSet, one Representation per variant (the switch set).
@@ -274,13 +287,8 @@ func combinedDASH(o Options, results []*hlsResult) []byte {
 		if codecs := rfc6381Codec(v.outTrack); codecs != "" {
 			rep += fmt.Sprintf(` codecs="%s"`, xmlAttr(codecs))
 		}
-		prefix := fmt.Sprintf("v%d/", vi+1)
-		media := prefix + strings.Replace(renditionSegment(res.fts, vidx, 0), "00001", "$Number%05d$", 1)
 		fmt.Fprintf(&b, "      <Representation %s>\n", rep)
-		fmt.Fprintf(&b, `        <SegmentTemplate initialization="%s" media="%s" startNumber="1" timescale="1000">`+"\n",
-			xmlAttr(rw(prefix+renditionInit(res.fts, vidx))), xmlAttr(rw(media)))
-		b.WriteString(timeline)
-		b.WriteString("        </SegmentTemplate>\n")
+		b.WriteString(addressing(res, vidx, fmt.Sprintf("v%d/", vi+1)))
 		b.WriteString("      </Representation>\n")
 	}
 	b.WriteString("    </AdaptationSet>\n")
@@ -300,15 +308,11 @@ func combinedDASH(o Options, results []*hlsResult) []byte {
 		if codecs := rfc6381Codec(ft.outTrack); codecs != "" {
 			rep += fmt.Sprintf(` codecs="%s"`, xmlAttr(codecs))
 		}
-		media := "v1/" + strings.Replace(renditionSegment(ref.fts, i, 0), "00001", "$Number%05d$", 1)
 		fmt.Fprintf(&b, "    <AdaptationSet %s>\n", as)
 		b.WriteString(dashDescriptors(renditionOf(ft.outTrack), false, "      "))
 		fmt.Fprintf(&b, "      <Representation %s>\n", rep)
 		b.WriteString(dashAudioChannelConfiguration(t, "        "))
-		fmt.Fprintf(&b, `        <SegmentTemplate initialization="%s" media="%s" startNumber="1" timescale="1000">`+"\n",
-			xmlAttr(rw("v1/"+renditionInit(ref.fts, i))), xmlAttr(rw(media)))
-		b.WriteString(timeline)
-		b.WriteString("        </SegmentTemplate>\n")
+		b.WriteString(addressing(ref, i, "v1/"))
 		b.WriteString("      </Representation>\n")
 		b.WriteString("    </AdaptationSet>\n")
 	}

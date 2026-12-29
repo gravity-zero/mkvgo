@@ -219,9 +219,10 @@ type hlsResult struct {
 	subs    []hlsSubTrack
 	segs    []segInfo
 	durs    []float64
-	bounds  []int64     // segment start times (ms), same length as durs
-	iframes []iframeRef // trick-play I-frames (MP4 sources, unencrypted); nil otherwise
-	cut     *Truncation // the source is cut short: the packaging holds what arrived; nil when whole
+	bounds  []int64       // segment start times (ms), same length as durs
+	iframes []iframeRef   // trick-play I-frames (MP4 sources, unencrypted); nil otherwise
+	rends   []sfRendition // Options.SingleFile: each rendition's file; nil otherwise
+	cut     *Truncation   // the source is cut short: the packaging holds what arrived; nil when whole
 }
 
 // remuxToHLSInto is RemuxToHLS's body, returning the packaging facts.
@@ -498,7 +499,7 @@ func remuxToHLSInto(ctx context.Context, srcPath, outputDir string, op *Options)
 	if err := writeMasterPlaylist(&o, fs, outputDir, fts, subs, segs, iframesAll); err != nil {
 		return nil, err
 	}
-	res = &hlsResult{fts: fts, subs: subs, segs: segs, durs: durs, bounds: bounds}
+	res = &hlsResult{fts: fts, subs: subs, segs: segs, durs: durs, bounds: bounds, rends: rends}
 	if o.Encrypt == nil && o.CENC == nil {
 		res.iframes = iframesAll
 	}

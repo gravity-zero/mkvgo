@@ -14,6 +14,11 @@ there are any; an older version moves to its series' file in
 
 - `Diagnose` returns the context's error when it is cancelled, or runs out of time, while reading the whole file (a file
   whose size does not match, or `DeepVerify`). It reported the file as `damaged`, with the advice to download it again.
+- A server that closes the connection while an HTTP or S3 source is read is an error. It passed for the end of the file:
+  an `HLSPlan` served segments without media, and went on doing so once the server was back; a remux could write a short
+  presentation and report success.
+- `RemuxToABR` with `SingleFile` writes a combined DASH manifest that plays: it names each quality's one file with its
+  byte ranges. It named init and segment files that were not written.
 
 ## [0.79.1] - 2026-12-27
 

@@ -34,6 +34,12 @@ func singleFileName(fts []*fragTrack, i int) string {
 	return fmt.Sprintf("stream_a%d.mp4", audioIndex(fts, i))
 }
 
+// dashSegmentBase addresses r's file in a manifest, name being its address from there.
+func dashSegmentBase(name string, r *sfRendition) string {
+	return fmt.Sprintf("        <BaseURL>%s</BaseURL>\n", xmlEscapeText(name)) +
+		fmt.Sprintf(`        <SegmentBase indexRange="%d-%d"><Initialization range="0-%d"/></SegmentBase>`+"\n", r.initLen, r.sidxEnd-1, r.initLen-1)
+}
+
 // buildSidx renders a Segment Index box: one reference per fragment, each a
 // media subsegment starting with a SAP (segments are keyframe-cut).
 //
@@ -229,9 +235,7 @@ func buildDASHManifestSingle(o *Options, fts []*fragTrack, subs []hlsSubTrack, d
 		if !ft.outTrack.spec.video {
 			b.WriteString(dashAudioChannelConfiguration(t, "        "))
 		}
-		fmt.Fprintf(&b, "        <BaseURL>%s</BaseURL>\n", xmlEscapeText(rw(r.name)))
-		fmt.Fprintf(&b, `        <SegmentBase indexRange="%d-%d"><Initialization range="0-%d"/></SegmentBase>`+"\n",
-			r.initLen, r.sidxEnd-1, r.initLen-1)
+		b.WriteString(dashSegmentBase(rw(r.name), r))
 		b.WriteString("      </Representation>\n")
 		b.WriteString("    </AdaptationSet>\n")
 	}

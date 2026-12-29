@@ -206,6 +206,14 @@ func hideQuery(err error) error {
 	return err
 }
 
+// severed replaces the io.EOF of a connection that ended too early: a caller would take it for the end of the object.
+func severed(err error) error {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return errors.New("the server closed the connection before the end")
+	}
+	return err
+}
+
 // BytesFetched returns the total bytes transferred so far across all readers.
 func (f *FS) BytesFetched() int64 { return f.fetched.Load() }
 
@@ -327,7 +335,7 @@ func (f *FS) do(ctx context.Context, method, url, rng, identity string) (resp *h
 	resp, err = f.opts.Client.Do(req)
 	if err != nil {
 		done()
-		return nil, nil, fmt.Errorf("httpfs: %s: %w", shown.Path(url), hideQuery(err))
+		return nil, nil, fmt.Errorf("httpfs: %s: %w", shown.Path(url), severed(hideQuery(err)))
 	}
 	return resp, done, nil
 }
@@ -492,7 +500,7 @@ func (r *reader) Read(p []byte) (int, error) {
 				if m > 0 {
 					return 0, fmt.Errorf("httpfs: %s: 206 of %d bytes carried more", shown.Path(r.url), r.span)
 				}
-				return 0, fmt.Errorf("httpfs: %s: read body: %w", shown.Path(r.url), e)
+				return 0, fmt.Errorf("httpfs: %s: read body: %w", shown.Path(r.url), severed(e))
 			}
 		}
 		r.release()
@@ -508,7 +516,7 @@ func (r *reader) Read(p []byte) (int, error) {
 		// no version known, nothing would tell two versions apart, so none.
 		r.abandon()
 		if r.ctx.Err() != nil || r.breaks >= maxBreaks || r.id == "" {
-			return n, fmt.Errorf("httpfs: %s: read body: %w", shown.Path(r.url), err)
+			return n, fmt.Errorf("httpfs: %s: read body: %w", shown.Path(r.url), severed(err))
 		}
 		r.breaks++
 		if n > 0 {
@@ -547,7 +555,7 @@ func (r *reader) skip(n int64) error {
 			return fmt.Errorf("httpfs: %s: 206 ended %d bytes short of its range", shown.Path(r.url), r.bodyEnd-r.bodyPos)
 		}
 		if r.ctx.Err() != nil {
-			return fmt.Errorf("httpfs: %s: read body: %w", shown.Path(r.url), err)
+			return fmt.Errorf("httpfs: %s: read body: %w", shown.Path(r.url), severed(err))
 		}
 	}
 	return nil
@@ -687,7 +695,7 @@ func (r *reader) readRange(p []byte, off int64) (n int, end bool, err error) {
 	n, err = io.ReadFull(resp.Body, p[:last-start+1])
 	r.fs.fetched.Add(int64(n))
 	if err != nil {
-		return n, false, fmt.Errorf("httpfs: %s: read body: %w", shown.Path(r.url), err)
+		return n, false, fmt.Errorf("httpfs: %s: read body: %w", shown.Path(r.url), severed(err))
 	}
 	return n, total >= 0 && last+1 >= total, nil
 }
@@ -777,7 +785,7 @@ func (r *reader) fetchKept(w int64, suffix bool) (*keptRange, error) {
 	n, err := io.ReadFull(resp.Body, data)
 	r.fs.fetched.Add(int64(n))
 	if err != nil {
-		return nil, fmt.Errorf("httpfs: %s: read body: %w", shown.Path(r.url), err)
+		return nil, fmt.Errorf("httpfs: %s: read body: %w", shown.Path(r.url), severed(err))
 	}
 	return &keptRange{recentRange: recentRange{url: r.url, id: identityOf(resp.Header), off: start, size: total, data: data}, mod: lastModified(resp.Header)}, nil
 }
