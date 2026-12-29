@@ -8,7 +8,7 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
-## [Unreleased]
+## [0.79.2] - 2026-12-29
 
 ### Fixed
 
@@ -19,11 +19,3 @@ there are any; an older version moves to its series' file in
   presentation and report success.
 - `RemuxToABR` with `SingleFile` writes a combined DASH manifest that plays: it names each quality's one file with its
   byte ranges. It named init and segment files that were not written.
-
-## [0.79.1] - 2026-12-27
-
-### Fixed
-
-- `reindex-inplace` (`ReindexInPlace`) refuses a file whose stray bytes behind the media were read over only because
-  the old index stood right after them: voiding it made a file that read to its end stop on an error. No block was lost;
-  `mkvgo reindex --resync` repairs such a file into a new one.
