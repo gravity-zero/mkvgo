@@ -480,7 +480,8 @@ func retimeInPlace(ctx context.Context, path string, shift map[uint64]int64, opt
 // reindex first).
 func retimeScan(ctx context.Context, f io.ReadSeeker, size int64, shiftTC map[uint64]int64, progress mkv.ProgressFunc, maxPatches int64) (patches []retimePatch, firstTC map[uint64]int64, err error) {
 	firstTC = make(map[uint64]int64)
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
+	media, err := firstMediaCluster(f)
+	if err != nil {
 		return nil, nil, fmt.Errorf("retime: seek start: %w", err)
 	}
 	r := bufio.NewReaderSize(f, reindexBufSize)
@@ -530,6 +531,9 @@ func retimeScan(ctx context.Context, f io.ReadSeeker, size int64, shiftTC map[ui
 		}
 		if h.Size < 0 {
 			return nil, nil, fmt.Errorf("retime: unknown-size element 0x%X at %d is not supported in place (use reindex first): %w", h.ID, elemStart, ErrCorruptSource)
+		}
+		if err := hidesMedia("retime", h.ID, elemStart, elemStart+int64(hdrBytes)+h.Size, media); err != nil {
+			return nil, nil, err
 		}
 		if h.Size > maxReindexClusterSize {
 			return nil, nil, fmt.Errorf("retime: element 0x%X size %d exceeds limit (%d)", h.ID, h.Size, maxReindexClusterSize)

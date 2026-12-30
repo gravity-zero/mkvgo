@@ -114,7 +114,7 @@ func ReindexInPlace(ctx context.Context, path string, opts ...mkv.Options) error
 
 	// What the file reads as now, for the check that the patch hides none of it.
 	before, _ := reader.OpenWithFS(ctx, path, fs, reader.WithoutAttachmentData())
-	blocksBefore, wholeBefore := walkTail(path, fs, before, scan.tailStart())
+	endBefore := walkTails(path, fs, before, scan.tailStart())
 
 	// Capture the ORIGINAL bytes of every region about to be overwritten.
 	readOrig := func(off int64, n int) ([]byte, error) {
@@ -238,8 +238,13 @@ func ReindexInPlace(ctx context.Context, path string, opts ...mkv.Options) error
 	if err != nil {
 		return rollback(err)
 	}
-	if wholeBefore {
-		if n, whole := walkTail(path, fs, after, scan.tailStart()); !whole || n != blocksBefore {
+	if media, err := firstMediaCluster(f); err != nil {
+		return rollback(fmt.Errorf("verify: reread the head: %w", err))
+	} else if media != scan.media {
+		return rollback(fmt.Errorf("the head of the file is damaged, and players would start on other media once it is indexed: use mkvgo reindex --resync, which writes a new file: %w", ErrIndexNotHeadDiscoverable))
+	}
+	for i, now := range walkTails(path, fs, after, scan.tailStart()) {
+		if endBefore[i].whole && now != endBefore[i] {
 			return rollback(fmt.Errorf("the end of the file is damaged, and the media would no longer read to its end once the old index is voided: use mkvgo reindex --resync, which writes a new file: %w", ErrIndexNotHeadDiscoverable))
 		}
 	}
@@ -317,9 +322,23 @@ func (scan *inplaceScan) tailStart() int64 {
 	return at
 }
 
+// tailWalk is what a walk of the end of the media met: how many blocks, and whether it ended without an error.
+type tailWalk struct {
+	blocks int
+	whole  bool
+}
+
+// walkTails is walkTail as a reader told the file's tracks and as one that was not, which judge damage apart.
+func walkTails(path string, fs *mkv.FS, c *mkv.Container, from int64) (out [2]tailWalk) {
+	for i, told := range []bool{true, false} {
+		out[i].blocks, out[i].whole = walkTail(path, fs, c, from, told)
+	}
+	return out
+}
+
 // walkTail counts the blocks from the cluster at from to the end of the Segment, headers alone, and reports whether the
 // walk ended without an error. c is what the file reads as; nil walks nothing.
-func walkTail(path string, fs *mkv.FS, c *mkv.Container, from int64) (n int, whole bool) {
+func walkTail(path string, fs *mkv.FS, c *mkv.Container, from int64, told bool) (n int, whole bool) {
 	if c == nil {
 		return 0, false
 	}
@@ -333,7 +352,9 @@ func walkTail(path string, fs *mkv.FS, c *mkv.Container, from int64) (n int, who
 		return 0, false
 	}
 	br.SetSegmentEnd(c.SegmentEnd)
-	br.SetKnownTracks(c.Tracks)
+	if told {
+		br.SetKnownTracks(c.Tracks)
+	}
 	br.SetHeaderOnly(true)
 	for {
 		if _, err := br.Next(); err != nil {
@@ -563,6 +584,7 @@ type inplaceSpan struct {
 // inplaceScan is everything ReindexInPlace's patch-building step needs,
 // gathered by a single sequential pass over the source Segment.
 type inplaceScan struct {
+	media        int64 // firstMediaCluster of the file
 	segSizeOff   int64 // absolute offset of the Segment size VINT
 	segSizeLen   int   // encoded width (bytes) of that VINT
 	segDataStart int64 // absolute offset where Segment data begins
@@ -597,6 +619,10 @@ func scanInPlace(ctx context.Context, path string, fs *mkv.FS, timecodeScale int
 		return nil, fmt.Errorf("reindex inplace: open scan: %w", err)
 	}
 	defer raw.Close()
+	media, err := firstMediaCluster(raw)
+	if err != nil {
+		return nil, fmt.Errorf("reindex inplace: seek start: %w", err)
+	}
 	r := bufio.NewReaderSize(raw, reindexBufSize)
 
 	ebmlHdr, ebmlHdrBytes, err := ebml.ReadElementHeader(r)
@@ -631,6 +657,7 @@ func scanInPlace(ctx context.Context, path string, fs *mkv.FS, timecodeScale int
 	}
 
 	scan := &inplaceScan{
+		media:        media,
 		segSizeOff:   pos + int64(segIDLen),
 		segSizeLen:   segHdrBytes - segIDLen,
 		segDataStart: pos + int64(segHdrBytes),
@@ -664,6 +691,9 @@ func scanInPlace(ctx context.Context, path string, fs *mkv.FS, timecodeScale int
 		}
 		elemOff := pos
 		pos += int64(hdrBytes)
+		if err := hidesMedia("reindex inplace", h.ID, elemOff, pos+h.Size, media); err != nil {
+			return nil, err
+		}
 
 		switch h.ID {
 		case mkv.IDCluster:

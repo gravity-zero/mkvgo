@@ -8,6 +8,16 @@ holds the latest release and, above it, the changes not released yet when
 there are any; an older version moves to its series' file in
 [changelog/](changelog/) when a newer one ships.
 
+## [Unreleased]
+
+### Fixed
+
+- `RetimeTracks` (all three forms), `Reindex`, `ReindexReplace` and `ReindexInPlace` refuse, with `ErrCorruptSource`, a
+  damaged file whose first Cluster lies inside an element of wrong size. Players read it, these passed over it: a track
+  was shifted in part, and a rewritten file lost that Cluster, both reported as done. `mkvgo reindex --resync` keeps it.
+- `ReindexInPlace` restores a damaged file when the new index would make players start elsewhere in the media, or stop
+  on an error at its end.
+
 ## [0.79.2] - 2026-12-29
 
 ### Fixed

@@ -694,6 +694,10 @@ func reindexCopyOut(ctx context.Context, srcPath, dstPath string, fs *mkv.FS, sy
 		return nil, 0, nil, fmt.Errorf("reindex open src: %w", err)
 	}
 	defer raw.Close()
+	media, err := firstMediaCluster(raw)
+	if err != nil {
+		return nil, 0, nil, fmt.Errorf("reindex: seek start: %w", err)
+	}
 
 	out, err := createOutput(fs, sync, dstPath, srcPath)
 	if err != nil {
@@ -811,6 +815,10 @@ func reindexCopyOut(ctx context.Context, srcPath, dstPath string, fs *mkv.FS, sy
 				return nil, 0, nil, jerr
 			}
 			break
+		}
+
+		if err := hidesMedia("reindex", h.ID, elemStart, elemStart+int64(hdrBytes)+h.Size, media); err != nil {
+			return nil, 0, nil, err
 		}
 
 		switch h.ID {
